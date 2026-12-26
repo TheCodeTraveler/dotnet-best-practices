@@ -9,16 +9,16 @@ applyTo: '**/*.cs'
 
 ### Await every `Task` and `ValueTask`
 <!-- since 2026-12-07 -->
-This is true in tests too. You may await a task where you start it, return it, or keep it in a local and await it later.
+This is true in tests too. Awaiting it on the spot is the usual way. Returning it is fine too, and so is holding it in a variable that you await further down.
 
-- Never discard one (`_ = LoadAsync();`).
+- Never discard one (`_ = Load();`).
 - Never start one that nothing keeps.
 - Never pass an `async` lambda where an `Action` is expected.
 
 Why: a task that nobody awaits can fail without anyone knowing, and in a test that hides a failing test. The compiler warning CS4014 doesn't see discards.
 
 ```csharp
-var saveTask = SaveAsync(token);
+var saveTask = Save(token);
 UpdateStatus();
 await saveTask;
 ```
@@ -56,7 +56,7 @@ Make the method `async` and await the task there.
 Why: the task would finish after the block has ended.
 
 ```csharp
-public async Task<string> ReadAsync(string path, CancellationToken token = default)
+public async Task<string> Read(string path, CancellationToken token = default)
 {
 	using var reader = new StreamReader(path);
 	return await reader.ReadToEndAsync(token);
@@ -72,19 +72,14 @@ Why: callers can cancel. XAML can't catch the exception.
 Add `Async` to tell an asynchronous method from its synchronous counterpart. Without a counterpart it isn't needed, except in `Try<Verb>Async`. This is on purpose, although many .NET code bases add the suffix everywhere.
 
 ### Pass the task scheduler
-Pass `TaskScheduler.Default` to `ContinueWith` and `Task.Factory.StartNew`, unless the work must run on another scheduler.
+Give `ContinueWith` and `Task.Factory.StartNew` a scheduler. That is `TaskScheduler.Default`, except when the work belongs on a particular one.
 
-Why: without it they use the scheduler of whichever task is running at the call.
+Why: left out, the work lands on whatever scheduler the calling code happens to run on.
 
 ### Don't use `ConfigureAwaitOptions.SuppressThrowing`
 The one normal use is a `Task.Delay` with a token. Add `ContinueOnCapturedContext` when the code must stay on the UI thread. Any other use needs a comment that proves that every failure is safe to ignore.
 
 Why: it swallows every exception of the task.
-
-### In library code, use `ConfigureAwait(false)`
-Leave it out where the code must continue on the UI thread.
-
-Why: it avoids needless thread switches and deadlocks.
 
 ### Don't use `Task.Run` for a value that you already have
 Return it with `Task.FromResult` or a `ValueTask`.

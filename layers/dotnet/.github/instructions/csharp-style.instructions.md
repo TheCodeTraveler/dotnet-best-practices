@@ -17,13 +17,13 @@ Order members by kind, then by access, then static before instance, then `readon
 - Access: `public`, `internal`, `protected internal`, `protected`, `private protected`, `private`.
 - When a static field's initial value uses another static field, the order that initializes correctly wins. Add a comment that says why.
 
-The build doesn't check this, so follow it when you write code and check it when you review.
+The build doesn't check this, so follow it when you write code. Don't comment on it in a review.
 
 Why: a standard order makes a file easier to read and maintain.
 
 ### Don't use `is { }`
 <!-- since 2026-10-15 -->
-Never test for a non-null value with the empty property pattern, also not nested. Use a type pattern with the exact type, or `is not null` when you don't need the value.
+Never test for a non-null value with the empty property pattern, also not nested. Name the real type in the pattern instead. When nothing uses the value, `is not null` is enough.
 
 Why: it doesn't read well. A type pattern shows the type.
 
@@ -57,6 +57,8 @@ Write `is null` and `is not null`. Check a type with `is Type name` instead of a
 ### Check arguments where callers come in
 Check reference arguments at the start of public methods with `ArgumentNullException.ThrowIfNull`. Don't check value types that can't be null, and don't repeat the check in methods that only your own code calls.
 
+Why: null checks belong only where they are needed.
+
 ### Tell the compiler what you know
 Use `[NotNullWhen]`, `[NotNullIfNotNull]` and `[MemberNotNull]` where they help the compiler, and `required` for a property that must be set.
 
@@ -79,7 +81,7 @@ Use `nameof` for the names of code symbols in exceptions, attributes and logs.
 
 ## Language features
 
-- Use file-scoped namespaces.
+- Use file-scoped namespaces. They save indentation and lines.
 - Put braces after `if`, `for`, `foreach`, `while` and `do`.
 - Implicit usings are on. Don't write a `using` that they already cover.
 - Use collection expressions (`[]`) when the target type is clear.
@@ -87,7 +89,13 @@ Use `nameof` for the names of code symbols in exceptions, attributes and logs.
 - Use immutable records for types that only hold data. They compare by value.
 - Give enum members explicit values and the enum a singular name. Put `Unknown` at 0 when a returned value can be unknown, and `Default` at 0 for an option that has a system default. `[Flags]` enums follow the .NET guidelines instead. Explicit values serialize the same everywhere.
 - Use index and range operators instead of LINQ only when they mean the same. `items[^1]` and `items[^3..]` throw on short input, where `LastOrDefault` and `TakeLast` don't.
-- When you drop a framework version, remove every `#if` that is now always true or never true. Check the real target frameworks first. A dead condition suggests that the old version is still supported.
+- Optional: a method that takes any number of items takes `params ReadOnlySpan<T>`.
+
+### Remove dead `#if` conditions
+<!-- since 2026-11-07 -->
+When you drop a framework version, remove every `#if` that is now always true or never true. Check the real target frameworks first.
+
+Why: a dead condition suggests that the old version is still supported.
 
 ## Data and logs
 

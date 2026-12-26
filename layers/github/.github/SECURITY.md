@@ -12,7 +12,7 @@ Tell us:
 - the steps or a small project that shows it,
 - the versions you tried.
 
-If there is no **Report a vulnerability** button, open an issue that only asks for a private way to reach us. Leave out every detail of the problem.
+If there is no **Report a vulnerability** button, write to `<private contact>`.
 
 ## What happens next
 

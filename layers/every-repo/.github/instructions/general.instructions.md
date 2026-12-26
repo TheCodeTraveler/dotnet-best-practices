@@ -12,7 +12,7 @@ Shared agent instructions live in `AGENTS.md`. `CLAUDE.md` only imports it (`@AG
 
 ## Shared files stay in sync
 
-Files that come from a shared source keep its structure and wording. Compare with the source before you change one, and send a new general rule back to the source first.
+The files of the layers listed in `.github/best-practices.json` come from [dotnet-best-practices](https://github.com/TheCodeTraveler/dotnet-best-practices). Keep their structure and wording. Compare with the source before you change one, and send a new general rule back to the source first.
 
 Why: later updates stay small.
 
@@ -27,6 +27,8 @@ Why: a stricter setting that was copied over once renamed dozens of fields, adde
 <!-- since 2026-11-12 -->
 
 Nothing goes to the default branch before a maintainer has seen the exact commit, its diff and how it was tested. Permission to push doesn't replace the review.
+
+Exception: small updates from Dependabot that the repository merges automatically when CI passes.
 
 Why: an unreviewed direct push once broke a version-pinning rule and had to be reverted.
 

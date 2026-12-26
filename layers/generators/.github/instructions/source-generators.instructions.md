@@ -159,7 +159,7 @@ A misuse that crashes the app is an error. A call that silently does nothing is 
 ## New errors on shipped API
 <!-- since 2026-12-05 -->
 
-On an API that already shipped, a new error reports only code that can't do what it says. Odd code that works stays silent. Never weaken a diagnostic so that wrong code keeps building.
+On an API that already shipped, a new error reports only code that can't do what it says. Odd code that works stays silent. Such an error is not a breaking change. Never weaken a diagnostic so that wrong code keeps building.
 
 Why: apps that work must keep building.
 

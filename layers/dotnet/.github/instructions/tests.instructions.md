@@ -52,12 +52,14 @@ Find and prove the cause of a flaky test, and fix it. Never delete, skip, weaken
 Why: CI should be trustworthy, not quieter.
 
 ## Writing tests
+<!-- since 2026-12-26 -->
 
 - Write unit tests with NUnit. Don't add a third-party assertion library. Keep tests independent of each other.
 - A test's name states the behavior that it checks and the result that it expects: `EmptyCart_Checkout_ReturnsValidationError`.
 - Name a test file after the class that it tests.
 - Use `[TestCase]` or `[TestCaseSource]` instead of copies of a test.
 - Write assertions as `Assert.That(actual, Is.EqualTo(expected))`.
+- Optional: add a benchmark when a change can affect speed.
 - Derive tests from a small base class that restores both cultures after each test:
 
 ```csharp
@@ -79,7 +81,7 @@ public abstract class BaseTest
 
 ```csharp
 // Act & Assert
-Assert.Throws<ArgumentNullException>(() => { _ = Keys.LoadAsync(null!); });
+Assert.Throws<ArgumentNullException>(() => { _ = Keys.Load(null!); });
 ```
 
 ## When a new test fails
@@ -90,7 +92,7 @@ Why: a pull request full of skipped or failing tests can't be merged.
 
 ## Setting up and running tests
 
-A test project's name ends in `.UnitTests`, for example `MyApp.UnitTests` for `MyApp`. The build then makes it an executable, and lets it use the internal members of `MyApp`. Its project file lists these packages. Their versions are in `Directory.Packages.props`.
+A test project's name ends in `.UnitTests`, for example `MyApp.UnitTests` for `MyApp`. The build then makes it an executable, and lets it use the internal members of `MyApp`. When `MyApp` is signed, set its `PublicKey` property too, or write its own `InternalsVisibleTo`. The test project's file lists these packages. Their versions are in `Directory.Packages.props`.
 
 ```xml
 <Project Sdk="Microsoft.NET.Sdk">
@@ -107,6 +109,9 @@ A test project's name ends in `.UnitTests`, for example `MyApp.UnitTests` for `M
   <ItemGroup>
     <ProjectReference Include="..\MyApp\MyApp.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Using Include="NUnit.Framework" />
+  </ItemGroup>
 </Project>
 ```
 
@@ -117,6 +122,8 @@ dotnet test
 ```
 
 `global.json` selects Microsoft.Testing.Platform, so every test project in the repo has to run on it.
+
+When the solution also has a .NET MAUI app, `dotnet test` can stop and ask for a device. Run one test project then: `dotnet test --project MyApp.UnitTests`.
 
 To run the whole suite under Turkish on macOS or Linux:
 

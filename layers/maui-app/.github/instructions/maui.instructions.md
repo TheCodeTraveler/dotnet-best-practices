@@ -55,37 +55,46 @@ Why: two versions in one Windows app fail the build with error PRI277.
 
 No bindings with a string path in C#. Use `SetBinding` with a lambda or `BindingBase.Create`. In XAML, set `x:DataType`.
 
-Why: a string path uses reflection at run time, which fails in a trimmed app.
+Why: a string path uses reflection at run time, which fails in a trimmed app. A XAML binding to a property that doesn't exist fails the build (`eng/maui-app.layer.props`).
 
 ```csharp
 label.SetBinding(Label.TextProperty, static (ProfileViewModel viewModel) => viewModel.Name);
 ```
 
-## Trim mode in libraries
-
-A library that uses .NET MAUI sets `<TrimMode>full</TrimMode>` in its own project. Never pass `-p:TrimMode=...` for the whole build.
-
-Why: otherwise .NET MAUI switches the trim analyzer off in library builds. A global value overrides the project's.
-
 ## Platform files
 
 In a project with several target frameworks, name a C# file for the platform it builds for:
 
-| Suffix or folder | Builds for |
+| Suffix | Builds for |
 |---|---|
 | `.shared.cs` | Every target (the suffix only marks the file) |
-| `.net.cs`, `net/` | The target without a platform |
-| `.android.cs`, `android/` | Android |
-| `.ios.cs`, `ios/` | iOS |
-| `.macos.cs`, `macos/` | Mac Catalyst |
-| `.macios.cs`, `macios/` | iOS and Mac Catalyst |
-| `.windows.cs`, `windows/` | Windows |
+| `.net.cs` | The target without a platform |
+| `.android.cs` | Android |
+| `.ios.cs` | iOS |
+| `.macos.cs` | Mac Catalyst |
+| `.macios.cs` | iOS and Mac Catalyst |
+| `.windows.cs` | Windows |
 
 Example: `Clipboard.android.cs`. In a project with one target, use the plain class name.
 
 Why: the build picks the files by their suffix (`eng/maui-app.layer.targets`).
 
-A folder with one of these names silently drops its files from the other targets, so don't name a folder `net` for networking code.
+Folder names don't count. .NET MAUI itself handles the `Platforms/` folders of an app.
+
+## Pin the workload set with its Xcode
+
+Name one .NET workload set in the `sdk` section of `global.json`, and write down the Xcode version that it needs. Change the two together. `dotnet --info` shows the set you have.
+
+Why: each set needs its own exact Xcode version. Without the pin, `dotnet workload restore` installs the newest set.
+
+```json
+{
+  "sdk": {
+    "version": "11.0.100",
+    "workloadVersion": "11.0.101.2"
+  }
+}
+```
 
 ## Build every target before you push
 

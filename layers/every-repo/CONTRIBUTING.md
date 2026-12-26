@@ -32,11 +32,13 @@ They are written once, so that they can't disagree with each other:
 - [AGENTS.md](AGENTS.md): the short list, for people too.
 - [.github/instructions/](.github/instructions/): the full rules by topic. Each file says at the top which files it covers.
 
-In C# code, keep members in the order given in `.github/instructions/csharp-style.instructions.md`. Reviews check it.
+In C# code, keep members in the order given in `.github/instructions/csharp-style.instructions.md`, when it is there. Reviews don't comment on it.
 
 ## Where to make your changes
 
 <!-- One short entry per project: what belongs there and how to test it. -->
+
+Newcomers are often unsure where a change belongs.
 
 | Project | What belongs there | How to test it |
 |---|---|---|

@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Project>
   <ItemGroup>
-    <!-- Unit tests can use the internal members of the project that they test. -->
-    <InternalsVisibleTo Include="$(MSBuildProjectName).UnitTests" />
+    <!-- Unit tests can use the internal members of the project that they test.
+         A signed assembly can only name a friend together with its public key, so it needs the PublicKey property. -->
+    <InternalsVisibleTo Include="$(MSBuildProjectName).UnitTests" Condition="'$(SignAssembly)' != 'true' OR '$(PublicKey)' != ''" />
   </ItemGroup>
 
   <!-- Other layers add their targets in eng/<layer>.layer.targets, so that they don't have to edit this file. -->

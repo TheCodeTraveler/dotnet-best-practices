@@ -8,7 +8,7 @@ applyTo: '**/*.cs,**/*.csproj,**/*.props,**/*.targets,**/*.xml,**/.editorconfig,
 ## Every change keeps the package trim-safe and NativeAOT-safe
 
 * Every `IL2xxx`, `IL3xxx` and `IL4xxx` warning is an error in every configuration. Never put one in `NoWarn` or `WarningsNotAsErrors`, and never lower its severity.
-* No reflection on types that aren't annotated, and no `Activator.CreateInstance(Type)`, `Type.GetType(string)` or `MakeGenericType`. Use `Enum.GetValues<T>()`.
+* No reflection on types that aren't annotated, for example with `Activator.CreateInstance(Type)`, `Type.GetType(string)` or `MakeGenericType`. Use `Enum.GetValues<T>()`.
 * Fix a warning by removing the reflection. If that isn't possible, annotate with `[DynamicallyAccessedMembers]`. If that isn't possible either, ask a maintainer.
 * Don't add `[RequiresUnreferencedCode]` or `[RequiresDynamicCode]` to public API. A suppression needs a maintainer's approval, and proof from a trimmed and a NativeAOT run.
 

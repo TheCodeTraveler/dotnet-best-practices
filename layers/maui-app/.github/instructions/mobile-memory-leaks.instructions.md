@@ -1,115 +1,89 @@
 ---
 description: 'Memory leaks in .NET MAUI on iOS and Mac Catalyst: circular references and event subscriptions'
-applyTo: '**/*.cs'
+applyTo: '**/*.ios.cs,**/*.macos.cs,**/*.macios.cs,**/Platforms/iOS/**,**/Platforms/MacCatalyst/**,**/*Handler*.cs'
 ---
 
-# Memory Leaks on iOS and Mac Catalyst
+# Memory leaks on iOS and Mac Catalyst
 
-## Don't let two objects hold each other
+## Break reference cycles that include a native object
 
-On iOS and Mac Catalyst, avoid two objects that hold each other strongly when one is an `NSObject` (every `UIView` is one). Events count too: the publisher holds the subscriber.
+Look for pairs of objects that keep each other alive, where at least one is a native object (an `NSObject`, which includes every view). Subscribing to an event makes such a link: whoever raises the event now holds on to whoever listens.
 
-* Use a static event handler when the handler needs no instance state.
-* Otherwise subscribe a small helper object that isn't an `NSObject` and holds only a weak reference back.
-* In a handler, connect in `ConnectHandler` and disconnect in `DisconnectHandler`.
+* A listener that uses no fields or properties can be a `static` method.
+* A listener that needs state goes in a small plain class, not derived from `NSObject`, that reaches back through a `WeakReference`.
+* In a handler, subscribe in `ConnectHandler` and unsubscribe in `DisconnectHandler`.
 
-Why: reference counting and the garbage collector together can keep both objects alive forever.
+Why: a cycle like this may never be collected, so both objects stay in memory.
 
-Here the view holds the picker, and the picker's event holds the view. Neither is freed:
+This view never goes away, because its own text field holds it through the event:
 
 ```csharp
-public sealed class LeakingView : UIView
+public sealed class SearchBox : UIView
 {
-    readonly UIDatePicker picker = new();
+	readonly UITextField field = new();
 
-    public LeakingView()
-    {
-        AddSubview(picker);
-        picker.ValueChanged += HandleValueChanged;
-    }
+	public SearchBox()
+	{
+		AddSubview(field);
+		field.EditingChanged += HandleEditingChanged;
+	}
 
-    void HandleValueChanged(object? sender, EventArgs e) => SetNeedsLayout();
+	void HandleEditingChanged(object? sender, EventArgs e) => SetNeedsLayout();
 }
 ```
 
-A helper object breaks the circle:
+In a handler, give the event to a separate object that knows the virtual view only weakly and doesn't know the handler at all:
 
 ```csharp
-public sealed class FixedView : UIView
+public interface ISearchField : IView
 {
-    readonly UIDatePicker picker = new();
-
-    public FixedView()
-    {
-        AddSubview(picker);
-        picker.ValueChanged += new ValueChangedProxy(this).HandleValueChanged;
-    }
-
-    sealed class ValueChangedProxy(FixedView view)
-    {
-        readonly WeakReference<FixedView> weakView = new(view);
-
-        public void HandleValueChanged(object? sender, EventArgs e)
-        {
-            if (weakView.TryGetTarget(out var target))
-            {
-                target.SetNeedsLayout();
-            }
-        }
-    }
-}
-```
-
-In a handler, the helper holds the virtual view weakly and never holds the handler:
-
-```csharp
-public interface IDayPicker : IView
-{
-    void DayChanged();
+	void UpdateQuery(string query);
 }
 
-public partial class DayPickerHandler() : ViewHandler<IDayPicker, UIDatePicker>(ViewMapper)
+public partial class SearchFieldHandler() : ViewHandler<ISearchField, UITextField>(ViewMapper)
 {
-    readonly Proxy proxy = new();
+	readonly TextListener listener = new();
 
-    protected override UIDatePicker CreatePlatformView() => new();
+	protected override UITextField CreatePlatformView() => new();
 
-    protected override void ConnectHandler(UIDatePicker platformView)
-    {
-        base.ConnectHandler(platformView);
-        proxy.Connect(VirtualView, platformView);
-    }
+	protected override void ConnectHandler(UITextField platformView)
+	{
+		base.ConnectHandler(platformView);
+		listener.Start(VirtualView, platformView);
+	}
 
-    protected override void DisconnectHandler(UIDatePicker platformView)
-    {
-        proxy.Disconnect(platformView);
-        base.DisconnectHandler(platformView);
-    }
+	protected override void DisconnectHandler(UITextField platformView)
+	{
+		listener.Stop(platformView);
+		base.DisconnectHandler(platformView);
+	}
 
-    sealed class Proxy
-    {
-        WeakReference<IDayPicker>? weakVirtualView;
+	sealed class TextListener
+	{
+		WeakReference<ISearchField>? weakSearchField;
 
-        public void Connect(IDayPicker virtualView, UIDatePicker platformView)
-        {
-            weakVirtualView = new(virtualView);
-            platformView.ValueChanged += HandleValueChanged;
-        }
+		public void Start(ISearchField searchField, UITextField platformView)
+		{
+			weakSearchField = new(searchField);
+			platformView.EditingChanged += HandleEditingChanged;
+		}
 
-        public void Disconnect(UIDatePicker platformView)
-        {
-            platformView.ValueChanged -= HandleValueChanged;
-            weakVirtualView = null;
-        }
+		public void Stop(UITextField platformView)
+		{
+			platformView.EditingChanged -= HandleEditingChanged;
+			weakSearchField = null;
+		}
 
-        void HandleValueChanged(object? sender, EventArgs e)
-        {
-            if (weakVirtualView is not null && weakVirtualView.TryGetTarget(out var virtualView))
-            {
-                virtualView.DayChanged();
-            }
-        }
-    }
+		void HandleEditingChanged(object? sender, EventArgs e)
+		{
+			if (sender is UITextField field
+				&& weakSearchField is not null
+				&& weakSearchField.TryGetTarget(out var searchField))
+			{
+				searchField.UpdateQuery(field.Text ?? string.Empty);
+			}
+		}
+	}
 }
 ```
 

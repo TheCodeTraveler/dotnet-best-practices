@@ -135,13 +135,14 @@ public class KeywordTests
     Invoke-Native { dotnet build $solution -c Release -warnaserror }
     $isGuarded = Invoke-Native { dotnet msbuild src/Sample/Sample.csproj -getProperty:_IsTrimGuardedProject }
     if ($isGuarded -ne 'true') { throw "The library layer's trim checks are off for a class library." }
-    Invoke-Native { dotnet test --solution $solution -c Release --no-build --report-trx --coverage --coverage-output-format cobertura --results-directory artifacts/test-results }
+    # The commands of the build workflow.
+    Invoke-Native { dotnet test --test-modules '**/bin/Release/**/*.UnitTests.dll' --report-trx --coverage --coverage-output-format cobertura --results-directory artifacts/test-results }
 
     # Windows ignores LANG and LC_ALL. The tr-TR test case covers Turkish there.
     if (!$IsWindows) {
         $env:LANG = $env:LC_ALL = 'tr_TR.UTF-8'
         $env:SAMPLE_CULTURE = 'tr-TR'
-        Invoke-Native { dotnet test --solution $solution -c Release --no-build }
+        Invoke-Native { dotnet test --test-modules '**/bin/Release/**/*.UnitTests.dll' }
     }
 }
 finally {

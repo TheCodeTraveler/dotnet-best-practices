@@ -14,10 +14,13 @@ This file holds the short list. The rest is in `.github/instructions/`, one file
 
 - List that folder. Which files exist depends on what this repository uses.
 - Each file starts with `applyTo`: the files it covers. Before you change a file, read every instruction file that covers it. Don't count on your tool to load them.
+- Files that cover everything (`applyTo: "**"`) are for the moments named below, not for each edit.
+- Before you commit, push or copy settings from another repository, read `general.instructions.md`.
+- Before you try to reproduce a CI failure or change CI, read `ci.instructions.md`, when it is there.
 - Before you open or update a pull request, open an issue or post a comment, read `pull-requests.instructions.md`, when it is there.
 - When `ai-agents.instructions.md` is there, read it before you start.
 - The rules at the top of each file are the ones that are broken most often or cost the most.
-- In C# code, members follow a fixed order. The rule is in `csharp-style.instructions.md`. Follow it in code you write, and point it out in code you review.
+- In C# code, members follow a fixed order: see `csharp-style.instructions.md`, when it is there. Follow it in code you write. Don't comment on it in a review.
 
 ## Always
 

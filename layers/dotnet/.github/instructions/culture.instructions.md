@@ -22,5 +22,9 @@ var header = string.Create(CultureInfo.InvariantCulture, $"ratio={ratio}");
 
 Don't call these on a machine string without saying which culture or comparison you mean: `ToUpper()`, `ToLower()`, `StartsWith(string)`, `EndsWith(string)`, `IndexOf(string)`, `string.Compare` and `RegexOptions.IgnoreCase`.
 
+## The build doesn't check this
+
+To get warnings, turn on CA1304, CA1305, CA1310 and CA1311 at the end of `.editorconfig`.
+
 ## Tests
 See [tests.instructions.md](tests.instructions.md) for the culture tests.

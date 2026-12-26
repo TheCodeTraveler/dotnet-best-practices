@@ -15,9 +15,10 @@ In C# code, also flag:
 - `is { }`, also nested. Use a type pattern or `is not null`.
 - The null-forgiving operator `!`, except in a test that passes null on purpose.
 - A `Task` or `ValueTask` that nothing awaits or observes, and an `async` lambda passed as an `Action`.
-- Members out of order. The order: fields, constructors, finalizers, delegates, events, enums, interfaces, extension blocks, properties, indexers, conversion operators, operators, methods, structs, classes. Then by access, from public to private; static before instance; readonly before other fields. The full rule is in [csharp-style.instructions.md](instructions/csharp-style.instructions.md).
 - Keywords, URLs, file names or data formats handled with the current culture.
 
 ## What not to flag
+
+Member order and formatting. They never block a pull request or need another review round.
 
 A far-fetched edge case that no real app would hit is never a blocker. Mention it once at most, as low and optional.

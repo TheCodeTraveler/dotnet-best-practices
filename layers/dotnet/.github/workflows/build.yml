@@ -11,7 +11,8 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # Only a newer push to the same pull request cancels a run, so every commit on main gets a result.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # Path to the solution. Empty means the only .slnx or .sln file in the repo.
@@ -39,30 +40,41 @@ jobs:
             exit 1
           fi
           echo "SOLUTION=$solution" >> "$GITHUB_ENV"
+          if [ -n "$(git ls-files '*.UnitTests.csproj')" ]; then
+            echo "HAS_UNIT_TESTS=true" >> "$GITHUB_ENV"
+          else
+            echo "::notice::No *.UnitTests.csproj project, so there are no tests to run."
+          fi
 
       - name: Install the .NET SDK from global.json
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
 
-      # Installs nothing when no project needs a workload.
+      # Only for projects that need a workload, because the command also installs the newest workload set
+      # unless global.json names one with sdk.workloadVersion.
       - name: Install workloads
-        run: dotnet workload restore "$SOLUTION"
+        run: |
+          if git grep -qiE '<UseMaui(Core)?>true|(net[0-9]+\.[0-9]+|\$\(NetVersion\))-(android|ios|maccatalyst|macos|tvos|browser)' -- '*.csproj' '*.props' '*.targets'; then
+            dotnet workload restore "$SOLUTION"
+          fi
 
       - name: Build
         run: dotnet build "$SOLUTION" -c Release
 
+      # Runs the built test assemblies, because "dotnet test --solution" stops when the solution also has a .NET MAUI app.
       - name: Test
-        run: dotnet test --solution "$SOLUTION" -c Release --no-build --report-trx --coverage --coverage-output-format cobertura --results-directory artifacts/test-results
+        if: env.HAS_UNIT_TESTS == 'true'
+        run: dotnet test --test-modules "**/bin/Release/**/*.UnitTests.dll" --report-trx --coverage --coverage-output-format cobertura --results-directory artifacts/test-results
 
       # Turkish finds the most culture bugs: it upper-cases "i" to a dotted "İ", and it writes 3.5 as 3,5.
       # Windows ignores LANG and LC_ALL, so this step is skipped there.
       - name: Test again in Turkish
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && env.HAS_UNIT_TESTS == 'true'
         env:
           LANG: tr_TR.UTF-8
           LC_ALL: tr_TR.UTF-8
-        run: dotnet test --solution "$SOLUTION" -c Release --no-build
+        run: dotnet test --test-modules "**/bin/Release/**/*.UnitTests.dll"
 
       - name: Upload test results
         if: always()

@@ -1,10 +1,10 @@
-# Suppress: EC112
 # top-most EditorConfig file
 root = true
 
 # Default settings:
 # Use 4 spaces as indentation
-# Editors don't add a newline at the end of a file
+# No newline at the end of a file. `dotnet format` removes the last line break of every C# file,
+# and `dotnet format --verify-no-changes` fails until it has.
 [*]
 insert_final_newline = false
 indent_style = space
@@ -49,7 +49,8 @@ dotnet_sort_system_directives_first = true
 
 # Member order (see .github/instructions/csharp-style.instructions.md)
 # No project references StyleCop.Analyzers, because it is too noisy while you write code. So these StyleCop lines do nothing in a build.
-# They are here for the nightly format bot, which turns StyleCop on for its own run. The eight categories stay off so that only the order rules run then.
+# A repo that references StyleCop.Analyzers removes that reference.
+# The lines are for a format script or bot that turns StyleCop on for its own run. The eight categories stay off so that only the order rules run then.
 dotnet_analyzer_diagnostic.category-StyleCop.CSharp.SpecialRules.severity = none
 dotnet_analyzer_diagnostic.category-StyleCop.CSharp.SpacingRules.severity = none
 dotnet_analyzer_diagnostic.category-StyleCop.CSharp.ReadabilityRules.severity = none
@@ -59,7 +60,7 @@ dotnet_analyzer_diagnostic.category-StyleCop.CSharp.MaintainabilityRules.severit
 dotnet_analyzer_diagnostic.category-StyleCop.CSharp.LayoutRules.severity = none
 dotnet_analyzer_diagnostic.category-StyleCop.CSharp.DocumentationRules.severity = none
 
-# SA1201: Elements should appear in the correct order (fields -> constructors -> finalizers -> delegates -> events -> enums -> interfaces -> properties -> indexers -> methods)
+# SA1201: kinds of members, in the order given in .github/instructions/csharp-style.instructions.md
 dotnet_diagnostic.SA1201.severity = warning
 
 # SA1202: Elements should be ordered by access (public -> internal -> protected internal -> protected -> private protected -> private)
@@ -71,7 +72,7 @@ dotnet_diagnostic.SA1204.severity = warning
 # SA1214: Readonly fields should appear before non-readonly fields
 dotnet_diagnostic.SA1214.severity = warning
 
-# IDE0160: Use file scoped namespace
+# IDE0161: Use file scoped namespace
 csharp_style_namespace_declarations = file_scoped:error
 
 # CS4014: Because this call is not awaited, execution of the current method continues before the call is completed
@@ -81,9 +82,6 @@ dotnet_diagnostic.CS4014.severity = error
 # An existing repo that has these already can start them at warning.
 dotnet_diagnostic.CA2012.severity = error
 dotnet_diagnostic.CA2008.severity = error
-
-# CS1998 : This async method lacks 'await' operators and will run synchronously. Consider using the 'await' operator to await non-blocking API calls, or 'await Task.Run(...)' to do CPU-bound work on a background thread.
-dotnet_diagnostic.CS1998.severity = error
 
 # Remove explicit default access modifiers
 dotnet_style_require_accessibility_modifiers = omit_if_default:error
@@ -155,7 +153,7 @@ dotnet_naming_style.static_field_style.required_prefix =
 
 # Modifier preferences
 csharp_prefer_static_local_function = true:suggestion
-csharp_preferred_modifier_order = public,private,protected,internal,static,extern,new,virtual,abstract,sealed,override,readonly,unsafe,volatile,async:error
+csharp_preferred_modifier_order = public,private,protected,internal,file,static,extern,new,virtual,abstract,sealed,override,readonly,unsafe,required,volatile,async:error
 
 # CA1822: Member does not access instance data and can be marked as static
 # Only a suggestion, so that it also suits projects with several target frameworks, where one platform's part may need the instance.
@@ -187,9 +185,6 @@ dotnet_diagnostic.CA2264.severity = error
 
 # MVVMTK0042: the [ObservableProperty] field can be a partial property (only in projects that use [ObservableProperty])
 dotnet_diagnostic.MVVMTK0042.severity = error
-
-# XC0045: Binding property not found (only in .NET MAUI projects)
-dotnet_diagnostic.XC0045.severity = error
 
 # Culture rules CA1304, CA1305, CA1310 and CA1311 report string and number calls that don't say which culture they use.
 # They are off, because they are noisy for people who contribute now and then. To turn them on, remove the "# " in front of these lines.

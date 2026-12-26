@@ -68,6 +68,8 @@ Why: the label holds the pull request back for the next major version, and only 
 
 Make a small, correct improvement that a reviewer suggests, even when it is slightly out of scope. Decline only what is wrong or risky, and say why. A proven speed-up that keeps every test, assertion and timeout is worth merging, however small.
 
+Why: correctness is worth more than strict scope.
+
 ### One pull request for one broken build
 <!-- since 2026-12-08 -->
 

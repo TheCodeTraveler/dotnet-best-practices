@@ -18,10 +18,13 @@ A reader understands a name without reading the code behind it.
 
 Why: names tell the story of the code, so it needs no comment.
 
-Apply naming rules to the code that you add or change. Rename other code in a pull request of its own.
+Which code to rename, and when: see "Keep naming and style cleanups separate" in [general.instructions.md](general.instructions.md).
 
 ## Fields
+<!-- since 2026-12-18 -->
 Leave out the `private` keyword, use no `_` or `s_` prefix, and give `public` and `internal` fields PascalCase. Private and protected fields are camelCase. Constants and `static readonly` fields follow the same rule. The build checks this.
+
+Why: `private` is already the default in C#.
 
 ```csharp
 readonly Uri serviceUri;
