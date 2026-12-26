@@ -9,7 +9,7 @@ Pick the layers a repo needs. Start with `every-repo`.
 | Layer | For | What it adds |
 |---|---|---|
 | `every-repo` | every repo | `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, Copilot instructions, `.gitignore`, `.gitattributes` |
-| `github` | repos on GitHub | pull request and issue templates, security policy, Dependabot |
+| `github` | repos on GitHub | pull request and issue templates, security policy, Dependabot and its auto-merge, pull request rules |
 | `dotnet` | .NET code | `.editorconfig`, shared MSBuild and package files, `global.json`, a build and test workflow, C# rules |
 | `library` | libraries shipped as packages | trimming and NativeAOT checks, library rules |
 | `maui-app` | .NET MAUI apps | platform file suffixes, MAUI, memory leak and sample page rules |
@@ -34,10 +34,25 @@ git init
 pwsh ../best-practices/apply.ps1 -Layers every-repo,github,dotnet
 ```
 
-Then:
+Then fill in what only you know:
 
-1. Fill in the "About this repository" section of `AGENTS.md`, and every other place marked with a `__NAME__` placeholder.
-2. Review the changes with `git diff --cached` and commit.
+| Layer | File | Fill in |
+|---|---|---|
+| `every-repo` | `AGENTS.md` | `__REPO_NAME__` and the "About this repository" section |
+| `every-repo` | `CONTRIBUTING.md` | `__REPO_NAME__`, `<private contact>` and the table of projects |
+| `ai-agents` | `.github/instructions/ai-agents.instructions.md` | `<owner>` |
+
+Review the changes with `git diff --cached` and commit.
+
+On GitHub:
+
+* For the Dependabot auto-merge: allow auto-merge, let GitHub Actions approve pull requests, and require status checks on the default branch.
+* Turn on private vulnerability reporting, which `SECURITY.md` uses.
+
+With the `dotnet` layer:
+
+* A test project's name ends in `.UnitTests`.
+* Package versions are in `Directory.Packages.props`. A `PackageReference` has no `Version`.
 
 ## Apply to an existing repo
 
