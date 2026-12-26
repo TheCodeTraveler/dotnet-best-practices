@@ -1,0 +1,322 @@
+#!/usr/bin/env pwsh
+# Tests apply.ps1 against small throwaway repos. Needs only git and PowerShell 7.
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+
+$repoRoot = Split-Path $PSScriptRoot
+$applyScript = Join-Path $repoRoot 'apply.ps1'
+$workFolder = Join-Path ([IO.Path]::GetTempPath()) "apply-tests-$([Guid]::NewGuid().ToString('n'))"
+New-Item -ItemType Directory $workFolder | Out-Null
+
+# The user's own git settings (commit signing, line endings, hooks) must not change the results.
+$env:GIT_CONFIG_GLOBAL = (New-Item -ItemType File (Join-Path $workFolder 'gitconfig')).FullName
+$env:GIT_CONFIG_NOSYSTEM = '1'
+$env:GIT_AUTHOR_NAME = $env:GIT_COMMITTER_NAME = 'Test'
+$env:GIT_AUTHOR_EMAIL = $env:GIT_COMMITTER_EMAIL = 'test@example.com'
+
+$script:failures = 0
+$script:count = 0
+
+function Invoke-Git {
+    git @args
+    if ($LASTEXITCODE) { throw "git $args failed." }
+}
+
+function Set-Files([string] $root, [hashtable] $files) {
+    foreach ($path in $files.Keys) {
+        $file = Join-Path $root $path
+        New-Item -ItemType Directory -Force (Split-Path $file) | Out-Null
+        [IO.File]::WriteAllText($file, $files[$path])
+    }
+}
+
+function Save-Commit([string] $root, [string] $message = 'change') {
+    Invoke-Git -C $root add -A
+    Invoke-Git -C $root commit --quiet --allow-empty -m $message
+}
+
+function New-Repo([hashtable] $files = @{}) {
+    $root = Join-Path $workFolder ([Guid]::NewGuid().ToString('n'))
+    Invoke-Git init --quiet -b main $root
+    if ($files.Count) {
+        Set-Files $root $files
+        Save-Commit $root 'start'
+    }
+    $root
+}
+
+function Get-Lines([string[]] $lines) { ($lines -join "`n") + "`n" }
+
+function New-Source {
+    New-Repo @{
+        'layers/every-repo/AGENTS.md'              = Get-Lines 'rule one', 'a', 'b', 'c', 'd', 'e', 'rule two'
+        'layers/every-repo/docs/My Notes.md'       = Get-Lines 'notes'
+        'layers/every-repo/.github/PULL_REQUEST_TEMPLATE.md' = Get-Lines 'template'
+        'layers/dotnet/.editorconfig'              = Get-Lines 'severity = error', '1', '2', '3', '4', '5', 'indent = tab'
+        'layers/dotnet/icon.bin'                   = "PNG`0`u{1}`u{2}"
+        'layers/maui-app/eng/devices.ps1'          = Get-Lines 'devices'
+    }
+}
+
+function Invoke-Apply([string] $target, [string] $source, [string] $layers) {
+    $arguments = @('-NoProfile', '-File', $applyScript, '-Source', $source)
+    if ($layers) { $arguments += '-Layers', $layers }
+    Push-Location $target
+    try { $output = pwsh @arguments 2>&1 | Out-String }
+    finally { Pop-Location }
+    [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
+}
+
+function Assert([bool] $condition, [string] $message) {
+    if (!$condition) { throw $message }
+}
+
+function Assert-Exit($result, [int] $expected) {
+    Assert ($result.ExitCode -eq $expected) "Expected exit code $expected, got $($result.ExitCode):`n$($result.Output)"
+}
+
+function Assert-Says($result, [string] $text) {
+    Assert ($result.Output.Contains($text)) "Expected '$text' in:`n$($result.Output)"
+}
+
+function Read-File([string] $root, [string] $path) { [IO.File]::ReadAllText((Join-Path $root $path)) }
+
+function Test-Case([string] $name, [scriptblock] $test) {
+    $script:count++
+    try {
+        & $test
+        "pass  $name"
+    }
+    catch {
+        $script:failures++
+        "FAIL  $name`n      $($_.Exception.Message)"
+    }
+}
+
+# A target that has every-repo and dotnet applied and committed.
+function New-AppliedTarget([string] $source) {
+    $target = New-Repo
+    Assert-Exit (Invoke-Apply $target $source 'every-repo,dotnet') 0
+    Save-Commit $target 'apply'
+    $target
+}
+
+Test-Case 'A new repo gets every file of the chosen layers, staged, with a record' {
+    $source = New-Source
+    $target = New-Repo
+
+    $result = Invoke-Apply $target $source 'every-repo,dotnet'
+
+    Assert-Exit $result 0
+    foreach ($path in 'AGENTS.md', 'docs/My Notes.md', '.editorconfig', 'icon.bin') {
+        Assert (Test-Path (Join-Path $target $path)) "Missing $path"
+    }
+    Assert (!(Test-Path (Join-Path $target 'eng/devices.ps1'))) 'A layer that was not chosen was applied'
+    $record = Read-File $target '.github/best-practices.json' | ConvertFrom-Json
+    Assert ($record.commit -eq (git -C $source rev-parse HEAD)) 'Wrong commit in the record'
+    Assert (($record.layers -join ',') -eq 'every-repo,dotnet') 'Wrong layers in the record'
+    Assert (!(git -C $target status --porcelain | Where-Object { $_ -notmatch '^A ' })) 'Not everything is staged'
+}
+
+Test-Case 'Changes on both sides to different lines are both kept' {
+    $source = New-Source
+    $target = New-AppliedTarget $source
+    Set-Files $target @{ '.editorconfig' = Get-Lines 'severity = none', '1', '2', '3', '4', '5', 'indent = tab' }
+    Save-Commit $target
+    Set-Files $source @{ 'layers/dotnet/.editorconfig' = Get-Lines 'severity = error', '1', '2', '3', '4', '5', 'indent = space' }
+    Save-Commit $source
+
+    $result = Invoke-Apply $target $source
+
+    Assert-Exit $result 0
+    Assert-Says $result 'Changed (1)'
+    $text = (Read-File $target '.editorconfig') -replace "`r"
+    Assert ($text.Contains('severity = none') -and $text.Contains('indent = space')) "Lost a change:`n$text"
+}
+
+Test-Case 'Changes on both sides to the same line are a conflict for a person' {
+    $source = New-Source
+    $target = New-AppliedTarget $source
+    Set-Files $target @{ '.editorconfig' = Get-Lines 'severity = none', '1', '2', '3', '4', '5', 'indent = tab' }
+    Save-Commit $target
+    Set-Files $source @{ 'layers/dotnet/.editorconfig' = Get-Lines 'severity = warning', '1', '2', '3', '4', '5', 'indent = tab' }
+    Save-Commit $source
+
+    $result = Invoke-Apply $target $source
+
+    Assert-Exit $result 1
+    Assert-Says $result '.editorconfig  (conflict'
+    Assert ((Read-File $target '.editorconfig').Contains('<<<<<<<')) 'No conflict markers'
+    Assert ([bool](git -C $target ls-files --unmerged)) 'The conflict is not marked in the index'
+}
+
+Test-Case 'A file that the repo removed stays removed' {
+    $source = New-Source
+    $target = New-AppliedTarget $source
+    Invoke-Git -C $target rm --quiet AGENTS.md
+    Save-Commit $target
+    Set-Files $source @{ 'layers/every-repo/AGENTS.md' = Get-Lines 'new text' }
+    Save-Commit $source
+
+    $result = Invoke-Apply $target $source
+
+    Assert-Exit $result 0
+    Assert-Says $result 'AGENTS.md  (this repo removed it)'
+    Assert (!(Test-Path (Join-Path $target 'AGENTS.md'))) 'The file came back'
+}
+
+Test-Case 'A file that the layer removed is removed, or kept when the repo changed it' {
+    $source = New-Source
+    $target = New-AppliedTarget $source
+    Set-Files $target @{ 'AGENTS.md' = Get-Lines 'our own rule' }
+    Save-Commit $target
+    Invoke-Git -C $source rm --quiet layers/every-repo/AGENTS.md 'layers/every-repo/docs/My Notes.md'
+    Save-Commit $source
+
+    $result = Invoke-Apply $target $source
+
+    Assert-Exit $result 1
+    Assert-Says $result 'AGENTS.md  (removed from the layer, but changed here'
+    Assert (Test-Path (Join-Path $target 'AGENTS.md')) 'The changed file was removed'
+    Assert (!(Test-Path (Join-Path $target 'docs/My Notes.md'))) 'The unchanged file was kept'
+}
+
+Test-Case 'An existing repo keeps its own files and hears which ones to merge' {
+    $source = New-Source
+    $target = New-Repo @{
+        'AGENTS.md'                        = Get-Lines 'ours'
+        'docs/My Notes.md'                 = Get-Lines 'notes'
+        '.github/pull_request_template.md' = Get-Lines 'ours'
+    }
+
+    $result = Invoke-Apply $target $source 'every-repo'
+
+    Assert-Exit $result 1
+    Assert-Says $result 'AGENTS.md  (this repo has its own'
+    Assert-Says $result 'docs/My Notes.md  (already the same)'
+    Assert-Says $result '.github/pull_request_template.md  (this repo has its own'
+    Assert-Says $result ':layers/every-repo/AGENTS.md'
+    Assert ((Read-File $target 'AGENTS.md') -eq (Get-Lines 'ours')) 'Its own file was overwritten'
+}
+
+Test-Case 'An ignored file that is already there is left alone' {
+    $source = New-Source
+    $target = New-Repo @{ '.gitignore' = Get-Lines 'AGENTS.md' }
+    Set-Files $target @{ 'AGENTS.md' = Get-Lines 'ours' }
+
+    $result = Invoke-Apply $target $source 'every-repo'
+
+    Assert-Exit $result 1
+    Assert ((Read-File $target 'AGENTS.md') -eq (Get-Lines 'ours')) 'Its own file was overwritten'
+}
+
+Test-Case 'A layer can be added later' {
+    $source = New-Source
+    $target = New-AppliedTarget $source
+
+    $result = Invoke-Apply $target $source 'maui-app'
+
+    Assert-Exit $result 0
+    Assert (Test-Path (Join-Path $target 'eng/devices.ps1')) 'The new layer is missing'
+    $record = Read-File $target '.github/best-practices.json' | ConvertFrom-Json
+    Assert (($record.layers -join ',') -eq 'every-repo,dotnet,maui-app') 'Wrong layers in the record'
+}
+
+Test-Case 'Running again with nothing new changes nothing' {
+    $source = New-Source
+    $target = New-AppliedTarget $source
+
+    $result = Invoke-Apply $target $source
+
+    Assert-Exit $result 0
+    Assert-Says $result 'Already up to date.'
+    Assert (!(git -C $target status --porcelain)) 'Something changed'
+}
+
+Test-Case 'A binary file is added and updated' {
+    $source = New-Source
+    $target = New-AppliedTarget $source
+    Set-Files $source @{ 'layers/dotnet/icon.bin' = "PNG`0`u{3}`u{4}`u{5}" }
+    Save-Commit $source
+
+    $result = Invoke-Apply $target $source
+
+    Assert-Exit $result 0
+    Assert ((git -C $target rev-parse ':icon.bin') -eq (git -C $source rev-parse 'HEAD:layers/dotnet/icon.bin')) 'The binary file differs'
+}
+
+Test-Case 'A checkout with CRLF line endings can be updated' {
+    $source = New-Source
+    $target = New-AppliedTarget $source
+    Invoke-Git -C $target config core.autocrlf true
+    Get-ChildItem $target -File -Force | Remove-Item -Force
+    Invoke-Git -C $target checkout --quiet -- .
+    Assert ((Read-File $target '.editorconfig').Contains("`r`n")) 'The checkout has no CRLF'
+    Set-Files $source @{ 'layers/dotnet/.editorconfig' = Get-Lines 'severity = error', '1', '2', '3', '4', '5', 'indent = space' }
+    Save-Commit $source
+
+    $result = Invoke-Apply $target $source
+
+    Assert-Exit $result 0
+    Assert ((Read-File $target '.editorconfig').Contains("indent = space`r`n")) 'Not updated, or line endings lost'
+}
+
+Test-Case 'It stops with a clear message and changes nothing when it cannot run safely' {
+    $source = New-Source
+    $plainFolder = (New-Item -ItemType Directory (Join-Path $workFolder 'plain')).FullName
+    $dirty = New-Repo @{ 'README.md' = 'x' }
+    Set-Files $dirty @{ 'README.md' = 'y' }
+    $clean = New-Repo @{ 'folder/file.txt' = 'x' }
+    $foreignRecord = New-Repo @{ '.github/best-practices.json' = '{ "commit": "1111111111111111111111111111111111111111", "layers": ["dotnet"] }' }
+
+    $cases = @(
+        @{ Target = $plainFolder; Layers = 'dotnet'; Says = "isn't a git repo" }
+        @{ Target = $dirty; Layers = 'dotnet'; Says = 'Commit or stash' }
+        @{ Target = (Join-Path $clean 'folder'); Layers = 'dotnet'; Says = 'root of the repo' }
+        @{ Target = $clean; Layers = 'nope'; Says = 'Unknown layer: nope. Layers: dotnet, every-repo, maui-app.' }
+        @{ Target = $clean; Layers = ''; Says = 'Say which layers' }
+        @{ Target = $foreignRecord; Layers = ''; Says = "isn't in the history" }
+    )
+    foreach ($case in $cases) {
+        $result = Invoke-Apply $case.Target $source $case.Layers
+        Assert-Exit $result 2
+        Assert-Says $result $case.Says
+    }
+    Assert (!(git -C $clean status --porcelain)) 'Something changed'
+}
+
+# The repo's own layers, as they are on disk now.
+$realSource = New-Repo
+Copy-Item (Join-Path $repoRoot 'layers') $realSource -Recurse -Force
+Save-Commit $realSource
+$realLayers = @(Get-ChildItem (Join-Path $realSource 'layers') -Directory -Force | ForEach-Object Name)
+$layerFiles = @(foreach ($layer in $realLayers) {
+        git -C $realSource ls-files "layers/$layer" | ForEach-Object { $_.Substring("layers/$layer/".Length) }
+    })
+
+Test-Case 'No two layers carry the same file' {
+    $shared = @($layerFiles | Group-Object { $_.ToLowerInvariant() } | Where-Object Count -gt 1 | ForEach-Object Name)
+
+    Assert (!$shared) "In more than one layer: $($shared -join ', ')"
+}
+
+Test-Case "All of this repo's layers apply to an empty folder" {
+    $target = New-Repo
+
+    $result = Invoke-Apply $target $realSource ($realLayers -join ',')
+
+    Assert-Exit $result 0
+    $missing = @($layerFiles | Where-Object { !(Test-Path -LiteralPath (Join-Path $target $_)) })
+    Assert (!$missing) "Missing: $($missing -join ', ')"
+}
+
+Test-Case 'AGENTS.md stays short enough for agents to read it all' {
+    $agents = Join-Path $repoRoot 'layers/every-repo/AGENTS.md'
+
+    Assert (@(Get-Content $agents).Count -lt 200) 'More than 200 lines'
+    Assert ((Get-Item $agents).Length -lt 20KB) 'More than 20 KB'
+}
+
+Remove-Item $workFolder -Recurse -Force
+"$($script:count - $script:failures) of $script:count passed"
+exit ($script:failures ? 1 : 0)
