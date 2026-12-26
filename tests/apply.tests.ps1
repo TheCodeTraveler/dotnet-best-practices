@@ -686,6 +686,16 @@ Test-Case 'A file that differs only in line endings that git converts is already
     Assert ((Read-Record $target).ownFiles.Count -eq 0) 'It is listed as an own file'
 }
 
+Test-Case 'A submodule in a folder whose name ends in proj does not stop the script' {
+    $source = New-Source
+    $target = New-Repo
+    New-Item -ItemType Directory (Join-Path $target 'external/proj') | Out-Null
+    Invoke-Git -C $target update-index --add --cacheinfo "160000,$(git -C $source rev-parse HEAD),external/proj"
+    Invoke-Git -C $target commit --quiet -m 'submodule'
+
+    Assert-Exit (Invoke-Apply $target $source 'every-repo') 0
+}
+
 # The repo's own layers, as they are on disk now.
 $realSource = New-Repo
 Copy-Item (Join-Path $repoRoot 'layers') $realSource -Recurse -Force

@@ -236,7 +236,7 @@ foreach ($difference in $differences) {
 
 # Without an import, the checks in a layer's MSBuild part are off and nothing else says so.
 $msbuildFiles = @(git -c core.quotePath=false ls-files -- '*.props' '*.targets' '*proj' | Select-Object -Unique)
-$imports = @($msbuildFiles | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { (Get-Content -LiteralPath $_ -Raw) -replace '(?s)<!--.*?-->' }) -join "`n"
+$imports = @($msbuildFiles | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | ForEach-Object { (Get-Content -LiteralPath $_ -Raw) -replace '(?s)<!--.*?-->' }) -join "`n"
 foreach ($part in @(git -c core.quotePath=false ls-files -- 'eng/*.layer.props' 'eng/*.layer.targets' | Select-Object -Unique)) {
     $layerName, $null, $kind = (Split-Path $part -Leaf).Split('.')
     if ($imports -notmatch "<Import\s[^>]*(\*|$([regex]::Escape($layerName)))\.layer\.$kind") {

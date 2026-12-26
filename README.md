@@ -122,7 +122,7 @@ Then do the steps above. In the test project file, reference `..\MyApp.Core\MyAp
 5. [Fill in the placeholders](#fill-in-the-placeholders).
 6. Build and test, then commit.
 
-A rule that is new to old code can report many findings. Start those as warnings, and keep that as an exception (below) until the code is clean. A plain `dotnet format --verify-no-changes` still fails on those warnings. Add `--severity error` to the check until then. Wrong whitespace fails it either way, so run `dotnet format whitespace` once.
+A rule that is new to old code can report many findings. Start those as warnings, and keep that as an exception (below) until the code is clean. A plain `dotnet format --verify-no-changes` still fails on those warnings. Add `--severity error` to the check until then. Wrong whitespace and unsorted `using` lines fail it either way. Fix them once with `dotnet format --severity error --exclude-diagnostics CS0612 CS0618 CS0672 CS1062 CS1064`.
 
 ## Fill in the placeholders
 
