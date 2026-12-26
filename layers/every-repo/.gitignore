@@ -1,0 +1,38 @@
+# Build output
+[Bb]in/
+[Oo]bj/
+artifacts/
+*.binlog
+
+# Test and coverage results
+TestResults/
+TestResult.xml
+*.trx
+coverage*.xml
+CoverageReport/
+
+# Packages
+*.nupkg
+*.snupkg
+
+# IDE and user files
+.vs/
+.idea/
+*.user
+*.suo
+*.userprefs
+
+# Operating system
+.DS_Store
+Thumbs.db
+
+# Secrets and signing keys
+.env
+*.keystore
+*.p12
+*.pfx
+*.mobileprovision
+
+# Personal agent settings
+CLAUDE.local.md
+.claude/settings.local.json
