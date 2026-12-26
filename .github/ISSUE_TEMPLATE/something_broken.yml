@@ -1,0 +1,27 @@
+name: The script or a config file doesn't work
+description: apply.ps1, a setting or a workflow does something wrong
+title: "[BUG] "
+body:
+  - type: textarea
+    attributes:
+      label: What happens
+      description: The command you ran and its output. Remove anything private.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Environment
+      value: |
+        - Operating system:
+        - git:
+        - PowerShell:
+        - .NET SDK:
+        - Layers:
+        - Commit of this repo:
+    validations:
+      required: true

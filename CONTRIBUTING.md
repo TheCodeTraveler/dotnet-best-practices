@@ -1,0 +1,26 @@
+# Contributing
+
+Thank you for helping. New rules, better wording, questions and disagreement are all welcome. Please follow the [code of conduct](CODE_OF_CONDUCT.md).
+
+## Propose a rule
+
+Open an issue with the "Suggest a rule" form, or go straight to a pull request. Say:
+
+* the rule, in one or two sentences,
+* why: what went wrong or goes better,
+* an example, when it helps,
+* how it is enforced: a build error, a test, a workflow, or people and reviews,
+* which layer it belongs to.
+
+These rules are opinionated, and the maintainer decides what goes in. A rule that fits only one repository stays in that repository.
+
+## Make a change
+
+1. Fork and create a branch.
+2. Change one rule per pull request. [AGENTS.md](AGENTS.md#adding-a-rule) shows the form of a rule.
+3. Run `pwsh tests/apply.tests.ps1`. After a change to a config, MSBuild or package file, also run `pwsh tests/sample.ps1`.
+4. Open a pull request and fill in the template.
+
+## Questions
+
+Use the "Question or disagree with a rule" form, or start a discussion.

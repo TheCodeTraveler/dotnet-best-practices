@@ -1,0 +1,31 @@
+name: Suggest a rule
+description: A new rule for one of the layers
+title: "[Rule] "
+body:
+  - type: textarea
+    attributes:
+      label: The rule
+      description: One or two sentences. Lead with what to do.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Why
+      description: What went wrong without it, or what goes better with it.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Example
+  - type: textarea
+    attributes:
+      label: How is it enforced?
+      description: A build error, a test, a workflow, or people and reviews.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Layer
+      description: For example every-repo, dotnet or maui-app.
+    validations:
+      required: true
