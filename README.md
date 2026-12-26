@@ -52,6 +52,8 @@ On GitHub:
 With the `dotnet` layer:
 
 * A test project's name ends in `.UnitTests`.
+* The build workflow expects one solution file. Set `SOLUTION` in it when there are more.
+* The build workflow runs on Linux. To use another runner, set the repository variable `BUILD_RUNNER`.
 * Package versions are in `Directory.Packages.props`. A `PackageReference` has no `Version`.
 
 ## Apply to an existing repo
