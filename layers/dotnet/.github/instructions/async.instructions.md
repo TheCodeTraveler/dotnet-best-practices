@@ -40,6 +40,21 @@ Watch out for these:
 
 ## Writing async methods
 
+### Check arguments before the `async` part
+An `async` method puts an argument exception into its task. In a public method, check the arguments without `async`, and return the task of an `async` method.
+
+Why: the caller sees the mistake at the call, also when it awaits the task later.
+
+```csharp
+public Task Rename(string path, string name, CancellationToken token = default)
+{
+	ArgumentNullException.ThrowIfNull(path);
+	ArgumentNullException.ThrowIfNull(name);
+
+	return Move(path, name, token);
+}
+```
+
 ### Write `async void` only for event handlers and overrides
 An `async` lambda passed as an `Action` is `async void` too. Use the overload that can be awaited.
 
@@ -56,7 +71,7 @@ Make the method `async` and await the task there.
 Why: the task would finish after the block has ended.
 
 ```csharp
-public async Task<string> Read(string path, CancellationToken token = default)
+async Task<string> Read(string path, CancellationToken token)
 {
 	using var reader = new StreamReader(path);
 	return await reader.ReadToEndAsync(token);
@@ -64,7 +79,7 @@ public async Task<string> Read(string path, CancellationToken token = default)
 ```
 
 ### Take a `CancellationToken`
-Every method that returns a task takes a `CancellationToken` as its last parameter. Public methods give it a default value. Other methods don't. Pass it on to every call that takes one, and check it with `ThrowIfCancellationRequested()`, except in code that XAML calls directly.
+Every method that returns a task takes a `CancellationToken` as its last parameter, unless nothing in it can be cancelled or its signature is fixed: a test method, or an override or interface implementation such as `DisposeAsync`. Public methods give it a default value. Other methods don't. Pass it on to every call that takes one, and check it with `ThrowIfCancellationRequested()`, except in code that XAML calls directly.
 
 Why: callers can cancel. XAML can't catch the exception.
 

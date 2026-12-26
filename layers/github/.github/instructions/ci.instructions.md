@@ -29,7 +29,7 @@ Why: a second check for the same thing causes merge conflicts and extra release 
 ## Store a secret from a hidden prompt
 <!-- since 2026-11-21 -->
 
-Use a script that reads the secret from a hidden prompt, checks its format and access, and saves it without a line break. Never pipe the clipboard into the command.
+Run `gh secret set <NAME>` in your own terminal and paste the secret at its hidden prompt. For a secret with several lines, such as a key file, use `gh secret set <NAME> < <file>`. Check its format and access first. Never pipe the clipboard into the command.
 
 Why: copying the command replaces the clipboard, so the command itself is stored as the secret.
 

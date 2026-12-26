@@ -84,6 +84,8 @@ Pin the first SDK of the .NET major, and depend on the oldest framework release 
 
 Why: apps can then use any later release.
 
+When the repository uses Dependabot, list these packages under `ignore` in `.github/dependabot.yml`. Otherwise Dependabot raises them, and an auto-merge takes it.
+
 ## OS minimums match the framework
 <!-- since 2026-10-23 -->
 

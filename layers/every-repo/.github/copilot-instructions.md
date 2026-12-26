@@ -8,12 +8,12 @@ The rules of this repository are in [AGENTS.md](../AGENTS.md) and [.github/instr
 - A change in behavior without a test.
 - A pull request title that doesn't say what the diff changes. Suggest a better one.
 - A fixed issue without a `- Fixes #N` line, or a closing keyword before an issue that the pull request doesn't fix.
-- A change that can break users without a "Breaking changes and release notes" section.
+- A change that can break users, when the description doesn't say what breaks and how to migrate.
 
 In C# code, also flag:
 
 - `is { }`, also nested. Use a type pattern or `is not null`.
-- The null-forgiving operator `!`, except in a test that passes null on purpose.
+- The null-forgiving operator `!`, except in a test that passes null on purpose or on a path in an EF Core query, such as `Include`.
 - A `Task` or `ValueTask` that nothing awaits or observes, and an `async` lambda passed as an `Action`.
 - Keywords, URLs, file names or data formats handled with the current culture.
 

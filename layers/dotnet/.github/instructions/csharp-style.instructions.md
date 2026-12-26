@@ -40,7 +40,7 @@ if (order.Size is Size size)
 ```
 
 ### Don't use the null-forgiving operator `!`
-Use a type pattern or a null check. The one exception is a test that passes null on purpose.
+Use a type pattern or a null check. There are two exceptions: a test that passes null on purpose, and a path over an optional navigation in an EF Core query, such as `Include(order => order.Customer!.Address)`.
 
 Why: `!` hides a warning instead of handling null, so it can bring in a bug that nobody notices.
 
@@ -53,6 +53,8 @@ Why: otherwise a value can be null without the type saying so.
 
 ### Check for null and types with `is`
 Write `is null` and `is not null`. Check a type with `is Type name` instead of a cast.
+
+In an expression tree, such as an EF Core query, `is null`, `is not null`, `is Type name` and `?.` don't compile. Use `== null` and `!= null` there.
 
 ### Check arguments where callers come in
 Check reference arguments at the start of public methods with `ArgumentNullException.ThrowIfNull`. Don't check value types that can't be null, and don't repeat the check in methods that only your own code calls.

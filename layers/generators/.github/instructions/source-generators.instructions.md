@@ -62,6 +62,11 @@ sealed record GreetingModel(string? Namespace, string ClassName)
 
 A generator targets `netstandard2.0`, so `record`s need an `IsExternalInit` class in `System.Runtime.CompilerServices`.
 
+### Reference the oldest Roslyn that you support
+Reference the `Microsoft.CodeAnalysis.CSharp` version of the oldest SDK that you support (5.12.0 for SDK 11.0.100), and raise it only on purpose.
+
+Why: an older compiler doesn't load a generator that was built against a newer one (CS9057). The app gets no generated code, and the generator's own tests still pass.
+
 This sample handles top-level, non-generic classes. Nested and generic types need their containing types in the output and in the file name.
 
 An attribute can't mark a method call. A generator that replaces calls to the library's own methods (`[InterceptsLocation]`) therefore looks for the calls:

@@ -21,7 +21,7 @@ Mark the three parts of every test with the comments `// Arrange`, `// Act` and 
 <!-- since 2026-11-07 -->
 Every API that takes a culture has tests for Turkish (`tr-TR`), for Azerbaijani (`az-Latn-AZ`) where casing matters, and for a culture with a comma decimal.
 
-- Test with a culture that you pass in, and with the current culture set and restored. `[SetCulture]` and `[SetUICulture]` do that.
+- Test with a culture that you pass in, and with the current culture set. NUnit restores `CurrentCulture` and `CurrentUICulture` after each test, so a test can set them without cleaning up. `[SetCulture]` and `[SetUICulture]` set them for a whole test or class.
 - Cover `i`, `I`, `ı` and `İ`, decimals, thousands, percent and dates.
 - Never weaken an assertion so that a culture passes.
 - Before you push a change to strings, numbers or cultures, run the whole suite once under Turkish.
@@ -60,23 +60,6 @@ Why: CI should be trustworthy, not quieter.
 - Use `[TestCase]` or `[TestCaseSource]` instead of copies of a test.
 - Write assertions as `Assert.That(actual, Is.EqualTo(expected))`.
 - Optional: add a benchmark when a change can affect speed.
-- Derive tests from a small base class that restores both cultures after each test:
-
-```csharp
-public abstract class BaseTest
-{
-	readonly CultureInfo culture = CultureInfo.CurrentCulture;
-	readonly CultureInfo uiCulture = CultureInfo.CurrentUICulture;
-
-	[TearDown]
-	public void RestoreCultures()
-	{
-		CultureInfo.CurrentCulture = culture;
-		CultureInfo.CurrentUICulture = uiCulture;
-	}
-}
-```
-
 - To prove that a method throws before it returns its task, discard the task inside `Assert.Throws`. `Assert.ThrowsAsync` can't tell an exception at the call from a task that failed later. This is the one place where discarding a task and writing `null!` are right:
 
 ```csharp
@@ -123,7 +106,9 @@ dotnet test
 
 `global.json` selects Microsoft.Testing.Platform, so every test project in the repo has to run on it.
 
-When the solution also has a .NET MAUI app, `dotnet test` can stop and ask for a device. Run one test project then: `dotnet test --project MyApp.UnitTests`.
+A unit test project can't reference a .NET MAUI app, which targets only platforms. Test a class library that the app uses.
+
+When the solution also has a .NET MAUI app, `dotnet test` can stop and ask for a device. Run one test project then: `dotnet test --project src/MyApp.UnitTests`.
 
 To run the whole suite under Turkish on macOS or Linux:
 

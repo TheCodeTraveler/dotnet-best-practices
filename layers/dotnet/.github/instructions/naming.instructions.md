@@ -32,7 +32,7 @@ internal const string DefaultRegion = "eu";
 ```
 
 ## `Try` methods
-A method that returns a `bool` to say whether it succeeded starts with `Try` and gives its other results through `out` parameters marked `[NotNullWhen(true)]`. A method that only answers a question isn't a `Try` method. An async one returns a result-or-failure type. It never throws for the operation's own failures, and it still throws for invalid arguments at the call.
+A method that returns a `bool` to say whether it succeeded starts with `Try` and gives its other results through `out` parameters. Mark one that is null on failure with `[NotNullWhen(true)]`. A method that only answers a question isn't a `Try` method. An async one returns a result-or-failure type. It never throws for the operation's own failures, and it still throws for invalid arguments at the call.
 
 Why: it is the .NET Try-Parse pattern.
 

@@ -34,6 +34,8 @@ This is allowed because the annotation tells the trimmer to keep the constructor
 
 Fix the cause. Never disable or weaken the guard.
 
+A class library that you don't ship, such as one for a sample app, sets `<IsPackable>false</IsPackable>` and is left out. That doesn't weaken the guard.
+
 Why: so nobody can switch the check off by accident.
 
 A library that uses .NET MAUI also needs `<TrimMode>full</TrimMode>` in its project file, because .NET MAUI turns the trim analyzer off otherwise. Never pass `-p:TrimMode=...` for the whole build: it overrides the project's value.
@@ -54,15 +56,25 @@ Why: only those two reach the trimmer of the app.
 
 * **Android:** use `JavaCast<T>()` for a Java object whose C# type may be trimmed.
 * **Apple:** members marked `[Export]` are kept already.
-* **Windows:** make classes that cross into WinRT `partial`, return the concrete collection type, and keep `[ComImport]` interfaces whole with `[DynamicDependency]`.
+* **Windows:** make classes that cross into WinRT `partial`. Don't pass a collection expression to WinRT: create a `List<T>` or an array first. Define COM interfaces with `[GeneratedComInterface]` (it needs `AllowUnsafeBlocks`), not `[ComImport]`: NativeAOT has no built-in COM, and trimmed apps turn it off by default.
 
 Why: otherwise casts fail or COM calls crash, and only in the trimmed app.
 
 ## Check with a real app
 
-Before a PR that changes package, build or generator code, pack the library and publish an app that uses the package, with NativeAOT or full trimming. Any warning from the library fails the check, unless it is on an allow list. Every line of that list has a reason and a maintainer's approval, and goes away when the cause is fixed.
+Before a PR that changes package, build or generator code, pack the library and publish an app that uses the package, with NativeAOT or full trimming. In that app, name the library in a `TrimmerRootAssembly` item. Otherwise only the code that the app calls is checked. Publish from a clean `obj` folder, and set `TrimmerSingleWarn` to `false` to see each warning. Any warning from the library or its dependencies fails the check, unless it is on an allow list. Every line of that list has a reason and a maintainer's approval, and goes away when the cause is fixed.
 
 Why: some problems show only when a whole app is published.
+
+```xml
+<PropertyGroup>
+  <TrimmerSingleWarn>false</TrimmerSingleWarn>
+</PropertyGroup>
+<ItemGroup>
+  <!-- The assembly name, not the package id. -->
+  <TrimmerRootAssembly Include="MyLibrary" />
+</ItemGroup>
+```
 
 ## Say which platforms support it
 

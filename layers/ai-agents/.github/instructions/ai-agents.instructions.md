@@ -11,7 +11,7 @@ For any AI agent that works in this repository, whatever the tool.
 ### Save progress as you go
 <!-- since 2026-10-29 -->
 
-On a long job, write notes, results and the next steps to a file that survives a restart, not to a temporary folder. Update it after every result and decision. Commit work in progress locally. When you continue, read that file first.
+On a long job, write notes, results and the next steps to a file that survives a restart, not to a temporary folder. Update it after every result and decision. In your own clone, commit work in progress. When you continue, read that file first.
 
 Why: crashes and limits come without warning. Whatever is only in the conversation is lost.
 
@@ -41,7 +41,7 @@ Example: `Hi <their name>! This is an AI assistant, writing for <owner>.`
 ### The user's checkout belongs to the user
 <!-- since 2026-10-01 -->
 
-Work in your own clone, not in the user's checkout. Don't commit, push, comment or label without a go-ahead for that task. Use absolute paths, and never run a deleting command on a relative path.
+When the user started you in their checkout, make the change there and leave it uncommitted, unless they ask for a commit. Do long or parallel work in your own clone, say where it is, and commit there as you go. Don't push, comment or label without a go-ahead for that task. Use absolute paths, and never run a deleting command on a relative path.
 
 Why: the user reviews before committing. A command on a relative path once deleted a repository's history.
 

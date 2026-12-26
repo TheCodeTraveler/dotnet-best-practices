@@ -31,7 +31,7 @@ Check: `gh pr view <number> --json closingIssuesReferences`.
 ### Open issues with the form
 <!-- since 2026-12-07 -->
 
-Open every issue with the repository's form: its exact headings in order, every required field and checkbox, its title prefix, labels and reproduction link. Tick a box only after you did what it says. Don't go around the form on the command line. If no form fits, ask.
+Open every issue with the repository's form: its exact headings in order, every required field and checkbox, its title prefix, labels and reproduction link. Tick a box only after you did what it says. The command line skips the form, so copy its headings, title prefix and labels from the file in `.github/ISSUE_TEMPLATE/`. If no form fits, ask.
 
 Why: `gh issue create` skips the form and everything it requires.
 
@@ -94,7 +94,7 @@ Why: it saves maintainers time, and zip files are a security risk.
 ### Project boards
 <!-- since 2026-12-11 -->
 
-If the repository tracks proposals on a project board, add an issue filed from the command line to the board by hand: only the web form does that by itself. When a maintainer takes on a proposal, remove its `new` label.
+If the repository tracks proposals on a project board, turn on the board's auto-add workflow, or add each issue by hand. When a maintainer takes on a proposal, remove its `new` label.
 
 ### Report bugs upstream well
 <!-- since 2026-11-23 -->
