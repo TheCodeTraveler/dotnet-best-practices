@@ -11,4 +11,4 @@
 - [ ] One rule or one fix
 - [ ] Generic wording, and nothing private
 - [ ] `pwsh tests/apply.tests.ps1` passes
-- [ ] After a change to a config, MSBuild or package file: `pwsh tests/sample.ps1` passes
+- [ ] After a change to a config, MSBuild or package file, to `build.yml` or to the generator samples: `pwsh tests/sample.ps1` passes

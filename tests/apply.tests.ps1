@@ -493,15 +493,18 @@ Test-Case 'The record is staged also when git checks line endings strictly' {
     Assert ((git -C $target diff --cached --name-only) -contains '.github/best-practices.json') 'The record is not staged'
 }
 
-Test-Case 'A record that cannot be staged is an error' {
+Test-Case 'A record that cannot be staged is listed with the files that were not applied' {
     $source = New-Source
     $target = New-AppliedTarget $source
+    Set-Files $source @{ 'layers/every-repo/.github/PULL_REQUEST_TEMPLATE.md' = Get-Lines 'new template' }
+    Save-Commit $source
     Set-Files $target @{ '.git/index.lock' = '' }
 
     $result = Invoke-Apply $target $source
 
-    Assert-Exit $result 2
-    Assert-Says $result "Can't stage .github/best-practices.json"
+    Assert-Exit $result 1
+    Assert-Says $result '.github/PULL_REQUEST_TEMPLATE.md  (could not be applied.'
+    Assert-Says $result ".github/best-practices.json  (couldn't be staged."
 }
 
 # The repo's own layers, as they are on disk now.

@@ -206,7 +206,7 @@ $recordJson = [ordered]@{ commit = $new; layers = @($allLayers) } | ConvertTo-Js
 Set-Content -LiteralPath $recordFile ($recordJson.ReplaceLineEndings("`n") + "`n") -NoNewline
 # With core.safecrlf git refuses the file, and the next update needs it in the commit.
 git -c core.safecrlf=false add -f -- $recordFile
-if ($LASTEXITCODE) { Stop-WithMessage "Can't stage $recordFile. Stage it yourself before you commit." }
+if ($LASTEXITCODE) { $forAPerson.Add("$recordFile  (couldn't be staged. When other files are listed as not applied, undo this run with 'git reset --hard' and try again. Otherwise 'git add' it)") }
 
 $sinceLastUpdate = [Collections.Generic.List[string]]::new()
 if ($record.commit) {

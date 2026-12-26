@@ -112,7 +112,12 @@ Then do the steps above. In the test project file, reference `..\MyApp.Core\MyAp
    * Remove a `StyleCop.Analyzers` reference, or its ordering rules warn in every build.
    * `NuGet.config` allows only nuget.org. Add each other package feed there, with a pattern for its packages.
    * Rename each unit test project so that its name ends in `.UnitTests`. The build workflow runs only those, and fails when it finds only others.
-   * Every test project has to run on Microsoft.Testing.Platform, because `global.json` selects it ([how](https://aka.ms/dotnet-test/mtp)). NUnit projects from the current template do, once `Directory.Build.props` is merged. MSTest projects also need `EnableMSTestRunner` set to `true`. Move xUnit v2 projects to xUnit v3. To wait with all that, remove the `test` section from `global.json` and change both test commands in `build.yml` to `dotnet test "$SOLUTION" -c Release`.
+   * Every test project has to run on Microsoft.Testing.Platform, because `global.json` selects it ([how](https://aka.ms/dotnet-test/mtp)).
+     * NUnit projects do, once `Directory.Build.props` is merged.
+     * MSTest projects need `EnableMSTestRunner` set to `true`.
+     * Move xUnit v2 projects to xUnit v3, with the package `xunit.v3.mtp-v2`.
+     * NUnit and xUnit projects also need the packages `Microsoft.Testing.Extensions.CodeCoverage` and `Microsoft.Testing.Extensions.TrxReport`, because the test commands in `build.yml` use their options.
+     * To wait with all that, remove the `test` section from `global.json`, set `EnableNUnitRunner` to `false` in `Directory.Build.props`, and change both test commands in `build.yml` to `dotnet test "$SOLUTION" -c Release`.
 4. Delete your old issue templates (such as `bug_report.md`) and CI workflows that the new ones replace. The script doesn't list them.
 5. [Fill in the placeholders](#fill-in-the-placeholders).
 6. Build and test, then commit.
@@ -168,7 +173,7 @@ It names the commit that it took and its date, and lists the commits since your 
 
 * To undo a run before you commit, use `git reset --hard`.
 * To go back later, `git revert` the update commit. The record goes back with it.
-* To stop at a version before the newest one, add `-Ref` with a tag or a full commit id.
+* To stop at a version before the newest one, add `-Ref` with the full commit id. `git -C ../dotnet-best-practices rev-parse <short id>` shows it.
 
 | Exit code | Meaning |
 |---|---|

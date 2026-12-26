@@ -16,7 +16,7 @@ These instructions are about changing this repo. The files under `layers/` are t
 ## Before you commit
 
 * `pwsh tests/apply.tests.ps1`
-* After a change to a config, MSBuild or package file: `pwsh tests/sample.ps1`
+* After a change to a config, MSBuild or package file, to `build.yml` or to the generator samples: `pwsh tests/sample.ps1`
 * After a change to a workflow, also in a layer: `actionlint .github/workflows/*.yml layers/*/.github/workflows/*.yml`
 * A change to `apply.ps1` comes with a test that fails without it.
 
