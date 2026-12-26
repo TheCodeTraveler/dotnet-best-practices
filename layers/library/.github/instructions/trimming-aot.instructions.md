@@ -10,7 +10,9 @@ applyTo: '**/*.cs,**/*.csproj,**/*.props,**/*.targets,**/*.xml,**/.editorconfig,
 * Every `IL2xxx`, `IL3xxx` and `IL4xxx` warning is an error in every configuration. Never put one in `NoWarn` or `WarningsNotAsErrors`, and never lower its severity.
 * No reflection on types that aren't annotated, for example with `Activator.CreateInstance(Type)`, `Type.GetType(string)` or `MakeGenericType`. Use `Enum.GetValues<T>()`.
 * Fix a warning by removing the reflection. If that isn't possible, annotate with `[DynamicallyAccessedMembers]`. If that isn't possible either, ask a maintainer.
-* Don't add `[RequiresUnreferencedCode]` or `[RequiresDynamicCode]` to public API. A suppression needs a maintainer's approval, and proof from a trimmed and a NativeAOT run.
+* New public API works without `[RequiresUnreferencedCode]` and `[RequiresDynamicCode]`.
+* An API that already shipped and can't be made trim-safe may carry the attribute that the warning names, with a maintainer's approval. Then only its callers get the warning. Offer a safe way next to it.
+* A suppression needs a maintainer's approval, and proof from a trimmed and a NativeAOT run.
 
 Why: apps are published trimmed or with NativeAOT, and they must get no warning from the package.
 

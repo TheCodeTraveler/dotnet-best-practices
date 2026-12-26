@@ -59,7 +59,7 @@ Why: long descriptions aren't read.
 ### Breaking changes
 <!-- since 2026-12-23 -->
 
-A pull request that breaks the public API gets the `breaking change` label and ships only in a new major version. An addition never gets the label. For a change in behavior only, a maintainer decides, by who is affected, how badly, and whether only incorrect use is affected. Either way, a "Breaking changes and release notes" section says what changed, who is affected and how to migrate.
+A pull request that breaks the public API gets the `breaking change` label and ships only in a new major version. An addition gets no label, with two exceptions that do get it, because they break existing code: a new parameter on an existing method, also an optional one, and a new abstract member. An overload avoids the first. For a new interface member or a change in behavior only, a maintainer decides, by who is affected, how badly, and whether only incorrect use is affected. Either way, a "Breaking changes and release notes" section says what changed, who is affected and how to migrate.
 
 Why: the label holds the pull request back for the next major version, and only some behavior changes justify that.
 
