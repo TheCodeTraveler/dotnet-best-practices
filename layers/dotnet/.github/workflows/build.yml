@@ -4,14 +4,15 @@ on:
   push:
     branches: [ main ]
   pull_request:
-    branches: [ main ]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  # Only a newer push to the same pull request cancels a run, so every commit on main gets a result.
+  # Only a newer push to the same pull request cancels a run. A merge by GitHub Actions, such as the Dependabot auto-merge,
+  # starts no run on main.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -21,8 +22,8 @@ env:
 jobs:
   build:
     name: Build and Test
-    # To build on another runner, for example for iOS, set the repository variable BUILD_RUNNER.
-    runs-on: ${{ vars.BUILD_RUNNER || 'ubuntu-latest' }}
+    # To build on another runner, for example for iOS, change this line. A repository variable doesn't reach pull requests from forks.
+    runs-on: ubuntu-latest
     defaults:
       run:
         shell: bash
@@ -42,6 +43,9 @@ jobs:
           echo "SOLUTION=$solution" >> "$GITHUB_ENV"
           if [ -n "$(git ls-files '*.UnitTests.csproj')" ]; then
             echo "HAS_UNIT_TESTS=true" >> "$GITHUB_ENV"
+          elif otherTests=$(git grep -liE '"(Microsoft\.NET\.Test\.Sdk|NUnit3TestAdapter|xunit\.v3|xunit\.runner\.visualstudio|MSTest(\.TestAdapter)?)"|MSTest\.Sdk|<IsTestProject>true' -- '*.csproj' ':!*.DeviceTests.csproj'); then
+            echo "::error::Only projects whose name ends in .UnitTests run here. Rename: ${otherTests//$'\n'/ }"
+            exit 1
           else
             echo "::notice::No *.UnitTests.csproj project, so there are no tests to run."
           fi
@@ -74,7 +78,7 @@ jobs:
         env:
           LANG: tr_TR.UTF-8
           LC_ALL: tr_TR.UTF-8
-        run: dotnet test --test-modules "**/bin/Release/**/*.UnitTests.dll"
+        run: dotnet test --test-modules "**/bin/Release/**/*.UnitTests.dll" --report-trx --results-directory artifacts/test-results/turkish
 
       - name: Upload test results
         if: always()

@@ -22,9 +22,9 @@ None
 
 - [ ] The title says what the pull request does, starts with a verb and matches the diff
 - [ ] Every issue this fixes is listed above
-- [ ] Up to date with `main`, then built and tested
+- [ ] Up to date with the target branch, then built and tested
 - [ ] Has tests
 - [ ] Has samples
 - [ ] Docs are created or updated
-- [ ] Follows [CONTRIBUTING.md](../blob/main/CONTRIBUTING.md) and the instruction files
-- [ ] Breaking changes are labelled and described above
+- [ ] Follows [CONTRIBUTING.md](../blob/HEAD/CONTRIBUTING.md) and the instruction files
+- [ ] Breaking changes are labeled and described above

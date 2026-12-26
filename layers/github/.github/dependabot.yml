@@ -5,7 +5,16 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
-    # List packages that supply third-party assets under "ignore": an update can bring new license terms.
+    # One pull request, because the versions are on neighboring lines, and separate pull requests conflict there.
+    groups:
+      minor-and-patch:
+        update-types: [ minor, patch ]
+    # Also list packages that supply third-party assets: an update can bring new license terms.
+    # In a library, also list the packages whose version is the minimum for your users, for example "Microsoft.Extensions.*".
+    ignore:
+      # An older compiler doesn't load a generator that was built against a newer one.
+      - dependency-name: "Microsoft.CodeAnalysis.CSharp"
+      - dependency-name: "Microsoft.CodeAnalysis.CSharp.Workspaces"
   - package-ecosystem: github-actions
     directory: "/"
     schedule:

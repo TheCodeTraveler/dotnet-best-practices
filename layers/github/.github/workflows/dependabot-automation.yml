@@ -34,10 +34,26 @@ jobs:
           BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
         run: |
           # Without a required check, "gh pr merge --auto" merges at once, before anything has run.
-          required=$(gh api "repos/$REPOSITORY/rules/branches/$BASE_BRANCH" --jq '[.[] | select(.type == "required_status_checks")] | length')
+          # On an error, gh writes the answer to stdout, so the count is set here.
+          if ! required=$(gh api "repos/$REPOSITORY/rules/branches/$BASE_BRANCH" --jq '[.[] | select(.type == "required_status_checks")] | length'); then
+            required=0
+          fi
           if [ "$required" = "0" ]; then
-            echo "::warning::No ruleset requires status checks on $BASE_BRANCH, so this pull request waits for a person."
+            echo "::warning::Found no ruleset that requires status checks on $BASE_BRANCH, so this pull request waits for a person."
             exit 0
           fi
           gh pr review --approve "$PR_URL"
           gh pr merge --auto --squash "$PR_URL"
+
+  # An approval and auto-merge outlive a later push, so a person's commit would merge without a review.
+  stop-auto-merge:
+    runs-on: ubuntu-latest
+    if: >-
+      github.event.action == 'synchronize' && github.actor != 'dependabot[bot]' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.auto_merge != null
+    steps:
+      - name: Turn off auto-merge
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge --disable-auto "$PR_URL"
