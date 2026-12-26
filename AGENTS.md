@@ -10,14 +10,20 @@ These instructions are about changing this repo. The files under `layers/` are t
 * `apply.ps1`: applies and updates layers.
 * `tests/apply.tests.ps1`: tests of the script and of the layers' layout.
 * `tests/sample.ps1`: applies every layer to an empty folder, then builds and tests new projects in it.
-* `.github/workflows/ci.yml`: runs both on Windows, macOS and Linux.
+* `.github/workflows/ci.yml`: runs both on Windows, macOS and Linux, and checks the workflows with actionlint.
 * `README.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `THIRD-PARTY-NOTICES.md` and `.github/`: this repo's own community files. They are not copied into other repos.
 
 ## Before you commit
 
 * `pwsh tests/apply.tests.ps1`
 * After a change to a config, MSBuild or package file: `pwsh tests/sample.ps1`
+* After a change to a workflow, also in a layer: `actionlint .github/workflows/*.yml layers/*/.github/workflows/*.yml`
 * A change to `apply.ps1` comes with a test that fails without it.
+
+## Pull requests
+
+* The title says what changes for the repositories that update.
+* Start it with "Stricter:" when a build that passed can fail.
 
 ## Changing the layers
 
@@ -26,6 +32,7 @@ These instructions are about changing this repo. The files under `layers/` are t
 * Never rewrite the history of `main`. Every repo's `.github/best-practices.json` points at a commit in it.
 * Change no line without need. A repo that changed the same line gets a conflict on its next update.
 * Pin GitHub Actions by full commit SHA, with the version in a comment.
+* Don't move a package or action version in a layer only because a newer one exists. Each repo's Dependabot does that. Move it when a new repo wouldn't build with the old one, or when the old one is vulnerable.
 * `AGENTS.md` of the `every-repo` layer stays under 200 lines and 20 KB. Details go in `.github/instructions/`.
 
 ## Adding a rule
@@ -41,7 +48,11 @@ The rule. Lead with what to do.
 Why: the reason. Leave this out when you don't know it.
 
 Example: only when it helps.
+
+Checked by: the build (CS4014). Leave this out when only people and reviews check it.
 ```
+
+A rule that is already there needs no "Checked by" line until you change it.
 
 * Generic wording only: a rule that fits one product stays in that product's repo.
 * Nothing private: no names, email addresses, local paths, host names, tokens or costs.

@@ -30,6 +30,21 @@ jobs:
       - name: Test
         run: pwsh tests/apply.tests.ps1
 
+  workflows:
+    name: Check the workflows
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The workflows under layers/ run only in other repos, so nothing else would notice a broken one.
+      - name: actionlint
+        run: |
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          "$(go env GOPATH)/bin/actionlint" .github/workflows/*.yml layers/*/.github/workflows/*.yml
+
   sample:
     name: Sample repo (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

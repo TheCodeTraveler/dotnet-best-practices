@@ -1,0 +1,7 @@
+version: 2
+updates:
+  # Not the workflows under layers/: a repo that takes them updates its own copy, and a newer pin here would conflict with it.
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly

@@ -37,7 +37,7 @@ git clone https://github.com/TheCodeTraveler/dotnet-best-practices
 ```shell
 mkdir MyRepo
 cd MyRepo
-git init
+git init -b main
 pwsh ../dotnet-best-practices/apply.ps1 -Layers every-repo,github,dotnet
 ```
 
@@ -64,8 +64,10 @@ The templates don't follow these rules yet. The `nunit` template reports a resto
    ```
 
    A version that is a property, such as `$(MauiVersion)`, moves there as it is.
-3. With the `library` layer, every public type and member needs XML docs. Document `Class1`, or delete it.
-4. Format the code. Templates use spaces and braces differently:
+
+   Also replace `net11.0` with `$(NetVersion)` in its target framework, for example `$(NetVersion)` or `$(NetVersion)-android`, so that a .NET upgrade changes one line.
+3. With the `library` layer, every public type and member needs XML docs. Document `Class1`, or delete it. A class library that you don't ship as a package sets `<IsPackable>false</IsPackable>` instead.
+4. Format the code. Templates use spaces and braces differently. [Why the exclusions](layers/dotnet/.github/instructions/csharp-style.instructions.md#formatting):
 
    ```shell
    dotnet format --exclude-diagnostics CS0612 CS0618 CS0672 CS1062 CS1064
@@ -78,7 +80,21 @@ The templates don't follow these rules yet. The `nunit` template reports a resto
    dotnet test -c Release
    ```
 
-For a .NET MAUI app, use `dotnet new maui -o src/MyApp`. In the root of the repo, the template refuses to replace `.gitignore`. When the solution has a MAUI app, run tests with `dotnet test --project src/MyApp.UnitTests`.
+### A .NET MAUI app
+
+Add the `maui-app` layer. Create the app with `dotnet new maui -o src/MyApp`: in the root of the repo, the template refuses to replace `.gitignore`.
+
+A unit test project can't reference the app, because the app targets only platforms. Put the code to test in a class library, and create the projects with these commands instead of the ones above:
+
+```shell
+dotnet new classlib -o src/MyApp.Core
+dotnet new nunit -o src/MyApp.Core.UnitTests
+dotnet new sln -n MyApp
+dotnet sln add src/MyApp src/MyApp.Core src/MyApp.Core.UnitTests
+dotnet add src/MyApp reference src/MyApp.Core
+```
+
+Then do the steps above. In the test project file, reference `..\MyApp.Core\MyApp.Core.csproj`. Run the tests with `dotnet test --project src/MyApp.Core.UnitTests`.
 
 ## Apply to an existing repo
 
@@ -94,9 +110,12 @@ For a .NET MAUI app, use `dotnet new maui -o src/MyApp`. In the root of the repo
    * Move every package version into `Directory.Packages.props`, and remove `Version` from each `PackageReference`.
    * Merge your `Directory.Build.props` and `Directory.Build.targets` with the new ones, and keep your own settings. The files under `eng/` do nothing until these import them.
    * Remove a `StyleCop.Analyzers` reference, or its ordering rules warn in every build.
-4. Delete the issue templates and CI workflows that the new ones replace.
+   * `NuGet.config` allows only nuget.org. Add each other package feed there, with a pattern for its packages.
+   * Rename each unit test project so that its name ends in `.UnitTests`. The build workflow runs only those, and fails when it finds only others.
+   * Every test project has to run on Microsoft.Testing.Platform, because `global.json` selects it ([how](https://aka.ms/dotnet-test/mtp)). NUnit projects from the current template do, once `Directory.Build.props` is merged. MSTest projects also need `EnableMSTestRunner` set to `true`. Move xUnit v2 projects to xUnit v3. To wait with all that, remove the `test` section from `global.json` and change both test commands in `build.yml` to `dotnet test "$SOLUTION" -c Release`.
+4. Delete your old issue templates (such as `bug_report.md`) and CI workflows that the new ones replace. The script doesn't list them.
 5. [Fill in the placeholders](#fill-in-the-placeholders).
-6. Build, then commit.
+6. Build and test, then commit.
 
 The record says the repo is up to date, so later updates bring only later changes.
 
@@ -115,7 +134,7 @@ A rule that is new to old code can report many findings. Start those as warnings
 
 With the `github` layer:
 
-* Create the labels that the forms and rules use. `bug` is there already.
+* Create the labels that the forms and rules use, here with the [GitHub CLI](https://cli.github.com). `bug` is there already.
 
   ```shell
   gh label create unverified
@@ -125,14 +144,16 @@ With the `github` layer:
   ```
 
 * Under **Settings**, **General**, **Pull Requests**, set the default commit message of squash merges to the pull request title.
-* For the Dependabot auto-merge: allow auto-merge, let GitHub Actions approve pull requests, and add a ruleset that requires status checks on the default branch.
+* For the Dependabot auto-merge: allow auto-merge, let GitHub Actions approve pull requests, and add a ruleset that requires status checks on the default branch, such as `Build and Test` from the `dotnet` layer. If the ruleset also requires a review, turn on "Dismiss stale pull request approvals when new commits are pushed". In a private repository, rulesets and auto-merge need a paid GitHub plan.
 * Turn on private vulnerability reporting, which `SECURITY.md` uses.
+* If the repo has outside contributors, turn on Discussions: `gh repo edit --enable-discussions`. Questions and new features start there.
 
 With the `dotnet` layer:
 
 * A test project's name ends in `.UnitTests`.
 * The build workflow expects one solution file. Set `SOLUTION` in it when there are more.
-* The build workflow runs on Linux. To use another runner, set the repository variable `BUILD_RUNNER`. A .NET MAUI app needs one that can build its platforms.
+* The build workflow runs on Linux. To use another runner, change `runs-on` in `build.yml`. A .NET MAUI app needs one that can build its platforms.
+* The build workflow runs for pull requests, and for pushes to `main`. If your default branch has another name, change it in `build.yml`.
 
 ## Update
 
@@ -143,11 +164,17 @@ pwsh ../dotnet-best-practices/apply.ps1
 
 The script merges what changed here into your files. It stages the changes and never commits.
 
+It names the commit that it took and its date, and lists the commits since your last update that touched your layers. An old date means that your clone needs a `git pull`.
+
+* To undo a run before you commit, use `git reset --hard`.
+* To go back later, `git revert` the update commit. The record goes back with it.
+* To stop at a version before the newest one, add `-Ref` with a tag or a full commit id.
+
 | Exit code | Meaning |
 |---|---|
 | 0 | Done. Review and commit. |
 | 1 | A person has something to merge. The script lists it. |
-| 2 | It didn't run. The message says why. |
+| 2 | It stopped. The message says why. |
 
 To add a layer later, run it with `-Layers`, for example `-Layers maui-app`. The layers the repo already has are updated too.
 
@@ -163,8 +190,11 @@ dotnet_diagnostic.IDE1006.severity = warning
 ```
 
 * A file you delete stays deleted.
-* When you and this repo change the same lines, git marks a conflict. Edit the file, then `git add` it.
+* To relax a code that `Directory.Build.props` lists as a warning that fails the build, delete it from its line. A severity in `.editorconfig` doesn't do that.
+* When you and this repo change the same or neighboring lines, git marks a conflict. Edit the file, then `git add` it.
+* In a conflict about a version, keep the newer one. Put your own packages in an `ItemGroup` of their own, below "Tests".
 * To stop updates for a layer, remove it from `.github/best-practices.json`. Its files stay.
+* To add a layer, use `-Layers`, not that file. To get deleted files of a layer back, remove the layer from that file, commit, and run `-Layers` again.
 
 ## The opinionated choices
 
@@ -173,8 +203,9 @@ dotnet_diagnostic.IDE1006.severity = warning
 | Tabs in C# files, spaces elsewhere | `indent_style` under `[*.{cs,csx,vb,vbx}]` in `.editorconfig` |
 | No line break at the end of a file | `insert_final_newline` in `.editorconfig` |
 | No `private` keyword | `dotnet_style_require_accessibility_modifiers` in `.editorconfig`, and the rule in `naming.instructions.md` |
-| Naming rules fail the build, with no `_` prefix on fields | `dotnet_diagnostic.IDE1006.severity` and the `dotnet_naming_` lines in `.editorconfig` |
-| Braces are required | `dotnet_diagnostic.IDE0011.severity` in `.editorconfig` |
+| Naming rules fail the build, with no `_` prefix on fields | `dotnet_diagnostic.IDE1006.severity` and the `dotnet_naming_` lines in `.editorconfig`, and the rule in `naming.instructions.md` |
+| Braces are required | `dotnet_diagnostic.IDE0011.severity` in `.editorconfig`, and the rule in `csharp-style.instructions.md` |
+| Libraries get a new major version with each .NET major, which removes obsolete APIs | "Obsolete APIs", "Versions" and "The next .NET major" in `library.instructions.md` |
 | NUnit for unit tests | the packages in `Directory.Packages.props`, and `tests.instructions.md` |
 | A fixed member order | `csharp-style.instructions.md` |
 | Package versions in one file | `ManagePackageVersionsCentrally` in `Directory.Packages.props` |

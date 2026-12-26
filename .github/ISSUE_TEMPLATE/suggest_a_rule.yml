@@ -26,6 +26,4 @@ body:
   - type: input
     attributes:
       label: Layer
-      description: For example every-repo, dotnet or maui-app.
-    validations:
-      required: true
+      description: For example every-repo, dotnet or maui-app. Leave it empty when you don't know.
