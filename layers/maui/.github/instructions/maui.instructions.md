@@ -55,7 +55,7 @@ Why: two versions in one Windows app fail the build with error PRI277.
 
 No bindings with a string path in C#. Use `SetBinding` with a lambda or `BindingBase.Create`. In XAML, set `x:DataType`.
 
-Why: a string path uses reflection at run time, which fails in a trimmed app. A XAML binding to a property that doesn't exist fails the build (`eng/maui-app.layer.props`).
+Why: a string path uses reflection at run time, which fails in a trimmed app. A XAML binding to a property that doesn't exist fails the build (`eng/maui.layer.props`).
 
 ```csharp
 label.SetBinding(Label.TextProperty, static (ProfileViewModel viewModel) => viewModel.Name);
@@ -71,13 +71,13 @@ In a project with several target frameworks, name a C# file for the platform it 
 | `.net.cs` | The target without a platform |
 | `.android.cs` | Android |
 | `.ios.cs` | iOS |
-| `.macos.cs` | Mac Catalyst |
+| `.maccatalyst.cs` | Mac Catalyst |
 | `.macios.cs` | iOS and Mac Catalyst |
 | `.windows.cs` | Windows |
 
 Example: `Clipboard.android.cs`. In a project with one target, use the plain class name.
 
-Why: the build picks the files by their suffix (`eng/maui-app.layer.targets`).
+Why: the build picks the files by their suffix (`eng/maui.layer.targets`).
 
 Folder names don't count. .NET MAUI itself handles the `Platforms/` folders of an app.
 

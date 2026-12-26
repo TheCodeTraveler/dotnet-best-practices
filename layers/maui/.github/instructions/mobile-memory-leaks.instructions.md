@@ -1,6 +1,6 @@
 ---
 description: 'Memory leaks in .NET MAUI on iOS and Mac Catalyst: circular references and event subscriptions'
-applyTo: '**/*.ios.cs,**/*.macos.cs,**/*.macios.cs,**/Platforms/iOS/**,**/Platforms/MacCatalyst/**,**/*Handler*.cs'
+applyTo: '**/*.ios.cs,**/*.maccatalyst.cs,**/*.macios.cs,**/Platforms/iOS/**,**/Platforms/MacCatalyst/**,**/*Handler*.cs'
 ---
 
 # Memory leaks on iOS and Mac Catalyst

@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <!-- XML docs for packages. The SDK reads this file, because Directory.Build.targets is too late to ask for the XML file. -->
+    <BeforeMicrosoftNETSdkTargets>$(MSBuildThisFileDirectory)package-docs.targets</BeforeMicrosoftNETSdkTargets>
+  </PropertyGroup>
+</Project>

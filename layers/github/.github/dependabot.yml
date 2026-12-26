@@ -1,5 +1,6 @@
 version: 2
 updates:
+  # Remove this entry in a repo without .NET.
   - package-ecosystem: nuget
     # Point this at the folder that holds the solution.
     directory: "/"

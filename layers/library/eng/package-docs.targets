@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Project>
+  <!-- A library that ships as a package gets XML docs: its users read them in IntelliSense,
+       and missing ones fail the build. A project turns this off with <GenerateDocumentationFile>false</GenerateDocumentationFile>. -->
+  <PropertyGroup Condition="'$(GenerateDocumentationFile)' == ''
+                            AND '$(IsPackable)' != 'false' AND '$(IsTestProject)' != 'true' AND '$(IsRoslynComponent)' != 'true'
+                            AND ('$(OutputType)' == 'Library' OR '$(PackAsTool)' == 'true')">
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+</Project>

@@ -16,8 +16,6 @@
     <NuGetAuditMode>all</NuGetAuditMode>
     <!-- NUnit test projects run on Microsoft.Testing.Platform (see global.json). Other projects ignore this. -->
     <EnableNUnitRunner>true</EnableNUnitRunner>
-    <!-- XML docs for packages. -->
-    <BeforeMicrosoftNETSdkTargets>$(MSBuildThisFileDirectory)eng/package-docs.targets</BeforeMicrosoftNETSdkTargets>
   </PropertyGroup>
 
   <!-- A test project is one whose name ends in .UnitTests. -->
