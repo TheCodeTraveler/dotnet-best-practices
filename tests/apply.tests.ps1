@@ -634,6 +634,58 @@ Test-Case "A layer's MSBuild parts that nothing imports are listed until they ar
     Assert-Exit (Invoke-Apply $own $source) 0
 }
 
+Test-Case "A layer's MSBuild parts that a project file or another props file imports are not listed" {
+    $source = New-Source
+    Set-Files $source @{
+        'layers/library/eng/library.layer.props'   = Get-Lines '<Project />'
+        'layers/library/eng/library.layer.targets' = Get-Lines '<Project />'
+    }
+    Save-Commit $source
+    $target = New-Repo @{
+        'eng/common.props' = Get-Lines '<Project><Import Project="library.layer.props" /></Project>'
+        'src/A/A.csproj'   = Get-Lines '<Project><Import Project="../../eng/library.layer.targets" /></Project>'
+    }
+
+    Assert-Exit (Invoke-Apply $target $source 'library') 0
+}
+
+Test-Case 'Own files stay out of an added layer and of a removal, and a file that was already the same is not one' {
+    $source = New-Source
+    $target = New-Repo @{ 'AGENTS.md' = Get-Lines 'ours'; 'docs/My Notes.md' = Get-Lines 'notes' }
+    Assert-Exit (Invoke-Apply $target $source 'every-repo') 1
+    $record = Read-Record $target
+    Assert (($record.ownFiles -join ',') -eq 'AGENTS.md') "Wrong ownFiles: $($record.ownFiles)"
+    # A person took our whole file and also wants no .editorconfig.
+    $record.ownFiles += '.editorconfig'
+    Set-Files $target @{ 'AGENTS.md' = Read-File $source 'layers/every-repo/AGENTS.md'; '.github/best-practices.json' = $record | ConvertTo-Json }
+    Save-Commit $target
+    Invoke-Git -C $source rm --quiet layers/every-repo/AGENTS.md
+    Save-Commit $source
+
+    $result = Invoke-Apply $target $source 'dotnet'
+
+    Assert-Exit $result 0
+    Assert-Says $result 'AGENTS.md  (removed from the layer)'
+    Assert-Says $result '.editorconfig  (See it: git show '
+    Assert (Test-Path (Join-Path $target 'AGENTS.md')) 'Its own file was removed'
+    Assert (!(Test-Path (Join-Path $target '.editorconfig'))) 'A file that the repo does not want was added'
+    Assert (((Read-Record $target).ownFiles -join ',') -eq 'AGENTS.md,.editorconfig') 'The list changed'
+}
+
+Test-Case 'A file that differs only in line endings that git converts is already the same' {
+    $source = New-Source
+    $target = New-Repo
+    Invoke-Git -C $target config core.autocrlf true
+    Set-Files $target @{ 'docs/My Notes.md' = "notes`r`n" }
+    Save-Commit $target
+
+    $result = Invoke-Apply $target $source 'every-repo'
+
+    Assert-Exit $result 0
+    Assert-Says $result 'docs/My Notes.md  (already the same)'
+    Assert ((Read-Record $target).ownFiles.Count -eq 0) 'It is listed as an own file'
+}
+
 # The repo's own layers, as they are on disk now.
 $realSource = New-Repo
 Copy-Item (Join-Path $repoRoot 'layers') $realSource -Recurse -Force

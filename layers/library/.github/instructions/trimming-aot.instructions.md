@@ -14,7 +14,7 @@ applyTo: '**/*.cs,**/*.csproj,**/*.props,**/*.targets,**/*.xml,**/.editorconfig,
 * An API that already shipped and can't be made trim-safe may carry the attribute that the warning names, with a maintainer's approval. Then only its callers get the warning. Offer a safe way next to it.
 * A suppression needs a maintainer's approval, and proof from a trimmed and a NativeAOT run.
 
-Why: apps are published trimmed or with NativeAOT, and they must get no warning from the package.
+Why: apps are published trimmed or with NativeAOT, and they must get no warning from the package, except when they call an API that says it isn't safe.
 
 ```csharp
 public static object? Create([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)] Type type) =>
@@ -86,4 +86,4 @@ Why: the table goes out of date.
 
 ## When you review
 
-Flag new reflection, bindings with a string path, trim or AOT attributes, suppressions, new allow list lines and a weakened check.
+Flag new reflection, bindings with a string path, new `[RequiresUnreferencedCode]` or `[RequiresDynamicCode]` attributes, suppressions, new allow list lines and a weakened check.

@@ -9,7 +9,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <!-- Without this, the code style rules in .editorconfig (IDE....) show in the editor but never fail a build. -->
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
-    <!-- Projects for netstandard2.0 and .NET 8 or earlier otherwise skip most rules of .editorconfig in the build. -->
+    <!-- Without this, projects for netstandard2.0 and .NET 8 or earlier skip the rules that .editorconfig writes as option = value:error. Projects for netstandard2.0 also skip the CA rules. -->
     <AnalysisLevel>latest</AnalysisLevel>
     <AccelerateBuildsInVisualStudio>true</AccelerateBuildsInVisualStudio>
     <!-- Check transitive packages for known vulnerabilities too. A project that targets .NET 9 or earlier checks only direct ones by default. -->

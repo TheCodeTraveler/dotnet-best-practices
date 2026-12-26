@@ -122,7 +122,7 @@ Then do the steps above. In the test project file, reference `..\MyApp.Core\MyAp
 5. [Fill in the placeholders](#fill-in-the-placeholders).
 6. Build and test, then commit.
 
-A rule that is new to old code can report many findings. Start those as warnings, and keep that as an exception (below) until the code is clean. A plain `dotnet format --verify-no-changes` still fails on those warnings. Add `--severity error` to the check until then.
+A rule that is new to old code can report many findings. Start those as warnings, and keep that as an exception (below) until the code is clean. A plain `dotnet format --verify-no-changes` still fails on those warnings. Add `--severity error` to the check until then. Wrong whitespace fails it either way, so run `dotnet format whitespace` once.
 
 ## Fill in the placeholders
 
@@ -198,7 +198,7 @@ dotnet_diagnostic.IDE1006.severity = warning
 * When you and this repo change the same or neighboring lines, git marks a conflict. Edit the file, then `git add` it.
 * In a conflict about a version, keep the newer one. Put your own packages in an `ItemGroup` of their own, below "Tests".
 * To stop updates for a layer, remove it from the record. Its files stay.
-* To add a layer, use `-Layers`, not the record. To get deleted files of a layer back, remove the layer and those files from the record, commit, and run `-Layers` again.
+* To add a layer, use `-Layers`, not the record. To get a deleted file back, copy it from `layers/<layer>/` in your clone and commit it. If it is listed under `ownFiles`, take it off that list. Updates then merge it again.
 
 ## The opinionated choices
 

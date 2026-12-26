@@ -235,12 +235,12 @@ foreach ($difference in $differences) {
 }
 
 # Without an import, the checks in a layer's MSBuild part are off and nothing else says so.
-$buildFiles = @(git -c core.quotePath=false ls-files -- '*Directory.Build.props' '*Directory.Build.targets' | Select-Object -Unique)
-$imports = @($buildFiles | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { (Get-Content -LiteralPath $_ -Raw) -replace '(?s)<!--.*?-->' }) -join "`n"
+$msbuildFiles = @(git -c core.quotePath=false ls-files -- '*.props' '*.targets' '*proj' | Select-Object -Unique)
+$imports = @($msbuildFiles | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { (Get-Content -LiteralPath $_ -Raw) -replace '(?s)<!--.*?-->' }) -join "`n"
 foreach ($part in @(git -c core.quotePath=false ls-files -- 'eng/*.layer.props' 'eng/*.layer.targets' | Select-Object -Unique)) {
     $layerName, $null, $kind = (Split-Path $part -Leaf).Split('.')
     if ($imports -notmatch "<Import\s[^>]*(\*|$([regex]::Escape($layerName)))\.layer\.$kind") {
-        $forAPerson.Add("$part  (nothing imports it, so it does nothing. Add the 'dotnet' layer, import eng/*.layer.$kind in your Directory.Build.$kind, or delete the file)")
+        $forAPerson.Add("$part  (nothing imports it, so it does nothing. Import eng/*.layer.$kind in your Directory.Build.$kind, add the 'dotnet' layer if this repo doesn't have it, or delete the file)")
     }
 }
 
@@ -267,7 +267,7 @@ Write-Group 'Changed' $changed
 Write-Group 'Removed' $removed
 Write-Group 'Skipped' $skipped
 Write-Group 'Your own files that changed in the best practices repo. They were left alone' $ownChanged
-Write-Group 'A person must merge these before the commit' $forAPerson
+Write-Group 'A person must look at these before the commit' $forAPerson
 ''
 if ($forAPerson.Count) { exit 1 }
 if ($added.Count -or $changed.Count -or $removed.Count) { "The changes are staged. Review them with 'git diff --cached', then commit." }
