@@ -1,0 +1,12 @@
+version: 2
+updates:
+  - package-ecosystem: nuget
+    # Point this at the folder that holds the solution.
+    directory: "/"
+    schedule:
+      interval: weekly
+    # List packages that supply third-party assets under "ignore": an update can bring new license terms.
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly

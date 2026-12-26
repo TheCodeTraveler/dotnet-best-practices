@@ -1,0 +1,43 @@
+# Approves and auto-merges minor and patch NuGet updates from Dependabot. Everything else waits for a person.
+# Repository settings it needs: "Allow auto-merge", "Allow GitHub Actions to create and approve pull requests",
+# and a ruleset on the default branch that requires status checks.
+name: Dependabot automation
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  auto-merge:
+    runs-on: ubuntu-latest
+    # Both checks, so that a commit a person pushes to Dependabot's branch is not approved.
+    if: github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]'
+    steps:
+      - name: Read what Dependabot updates
+        id: metadata
+        uses: dependabot/fetch-metadata@v3
+
+      # GitHub Actions updates stay manual: a new action version can read the tokens that other workflows hold.
+      - name: Approve and enable auto-merge
+        if: >-
+          steps.metadata.outputs.package-ecosystem == 'nuget' &&
+          (steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
+           steps.metadata.outputs.update-type == 'version-update:semver-minor')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          REPOSITORY: ${{ github.repository }}
+          BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
+        run: |
+          # Without a required check, "gh pr merge --auto" merges at once, before anything has run.
+          required=$(gh api "repos/$REPOSITORY/rules/branches/$BASE_BRANCH" --jq '[.[] | select(.type == "required_status_checks")] | length')
+          if [ "$required" = "0" ]; then
+            echo "::warning::No ruleset requires status checks on $BASE_BRANCH, so this pull request waits for a person."
+            exit 0
+          fi
+          gh pr review --approve "$PR_URL"
+          gh pr merge --auto --squash "$PR_URL"
