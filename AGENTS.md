@@ -27,6 +27,7 @@ These instructions are about changing this repo. The files under `layers/` are t
 
 ## Changing the layers
 
+* Never rename a layer: every repo's record holds the layer names.
 * One place per rule. Don't repeat a rule in a second file; point to it.
 * One file belongs to one layer. To add MSBuild parts from another layer, add `eng/<layer>.layer.props` or `eng/<layer>.layer.targets`. The `dotnet` layer imports them.
 * Never rewrite the history of `main`. Every repo's `.github/best-practices.json` points at a commit in it.

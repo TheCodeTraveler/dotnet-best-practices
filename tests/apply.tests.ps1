@@ -54,7 +54,7 @@ function New-Source {
         'layers/every-repo/.github/PULL_REQUEST_TEMPLATE.md' = Get-Lines 'template'
         'layers/dotnet/.editorconfig'              = Get-Lines 'severity = error', '1', '2', '3', '4', '5', 'indent = tab'
         'layers/dotnet/icon.bin'                   = "PNG`0`u{1}`u{2}"
-        'layers/maui-app/eng/devices.ps1'          = Get-Lines 'devices'
+        'layers/maui/eng/devices.ps1'          = Get-Lines 'devices'
     }
 }
 
@@ -118,6 +118,7 @@ Test-Case 'A new repo gets every file of the chosen layers, staged, with a recor
     $record = Read-Record $target
     Assert ($record.commit -eq (git -C $source rev-parse HEAD)) 'Wrong commit in the record'
     Assert (($record.layers -join ',') -eq 'every-repo,dotnet') 'Wrong layers in the record'
+    Assert ((Read-File $target '.github/best-practices.json').Contains('"ownFiles": []')) 'No empty ownFiles list'
     Assert (!(git -C $target status --porcelain | Where-Object { $_ -notmatch '^A ' })) 'Not everything is staged'
 }
 
@@ -161,14 +162,45 @@ Test-Case 'A file that the repo removed stays removed' {
     $target = New-AppliedTarget $source
     Invoke-Git -C $target rm --quiet AGENTS.md
     Save-Commit $target
-    Set-Files $source @{ 'layers/every-repo/AGENTS.md' = Get-Lines 'new text' }
+
+    foreach ($text in 'new text', 'newer text') {
+        Set-Files $source @{ 'layers/every-repo/AGENTS.md' = Get-Lines $text }
+        Save-Commit $source
+
+        $result = Invoke-Apply $target $source
+
+        Assert-Exit $result 0
+        Assert-Says $result 'AGENTS.md  (this repo removed it)'
+        Assert (!(Test-Path (Join-Path $target 'AGENTS.md'))) 'The file came back'
+        Save-Commit $target 'update'
+    }
+}
+
+Test-Case 'Added lines stay, and a removed section stays removed, when another part of the file changes' {
+    $source = New-Source
+    $alpha = '# Alpha', 'one', 'two', 'three'
+    $beta = '# Beta', 'four', 'five', 'six'
+    Set-Files $source @{ 'layers/every-repo/AGENTS.md' = Get-Lines ($alpha + $beta + @('# Gamma', 'seven', 'eight', 'nine')) }
     Save-Commit $source
+    $target = New-AppliedTarget $source
+    $ours = '# Alpha', 'one', 'our own line', 'two', 'three'
+    Set-Files $target @{ 'AGENTS.md' = Get-Lines ($ours + @('# Gamma', 'seven', 'eight', 'nine')) }
+    Save-Commit $target
 
-    $result = Invoke-Apply $target $source
+    foreach ($change in @(
+            @{ Lines = '# Gamma', 'seven', 'eight', 'NINE'; Beta = $beta }
+            @{ Lines = '# Gamma', 'seven', 'EIGHT', 'NINE'; Beta = '# Beta', 'four', 'five', 'six' }
+        )) {
+        Set-Files $source @{ 'layers/every-repo/AGENTS.md' = Get-Lines ($alpha + $change.Beta + $change.Lines) }
+        Save-Commit $source
 
-    Assert-Exit $result 0
-    Assert-Says $result 'AGENTS.md  (this repo removed it)'
-    Assert (!(Test-Path (Join-Path $target 'AGENTS.md'))) 'The file came back'
+        $result = Invoke-Apply $target $source
+
+        Assert-Exit $result 0
+        $text = Read-File $target 'AGENTS.md'
+        Assert ($text -ceq (Get-Lines ($ours + $change.Lines))) "Wrong merge:`n$text"
+        Save-Commit $target 'update'
+    }
 }
 
 Test-Case 'A file that the layer removed is removed, or kept when the repo changed it' {
@@ -223,13 +255,13 @@ Test-Case 'A layer can be added later, next to updates of the layers that the re
     Set-Files $source @{ 'layers/every-repo/docs/My Notes.md' = Get-Lines 'new notes' }
     Save-Commit $source
 
-    $result = Invoke-Apply $target $source 'maui-app'
+    $result = Invoke-Apply $target $source 'maui'
 
     Assert-Exit $result 0
     $staged = @(git -C $target -c core.quotePath=false diff --cached --name-status) -join "`n"
     $expected = "M`t.github/best-practices.json", "M`tdocs/My Notes.md", "A`teng/devices.ps1" -join "`n"
     Assert ($staged -eq $expected) "Staged:`n$staged"
-    Assert (((Read-Record $target).layers -join ',') -eq 'every-repo,dotnet,maui-app') 'Wrong layers in the record'
+    Assert (((Read-Record $target).layers -join ',') -eq 'every-repo,dotnet,maui') 'Wrong layers in the record'
 }
 
 Test-Case 'Running again with nothing new changes nothing' {
@@ -295,7 +327,7 @@ Test-Case 'It stops with a clear message and changes nothing when it cannot run 
         @{ Target = $damagedRecord; Layers = 'dotnet'; Says = ".github/best-practices.json isn't valid JSON" }
         @{ Target = $crash; Layers = 'dotnet'; Says = 'apply.ps1 failed' }
         @{ Target = (Join-Path $clean 'folder'); Layers = 'dotnet'; Says = 'root of the repo' }
-        @{ Target = $clean; Layers = 'nope'; Says = 'Unknown layer: nope. Layers: dotnet, every-repo, maui-app.' }
+        @{ Target = $clean; Layers = 'nope'; Says = 'Unknown layer: nope. Layers: dotnet, every-repo, maui.' }
         @{ Target = $clean; Layers = ''; Says = 'Say which layers' }
         @{ Target = $foreignRecord; Layers = ''; Says = "isn't in the history" }
     )
@@ -310,11 +342,11 @@ Test-Case 'It stops with a clear message and changes nothing when it cannot run 
 Test-Case 'A file that moves to another layer of the repo stays, with changes from both sides' {
     foreach ($move in @(
             @{ From = 'dotnet/.editorconfig'; To = 'every-repo/.editorconfig' }
-            @{ From = 'every-repo/AGENTS.md'; To = 'maui-app/AGENTS.md' }
+            @{ From = 'every-repo/AGENTS.md'; To = 'maui/AGENTS.md' }
         )) {
         $source = New-Source
         $target = New-Repo
-        Assert-Exit (Invoke-Apply $target $source 'every-repo,dotnet,maui-app') 0
+        Assert-Exit (Invoke-Apply $target $source 'every-repo,dotnet,maui') 0
         Save-Commit $target 'apply'
         $path = Split-Path $move.From -Leaf
         $lines = (Read-File $target $path).TrimEnd() -split "`n"
@@ -418,7 +450,7 @@ Test-Case 'A file that was renamed inside a layer is renamed in the repo' {
 Test-Case 'A run says which commit it took, and what changed in these layers since the last update' {
     $source = New-Source
     $target = New-AppliedTarget $source
-    Set-Files $source @{ 'layers/maui-app/eng/devices.ps1' = Get-Lines 'other' }
+    Set-Files $source @{ 'layers/maui/eng/devices.ps1' = Get-Lines 'other' }
     Save-Commit $source 'Change a layer that the repo does not have'
     Set-Files $source @{ 'layers/dotnet/.editorconfig' = Get-Lines 'severity = none' }
     Save-Commit $source 'Stricter: change the editorconfig'
@@ -505,6 +537,101 @@ Test-Case 'A record that cannot be staged is listed with the files that were not
     Assert-Exit $result 1
     Assert-Says $result '.github/PULL_REQUEST_TEMPLATE.md  (could not be applied.'
     Assert-Says $result ".github/best-practices.json  (couldn't be staged."
+}
+
+# A repo that already had three of the files, one of them with other upper and lower case than the layer.
+function New-TargetWithOwnFiles([string] $source) {
+    $target = New-Repo @{
+        'AGENTS.md'                        = Get-Lines 'ours'
+        '.editorconfig'                    = Get-Lines 'ours'
+        '.github/pull_request_template.md' = Get-Lines 'ours'
+    }
+    Assert-Exit (Invoke-Apply $target $source 'every-repo,dotnet') 1
+    Save-Commit $target 'apply'
+    $target
+}
+
+Test-Case "A repo's own files are left alone over two updates, and the report says when ours changed" {
+    $source = New-Source
+    $target = New-TargetWithOwnFiles $source
+    $ownFiles = (Read-Record $target).ownFiles | Sort-Object
+    Assert (($ownFiles -join ',') -ceq '.editorconfig,.github/pull_request_template.md,AGENTS.md') "Wrong ownFiles: $ownFiles"
+
+    foreach ($text in 'new', 'newer') {
+        Set-Files $source @{
+            'layers/every-repo/AGENTS.md'                        = Get-Lines "$text rules"
+            'layers/every-repo/.github/PULL_REQUEST_TEMPLATE.md' = Get-Lines "$text template"
+        }
+        Save-Commit $source
+
+        $result = Invoke-Apply $target $source
+
+        Assert-Exit $result 0
+        Assert-Says $result 'AGENTS.md  (See the change: git diff '
+        foreach ($path in 'AGENTS.md', '.editorconfig', '.github/pull_request_template.md') {
+            Assert ((Read-File $target $path) -eq (Get-Lines 'ours')) "Its own $path was changed"
+        }
+        Assert ((Read-Record $target).ownFiles.Count -eq 3) 'The list changed'
+        $command = [regex]::Match($result.Output, 'pull_request_template\.md  \(See the change: git diff (\S+) ([^)\s]+)\)')
+        Assert ((git -C $target diff $command.Groups[1].Value $command.Groups[2].Value) -ccontains "+$text template") "The command doesn't show the change:`n$($result.Output)"
+        Save-Commit $target 'update'
+    }
+}
+
+Test-Case 'A file that a person takes out of ownFiles is merged again' {
+    $source = New-Source
+    Set-Files $source @{ 'layers/every-repo/.github/PULL_REQUEST_TEMPLATE.md' = Get-Lines 'template', '1', '2' }
+    Save-Commit $source
+    $target = New-TargetWithOwnFiles $source
+    $record = Read-Record $target
+    $record.ownFiles = @('.editorconfig')
+    Set-Files $target @{
+        'AGENTS.md'                        = Get-Lines 'ours', 'a', 'b', 'c', 'd', 'e', 'rule two'
+        '.github/pull_request_template.md' = Get-Lines 'template', '1', '2', 'ours'
+        '.github/best-practices.json'      = $record | ConvertTo-Json
+    }
+    Save-Commit $target
+    Set-Files $source @{
+        'layers/every-repo/AGENTS.md'                        = Get-Lines 'rule one', 'a', 'b', 'c', 'd', 'e', 'rule 2'
+        'layers/every-repo/.github/PULL_REQUEST_TEMPLATE.md' = Get-Lines 'new template', '1', '2'
+    }
+    Save-Commit $source
+
+    $result = Invoke-Apply $target $source
+
+    Assert-Exit $result 0
+    Assert ((Read-File $target 'AGENTS.md') -eq (Get-Lines 'ours', 'a', 'b', 'c', 'd', 'e', 'rule 2')) 'AGENTS.md was not merged'
+    Assert ((Read-File $target '.github/pull_request_template.md') -eq (Get-Lines 'new template', '1', '2', 'ours')) 'The template was not merged'
+}
+
+Test-Case "A layer's MSBuild parts that nothing imports are listed until they are imported or deleted" {
+    $source = New-Source
+    Set-Files $source @{
+        'layers/library/eng/library.layer.props'   = Get-Lines '<Project />'
+        'layers/library/eng/library.layer.targets' = Get-Lines '<Project />'
+        'layers/dotnet/Directory.Build.props'      = Get-Lines '<Project><Import Project="eng/*.layer.props" /></Project>'
+        'layers/dotnet/Directory.Build.targets'    = Get-Lines '<Project><Import Project="eng/*.layer.targets" /></Project>'
+    }
+    Save-Commit $source
+    $target = New-Repo
+    # A comment that names the files isn't an import.
+    $own = New-Repo @{ 'Directory.Build.targets' = Get-Lines '<Project><!-- <Import Project="eng/*.layer.targets" /> --></Project>' }
+
+    $result = Invoke-Apply $target $source 'library'
+    Assert-Exit $result 1
+    Assert-Says $result 'eng/library.layer.props  (nothing imports it'
+    Assert-Says $result 'eng/library.layer.targets  (nothing imports it'
+    Save-Commit $target
+    Assert-Exit (Invoke-Apply $target $source 'dotnet') 0
+
+    $result = Invoke-Apply $own $source 'dotnet,library'
+    Assert-Exit $result 1
+    Assert-Says $result 'eng/library.layer.targets  (nothing imports it'
+    Assert (!$result.Output.Contains('library.layer.props  (nothing')) 'An imported file is listed'
+    Save-Commit $own
+    Invoke-Git -C $own rm --quiet eng/library.layer.targets
+    Save-Commit $own
+    Assert-Exit (Invoke-Apply $own $source) 0
 }
 
 # The repo's own layers, as they are on disk now.

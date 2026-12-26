@@ -13,13 +13,13 @@ Pick the layers a repo needs. You don't have to take them all. Start with `every
 | `every-repo` | every repo | `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, Copilot instructions, `.gitignore`, `.gitattributes` |
 | `github` | repos on GitHub | pull request and issue templates, security policy, Dependabot and its auto-merge, pull request and CI rules |
 | `dotnet` | .NET code | `.editorconfig`, shared MSBuild and package files, `global.json`, a build and test workflow, C# rules |
-| `library` | libraries shipped as packages | trimming and NativeAOT checks, library rules |
-| `maui-app` | .NET MAUI apps | platform file suffixes, XAML errors, MAUI, memory leak and sample page rules |
-| `generators` | source generators | source generator rules |
+| `library` | libraries shipped as packages | XML docs, trimming and NativeAOT checks, library rules |
+| `maui` | .NET MAUI apps, controls and libraries | platform file suffixes, XAML errors, MAUI, memory leak and sample page rules |
+| `generators` | source generators, analyzers and code fixes | source generator rules |
 | `docs` | repos with written docs | documentation rules |
 | `ai-agents` | repos where AI agents work | rules for AI agents |
 
-`library`, `maui-app` and `generators` build on `dotnet`. It imports their MSBuild parts (`eng/*.layer.props` and `eng/*.layer.targets`).
+`library`, `maui` and `generators` need `dotnet`. It imports their MSBuild parts (`eng/*.layer.props` and `eng/*.layer.targets`).
 
 ## What you need
 
@@ -82,7 +82,7 @@ The templates don't follow these rules yet. The `nunit` template reports a resto
 
 ### A .NET MAUI app
 
-Add the `maui-app` layer. Create the app with `dotnet new maui -o src/MyApp`: in the root of the repo, the template refuses to replace `.gitignore`.
+Add the `maui` layer. Create the app with `dotnet new maui -o src/MyApp`: in the root of the repo, the template refuses to replace `.gitignore`.
 
 A unit test project can't reference the app, because the app targets only platforms. Put the code to test in a class library, and create the projects with these commands instead of the ones above:
 
@@ -99,16 +99,16 @@ Then do the steps above. In the test project file, reference `..\MyApp.Core\MyAp
 ## Apply to an existing repo
 
 1. Run the same command from the root of the repo, on a clean working tree.
-2. Merge what the script lists. It never overwrites a file that the repo already has, and shows how to see the new version:
+2. Look at what the script lists. It never overwrites a file that the repo already has. It adds that file to `ownFiles` in the record, and shows how to see the new version:
 
    ```text
-   AGENTS.md  (this repo has its own. See the new one: git show 1a2b3c4d5e6f:layers/every-repo/AGENTS.md)
+   AGENTS.md  (this repo has its own, now listed under ownFiles. See the new one: git show 1a2b3c4d5e6f:layers/every-repo/AGENTS.md)
    ```
 
-   An AI agent can do the merge. Review what it did.
+   Updates leave a file in `ownFiles` alone, and tell you when ours changed. To get our changes into your file, merge it and remove it from the list. An AI agent can do the merge. Review what it did.
 3. With the `dotnet` layer, do these before the first build:
    * Move every package version into `Directory.Packages.props`, and remove `Version` from each `PackageReference`.
-   * Merge your `Directory.Build.props` and `Directory.Build.targets` with the new ones, and keep your own settings. The files under `eng/` do nothing until these import them.
+   * Merge your `Directory.Build.props` and `Directory.Build.targets` with the new ones, and keep your own settings. The files named `eng/*.layer.*` do nothing until these import them, and the script lists the ones that aren't imported.
    * Remove a `StyleCop.Analyzers` reference, or its ordering rules warn in every build.
    * `NuGet.config` allows only nuget.org. Add each other package feed there, with a pattern for its packages.
    * Rename each unit test project so that its name ends in `.UnitTests`. The build workflow runs only those, and fails when it finds only others.
@@ -121,8 +121,6 @@ Then do the steps above. In the test project file, reference `..\MyApp.Core\MyAp
 4. Delete your old issue templates (such as `bug_report.md`) and CI workflows that the new ones replace. The script doesn't list them.
 5. [Fill in the placeholders](#fill-in-the-placeholders).
 6. Build and test, then commit.
-
-The record says the repo is up to date, so later updates bring only later changes.
 
 A rule that is new to old code can report many findings. Start those as warnings, and keep that as an exception (below) until the code is clean. A plain `dotnet format --verify-no-changes` still fails on those warnings. Add `--severity error` to the check until then.
 
@@ -167,7 +165,7 @@ git -C ../dotnet-best-practices pull
 pwsh ../dotnet-best-practices/apply.ps1
 ```
 
-The script merges what changed here into your files. It stages the changes and never commits.
+The script merges what changed here into your files, and keeps [what you changed](#keep-your-own-exceptions). It stages the changes and never commits.
 
 It names the commit that it took and its date, and lists the commits since your last update that touched your layers. An old date means that your clone needs a `git pull`.
 
@@ -178,16 +176,16 @@ It names the commit that it took and its date, and lists the commits since your 
 | Exit code | Meaning |
 |---|---|
 | 0 | Done. Review and commit. |
-| 1 | A person has something to merge. The script lists it. |
+| 1 | A person has something to merge or fix. The script lists it. |
 | 2 | It stopped. The message says why. |
 
-To add a layer later, run it with `-Layers`, for example `-Layers maui-app`. The layers the repo already has are updated too.
+To add a layer later, run it with `-Layers`, for example `-Layers maui`. The layers the repo already has are updated too.
 
-The record is `.github/best-practices.json`: the layers, and the commit they came from. Commit it.
+The record is `.github/best-practices.json`: the layers, the commit they came from, and your own files (`ownFiles`). Commit it.
 
 ## Keep your own exceptions
 
-Edit the file. Updates keep your changes. Write the reason in a comment next to the change, so the next person can settle a conflict:
+Edit the file. Updates keep what you added, and don't bring back what you removed. Write the reason in a comment next to the change, so the next person can settle a conflict:
 
 ```ini
 # Warning until the old code is renamed.
@@ -195,11 +193,12 @@ dotnet_diagnostic.IDE1006.severity = warning
 ```
 
 * A file you delete stays deleted.
+* To keep a whole file as your own, add its path to `ownFiles` in the record. Updates leave it alone, and tell you when ours changed.
 * To relax a code that `Directory.Build.props` lists as a warning that fails the build, delete it from its line. A severity in `.editorconfig` doesn't do that.
 * When you and this repo change the same or neighboring lines, git marks a conflict. Edit the file, then `git add` it.
 * In a conflict about a version, keep the newer one. Put your own packages in an `ItemGroup` of their own, below "Tests".
-* To stop updates for a layer, remove it from `.github/best-practices.json`. Its files stay.
-* To add a layer, use `-Layers`, not that file. To get deleted files of a layer back, remove the layer from that file, commit, and run `-Layers` again.
+* To stop updates for a layer, remove it from the record. Its files stay.
+* To add a layer, use `-Layers`, not the record. To get deleted files of a layer back, remove the layer and those files from the record, commit, and run `-Layers` again.
 
 ## The opinionated choices
 

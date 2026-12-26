@@ -12,7 +12,7 @@ Shared agent instructions live in `AGENTS.md`. `CLAUDE.md` only imports it (`@AG
 
 ## Shared files stay in sync
 
-The files of the layers listed in `.github/best-practices.json` come from [dotnet-best-practices](https://github.com/TheCodeTraveler/dotnet-best-practices). This repository can have its own exceptions: change the line and write the reason next to it. Don't reword or reorder the rest. A rule that would help every repository can be suggested at the source.
+The files of the layers listed in `.github/best-practices.json` come from [dotnet-best-practices](https://github.com/TheCodeTraveler/dotnet-best-practices). This repository can have its own exceptions: change the line and write the reason next to it. Don't reword or reorder the rest. A file listed under `ownFiles` in that record is this repository's own, and updates leave it alone. A rule that would help every repository can be suggested at the source.
 
 Why: later updates stay small.
 

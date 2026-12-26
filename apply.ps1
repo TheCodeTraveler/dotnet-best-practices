@@ -5,7 +5,8 @@ Applies layers of the best practices repo to a repo, or updates the ones it alre
 
 .DESCRIPTION
 Run it from the root of the repo that takes the rules, on a clean working tree.
-The changes are staged, never committed. Exit code 1 means a person has something to merge.
+The changes are staged, never committed. Exit code 1 means a person has something to merge or fix.
+What the repo changed is never overwritten. Files listed under ownFiles in the record are left alone.
 
 .EXAMPLE
 pwsh ../dotnet-best-practices/apply.ps1 -Layers every-repo,github,dotnet
@@ -50,8 +51,20 @@ function Write-Group([string] $title, [Collections.Generic.List[string]] $items)
     $items | ForEach-Object { "  $_" }
 }
 
+# Where each file of these layers is in that commit of the best practices repo.
+function Get-SourcePaths([string] $commit, [string[]] $layerNames) {
+    $sourcePaths = @{}
+    foreach ($layer in $layerNames) {
+        foreach ($file in @(git -c core.quotePath=false ls-tree -r --name-only "${commit}:layers/$layer")) {
+            $sourcePaths[$file] = "layers/$layer/$file"
+        }
+    }
+    $sourcePaths
+}
+
 # The files of several layers as one tree, so that a file that moved between layers isn't a removal.
-function New-LayerTree([string] $commit, [string[]] $layerNames) {
+# Files take the upper and lower case that the repo uses, because 'git apply' matches paths exactly.
+function New-LayerTree([string] $commit, [string[]] $layerNames, [Collections.Generic.Dictionary[string, string]] $trackedFiles) {
     $previousIndex = $env:GIT_INDEX_FILE
     $env:GIT_INDEX_FILE = Join-Path ([IO.Path]::GetTempPath()) "layers-$([Guid]::NewGuid().ToString('n'))"
     try {
@@ -60,6 +73,15 @@ function New-LayerTree([string] $commit, [string[]] $layerNames) {
             if ($LASTEXITCODE) { continue }
             git read-tree --prefix= "${commit}:layers/$layer"
             if ($LASTEXITCODE) { Stop-WithMessage "Two layers of commit $commit carry the same file." }
+        }
+        foreach ($entry in @(git -c core.quotePath=false ls-files --stage)) {
+            $attributes, $path = $entry -split "`t", 2
+            $mode, $blob, $null = $attributes -split ' '
+            $repoPath = $null
+            if ($trackedFiles.TryGetValue($path, [ref] $repoPath) -and $repoPath -cne $path) {
+                git update-index --force-remove -- $path
+                git update-index --add --cacheinfo "$($mode),$($blob),$repoPath"
+            }
         }
         git write-tree
     }
@@ -107,6 +129,8 @@ if (Test-Path -LiteralPath $recordFile) {
 $recordedLayers = @($record.layers | Where-Object { $_ })
 $requestedLayers = @($Layers -split ',' | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
 $allLayers = @(@($recordedLayers) + @($requestedLayers) | Select-Object -Unique)
+# Files that this repo keeps as its own.
+$ownFiles = [Collections.Generic.List[string]] @($record.ownFiles | Where-Object { $_ })
 $availableLayers = @(git ls-tree -d --name-only "${new}:layers")
 
 $unknownLayers = @($requestedLayers | Where-Object { $_ -cnotin $availableLayers -and $_ -cnotin $recordedLayers })
@@ -130,6 +154,7 @@ $added = [Collections.Generic.List[string]]::new()
 $changed = [Collections.Generic.List[string]]::new()
 $removed = [Collections.Generic.List[string]]::new()
 $skipped = [Collections.Generic.List[string]]::new()
+$ownChanged = [Collections.Generic.List[string]]::new()
 $forAPerson = [Collections.Generic.List[string]]::new()
 
 $missingLayers = @($recordedLayers | Where-Object { $_ -cnotin $availableLayers })
@@ -138,21 +163,28 @@ foreach ($layer in $missingLayers) {
     $forAPerson.Add("$recordFile  (the layer '$layer' isn't in the best practices repo any more. Its files are kept. Remove it from this file. Layers now: $($availableLayers -join ', '))")
 }
 
-$layerOf = @{}
-foreach ($layer in $presentLayers) {
-    foreach ($file in @(git -c core.quotePath=false ls-tree -r --name-only "${new}:layers/$layer")) { $layerOf[$file] = $layer }
-}
-$oldTree = New-LayerTree $record.commit @($record.commit ? ($recordedLayers | Where-Object { $_ -cin $availableLayers }) : @())
-$newTree = New-LayerTree $new $presentLayers
+$oldLayers = @($record.commit ? ($recordedLayers | Where-Object { $_ -cin $availableLayers }) : @())
+$oldSourcePaths = Get-SourcePaths $record.commit $oldLayers
+$newSourcePaths = Get-SourcePaths $new $presentLayers
+$oldTree = New-LayerTree $record.commit $oldLayers $tracked
+$newTree = New-LayerTree $new $presentLayers $tracked
 # diff-tree ignores the user's diff settings, which would change the paths or the format of a patch.
 $differences = @(git -c core.quotePath=false diff-tree -r --name-status --no-renames $oldTree $newTree)
 
 foreach ($difference in $differences) {
     $status, $path = $difference -split "`t", 2
-    $newFile = "layers/$($layerOf[$path])/$path"
-    $showNewFile = "git show $($new.Substring(0, 12)):$newFile"
+    $newSource = "$($new.Substring(0, 12)):$($newSourcePaths[$path])"
+    $showNewFile = "git show $newSource"
     $existingPath = $null
     $isTracked = $tracked.TryGetValue($path, [ref] $existingPath)
+
+    if ($path -in $ownFiles) {
+        $howToSee = if ($status -eq 'D') { 'removed from the layer' }
+        elseif ($status -eq 'A') { "See it: $showNewFile" }
+        else { "See the change: git diff $($record.commit.Substring(0, 12)):$($oldSourcePaths[$path]) $newSource" }
+        $ownChanged.Add("$path  ($howToSee)")
+        continue
+    }
 
     if ($status -eq 'A' -and ($isTracked -or (Test-Path -LiteralPath $path))) {
         $existingPath ??= $path
@@ -160,7 +192,8 @@ foreach ($difference in $differences) {
             $skipped.Add("$existingPath  (already the same)")
         }
         else {
-            $forAPerson.Add("$existingPath  (this repo has its own. See the new one: $showNewFile)")
+            $forAPerson.Add("$existingPath  (this repo has its own, now listed under ownFiles. See the new one: $showNewFile)")
+            $ownFiles.Add($existingPath)
         }
         continue
     }
@@ -201,8 +234,18 @@ foreach ($difference in $differences) {
     }
 }
 
+# Without an import, the checks in a layer's MSBuild part are off and nothing else says so.
+$buildFiles = @(git -c core.quotePath=false ls-files -- '*Directory.Build.props' '*Directory.Build.targets' | Select-Object -Unique)
+$imports = @($buildFiles | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { (Get-Content -LiteralPath $_ -Raw) -replace '(?s)<!--.*?-->' }) -join "`n"
+foreach ($part in @(git -c core.quotePath=false ls-files -- 'eng/*.layer.props' 'eng/*.layer.targets' | Select-Object -Unique)) {
+    $layerName, $null, $kind = (Split-Path $part -Leaf).Split('.')
+    if ($imports -notmatch "<Import\s[^>]*(\*|$([regex]::Escape($layerName)))\.layer\.$kind") {
+        $forAPerson.Add("$part  (nothing imports it, so it does nothing. Add the 'dotnet' layer, import eng/*.layer.$kind in your Directory.Build.$kind, or delete the file)")
+    }
+}
+
 New-Item -ItemType Directory -Force (Split-Path $recordFile) | Out-Null
-$recordJson = [ordered]@{ commit = $new; layers = @($allLayers) } | ConvertTo-Json
+$recordJson = [ordered]@{ commit = $new; layers = @($allLayers); ownFiles = @($ownFiles) } | ConvertTo-Json
 Set-Content -LiteralPath $recordFile ($recordJson.ReplaceLineEndings("`n") + "`n") -NoNewline
 # With core.safecrlf git refuses the file, and the next update needs it in the commit.
 git -c core.safecrlf=false add -f -- $recordFile
@@ -223,6 +266,7 @@ Write-Group 'Added' $added
 Write-Group 'Changed' $changed
 Write-Group 'Removed' $removed
 Write-Group 'Skipped' $skipped
+Write-Group 'Your own files that changed in the best practices repo. They were left alone' $ownChanged
 Write-Group 'A person must merge these before the commit' $forAPerson
 ''
 if ($forAPerson.Count) { exit 1 }
