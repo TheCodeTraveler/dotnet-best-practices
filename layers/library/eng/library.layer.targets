@@ -1,5 +1,6 @@
 <Project>
-  <!-- A project that packs: a library or a .NET tool on .NET 8 or later. Apps, tests, analyzers and source generators are left out. -->
+  <!-- A project that packs: a library or a .NET tool on .NET 8 or later. Apps, tests, analyzers and source generators are left out.
+       F# is left out too, because the SDK's trim analyzers don't run on it. -->
   <PropertyGroup Condition="'$(TargetFramework)' != ''">
     <_TrimGuardFramework>$([MSBuild]::GetTargetFrameworkIdentifier('$(TargetFramework)'))</_TrimGuardFramework>
     <_TrimGuardFrameworkVersion>$([MSBuild]::GetTargetFrameworkVersion('$(TargetFramework)'))</_TrimGuardFrameworkVersion>
@@ -7,7 +8,7 @@
 
   <PropertyGroup Condition="'$(IsPackable)' != 'false' AND '$(IsTestProject)' != 'true' AND '$(IsRoslynComponent)' != 'true'
                             AND ('$(OutputType)' == 'Library' OR '$(PackAsTool)' == 'true')
-                            AND '$(_TrimGuardFramework)' == '.NETCoreApp'">
+                            AND '$(_TrimGuardFramework)' == '.NETCoreApp' AND '$(Language)' != 'F#'">
     <_IsTrimGuardedProject Condition="$([MSBuild]::VersionGreaterThanOrEquals('$(_TrimGuardFrameworkVersion)', '8.0'))">true</_IsTrimGuardedProject>
   </PropertyGroup>
 

@@ -4,9 +4,13 @@
     <!-- Projects use <TargetFramework>$(NetVersion)</TargetFramework>, so that a .NET upgrade changes one line. -->
     <NetVersion>net11.0</NetVersion>
     <Nullable>enable</Nullable>
+    <!-- Projects for netstandard2.0 get C# 7.3 otherwise, which has no nullable references. global.json keeps everyone on the same major SDK. -->
+    <LangVersion>latest</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <!-- Without this, the code style rules in .editorconfig (IDE....) show in the editor but never fail a build. -->
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <!-- Projects for netstandard2.0 and .NET 8 or earlier otherwise skip most rules of .editorconfig in the build. -->
+    <AnalysisLevel>latest</AnalysisLevel>
     <AccelerateBuildsInVisualStudio>true</AccelerateBuildsInVisualStudio>
     <!-- Check transitive packages for known vulnerabilities too. A project that targets .NET 9 or earlier checks only direct ones by default. -->
     <NuGetAuditMode>all</NuGetAuditMode>
@@ -22,16 +26,18 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 
+  <!-- To relax one of these codes, delete it from its line. A severity in .editorconfig doesn't do that. -->
   <PropertyGroup Label="Warnings that fail the build">
     <!-- nullable: every nullable reference warning -->
     <WarningsAsErrors>$(WarningsAsErrors);nullable</WarningsAsErrors>
     <!-- XML documentation comments that are missing or broken. They are reported only where GenerateDocumentationFile is true. -->
     <WarningsAsErrors>$(WarningsAsErrors);CS0419;CS1570;CS1571;CS1572;CS1573;CS1574;CS1580;CS1581;CS1584;CS1587;CS1589;CS1590;CS1591;CS1592;CS1598;CS1658;CS1710;CS1711;CS1712;CS1723;CS1734</WarningsAsErrors>
-    <!-- Use of your own or someone else's obsolete API. A test of your own obsolete API turns it off with #pragma. -->
-    <WarningsAsErrors>$(WarningsAsErrors);CS0618</WarningsAsErrors>
-    <!-- A package with a known vulnerability (NU1901-NU1904), or a package source that can't say (NU1900, NU1905).
-         NU1900 also fails the build when the source can't be reached. -->
-    <WarningsAsErrors>$(WarningsAsErrors);NU1900;NU1901;NU1902;NU1903;NU1904;NU1905</WarningsAsErrors>
+    <!-- Use of an obsolete API, your own or someone else's. One with its own code, such as the SYSLIB codes of .NET, stays a warning.
+         A test of your own obsolete API turns it off with #pragma. -->
+    <WarningsAsErrors>$(WarningsAsErrors);CS0612;CS0618</WarningsAsErrors>
+    <!-- A package with a known vulnerability (NU1901-NU1904), or a package source that has no vulnerability data (NU1905).
+         NU1900 stays a warning, because it only says that a source can't be reached. -->
+    <WarningsAsErrors>$(WarningsAsErrors);NU1901;NU1902;NU1903;NU1904;NU1905</WarningsAsErrors>
     <!-- Every NUnit.Analyzers rule that is a warning by default. The other test mistakes that it reports are errors already. -->
     <WarningsAsErrors>$(WarningsAsErrors);NUnit1002;NUnit1008;NUnit1021;NUnit1033;NUnit1034;NUnit2005;NUnit2006;NUnit2007;NUnit2008;NUnit2009;NUnit2015;NUnit2031;NUnit2047;NUnit2048;NUnit2049;NUnit2058</WarningsAsErrors>
   </PropertyGroup>
