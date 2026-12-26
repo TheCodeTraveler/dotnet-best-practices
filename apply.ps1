@@ -14,18 +14,23 @@ pwsh ../dotnet-best-practices/apply.ps1 -Layers every-repo,github,dotnet
 pwsh ../dotnet-best-practices/apply.ps1
 Updates the layers that the repo already has.
 #>
-[CmdletBinding()]
+[CmdletBinding(PositionalBinding = $false)]
 param(
     # Which layers to add. Layers that the repo already has are always updated.
     [string[]] $Layers,
     # URL or path of the best practices repo. By default the repo that holds this script.
     [string] $Source = $PSScriptRoot,
-    # Branch of the best practices repo to take.
+    # Branch, tag or full commit id of the best practices repo to take.
     [string] $Ref = 'main'
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
+# Without this a crash ends with 1, which says that a person has something to merge.
+trap {
+    [Console]::Error.WriteLine("apply.ps1 failed: $_")
+    exit 2
+}
 
 $recordFile = '.github/best-practices.json'
 # Root folder or file names that a repo may already have somewhere else.
@@ -80,16 +85,25 @@ function Find-Rival([string] $path, [string[]] $trackedFiles) {
 $prefix = git rev-parse --show-prefix 2>$null
 if ($LASTEXITCODE) { Stop-WithMessage "This folder isn't a git repo. Run 'git init' first." }
 if ($prefix) { Stop-WithMessage 'Run this from the root of the repo.' }
-if (git status --porcelain) { Stop-WithMessage 'The working tree has changes. Commit or stash them first.' }
+$uncommitted = @(git status --porcelain)
+if ($uncommitted) {
+    Stop-WithMessage "The working tree has changes. Commit or stash them first ('git stash -u' takes new files too).`n$(($uncommitted | Select-Object -First 10) -join "`n")"
+}
 
 git fetch --quiet --no-tags $Source $Ref
 if ($LASTEXITCODE) { Stop-WithMessage "Can't read '$Ref' of '$Source'." }
-$new = git rev-parse --verify --quiet FETCH_HEAD
+# An annotated tag has its own id, and the record needs the commit.
+$new = git rev-parse --verify --quiet 'FETCH_HEAD^{commit}'
 if ($LASTEXITCODE) {
     Stop-WithMessage "Git didn't take '$Ref' of '$Source'. If that is a shallow clone, run 'git fetch --unshallow' in it and try again."
 }
 
-$record = (Test-Path $recordFile) ? (Get-Content $recordFile -Raw | ConvertFrom-Json) : [pscustomobject]@{ commit = $null; layers = @() }
+$record = [pscustomobject]@{ commit = $null; layers = @() }
+if (Test-Path -LiteralPath $recordFile) {
+    $json = Get-Content -LiteralPath $recordFile -Raw
+    try { $record = $json | ConvertFrom-Json }
+    catch { Stop-WithMessage "$recordFile isn't valid JSON. Fix it and try again. $($_.Exception.Message)" }
+}
 $recordedLayers = @($record.layers | Where-Object { $_ })
 $requestedLayers = @($Layers -split ',' | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
 $allLayers = @(@($recordedLayers) + @($requestedLayers) | Select-Object -Unique)
@@ -130,7 +144,8 @@ foreach ($layer in $presentLayers) {
 }
 $oldTree = New-LayerTree $record.commit @($record.commit ? ($recordedLayers | Where-Object { $_ -cin $availableLayers }) : @())
 $newTree = New-LayerTree $new $presentLayers
-$differences = @(git -c core.quotePath=false diff --name-status --no-renames $oldTree $newTree)
+# diff-tree ignores the user's diff settings, which would change the paths or the format of a patch.
+$differences = @(git -c core.quotePath=false diff-tree -r --name-status --no-renames $oldTree $newTree)
 
 foreach ($difference in $differences) {
     $status, $path = $difference -split "`t", 2
@@ -162,8 +177,7 @@ foreach ($difference in $differences) {
     }
 
     $patch = New-TemporaryFile
-    # The options undo the user's diff settings, which would change the paths or the format of the patch.
-    git diff --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ --binary --full-index --no-renames "--output=$patch" $oldTree $newTree -- ":(top,literal)$path"
+    git diff-tree -r -p --binary --full-index --no-renames "--output=$patch" $oldTree $newTree -- ":(top,literal)$path"
     # One patch per file: git applies a patch completely or not at all.
     git apply --3way --whitespace=nowarn $patch.FullName 2>$null
     $applied = $LASTEXITCODE -eq 0
@@ -177,7 +191,7 @@ foreach ($difference in $differences) {
         }
     }
     elseif (git ls-files --unmerged -- $path) {
-        $forAPerson.Add("$path  (conflict: both sides changed the same lines. Edit the file, then 'git add' it)")
+        $forAPerson.Add("$path  (conflict: both sides changed the same or neighboring lines. Edit the file, then 'git add' it)")
     }
     elseif ($status -eq 'D') {
         $forAPerson.Add("$path  (removed from the layer, but changed here: kept. Delete it if you don't need it)")
@@ -189,10 +203,22 @@ foreach ($difference in $differences) {
 
 New-Item -ItemType Directory -Force (Split-Path $recordFile) | Out-Null
 $recordJson = [ordered]@{ commit = $new; layers = @($allLayers) } | ConvertTo-Json
-Set-Content $recordFile ($recordJson.ReplaceLineEndings("`n") + "`n") -NoNewline
-git add -f -- $recordFile
+Set-Content -LiteralPath $recordFile ($recordJson.ReplaceLineEndings("`n") + "`n") -NoNewline
+# With core.safecrlf git refuses the file, and the next update needs it in the commit.
+git -c core.safecrlf=false add -f -- $recordFile
+if ($LASTEXITCODE) { Stop-WithMessage "Can't stage $recordFile. Stage it yourself before you commit." }
 
+$sinceLastUpdate = [Collections.Generic.List[string]]::new()
+if ($record.commit) {
+    $layerFolders = @($allLayers | ForEach-Object { "layers/$_" })
+    foreach ($line in @(git log --no-show-signature --abbrev=12 --format='%h %s' "$($record.commit)..$new" -- $layerFolders)) {
+        $sinceLastUpdate.Add($line)
+    }
+}
+
+"From $Ref at $($new.Substring(0, 12)) ($(git show --no-patch --no-show-signature --format=%cs $new))"
 "Layers: $($allLayers -join ', ')"
+Write-Group 'Changes to these layers since the last update' $sinceLastUpdate
 Write-Group 'Added' $added
 Write-Group 'Changed' $changed
 Write-Group 'Removed' $removed
