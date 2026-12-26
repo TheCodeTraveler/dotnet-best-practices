@@ -92,7 +92,7 @@ For a .NET MAUI app, use `dotnet new maui -o src/MyApp`. In the root of the repo
    An AI agent can do the merge. Review what it did.
 3. With the `dotnet` layer, do these before the first build:
    * Move every package version into `Directory.Packages.props`, and remove `Version` from each `PackageReference`.
-   * Merge your `Directory.Build.props` and `Directory.Build.targets` with the new ones. The files under `eng/` do nothing until these import them.
+   * Merge your `Directory.Build.props` and `Directory.Build.targets` with the new ones, and keep your own settings. The files under `eng/` do nothing until these import them.
    * Remove a `StyleCop.Analyzers` reference, or its ordering rules warn in every build.
 4. Delete the issue templates and CI workflows that the new ones replace.
 5. [Fill in the placeholders](#fill-in-the-placeholders).
@@ -100,7 +100,7 @@ For a .NET MAUI app, use `dotnet new maui -o src/MyApp`. In the root of the repo
 
 The record says the repo is up to date, so later updates bring only later changes.
 
-A rule that is new to old code can report many findings. Start those as warnings, and keep that as an exception (below) until the code is clean.
+A rule that is new to old code can report many findings. Start those as warnings, and keep that as an exception (below) until the code is clean. A plain `dotnet format --verify-no-changes` still fails on those warnings. Add `--severity error` to the check until then.
 
 ## Fill in the placeholders
 
