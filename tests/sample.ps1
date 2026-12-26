@@ -1,6 +1,6 @@
 #!/usr/bin/env pwsh
-# Proves that the layers work together: applies all of them to an empty folder, adds a class library and
-# an NUnit project, builds with warnings as errors and runs the tests, also in Turkish.
+# Proves that the layers work together: applies all of them to an empty folder, adds a class library, a source
+# generator and an NUnit project, builds with warnings as errors and runs the tests, also in Turkish.
 [CmdletBinding()]
 param(
     # An empty or missing folder to work in. By default a temporary folder that is deleted after a success.
@@ -128,21 +128,77 @@ public class KeywordTests
 }
 '@
 
+    # The samples of the generator rules, as written, so that a new developer can paste them.
+    $generatorRules = Get-Content (Join-Path $repoRoot 'layers/generators/.github/instructions/source-generators.instructions.md') -Raw
+    $generatorSamples = @([regex]::Matches($generatorRules, '(?ms)^```csharp\r?\n(.*?)^```') | ForEach-Object { $_.Groups[1].Value })
+    if ($generatorSamples.Count -ne 2) { throw "Expected the generator and EquatableArray samples, found $($generatorSamples.Count) C# blocks." }
+    $roslynVersion = [regex]::Match($generatorRules, '\(([0-9]+\.[0-9]+\.[0-9]+) for SDK').Groups[1].Value
+    if (!$roslynVersion) { throw 'The generator rules no longer name a Roslyn version.' }
+
+    Set-File 'src/Sample.Generator/Sample.Generator.csproj' @"
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <IsRoslynComponent>true</IsRoslynComponent>
+    <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all" />
+  </ItemGroup>
+</Project>
+"@
+    $packageVersions = Join-Path $target 'Directory.Packages.props'
+    $ownPackages = "  <ItemGroup>`n    <PackageVersion Include=`"Microsoft.CodeAnalysis.CSharp`" Version=`"$roslynVersion`" />`n  </ItemGroup>`n</Project>"
+    [IO.File]::WriteAllText($packageVersions, (Get-Content $packageVersions -Raw).Replace('</Project>', $ownPackages))
+
+    Set-File 'src/Sample.Generator/GreetingGenerator.cs' (@'
+using System.Collections.Immutable;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+
+namespace Sample.Generator;
+
+'@ + ($generatorSamples -join "`n"))
+
+    Set-File 'src/Sample.Generator/IsExternalInit.cs' @'
+namespace System.Runtime.CompilerServices;
+
+static class IsExternalInit;
+'@
+
     Invoke-Native { dotnet new sln --name Sample }
     $solution = (Get-ChildItem -Filter 'Sample.sln*').Name
-    Invoke-Native { dotnet sln $solution add --include-references false src/Sample/Sample.csproj src/Sample.UnitTests/Sample.UnitTests.csproj }
+    Invoke-Native { dotnet sln $solution add --include-references false src/Sample/Sample.csproj src/Sample.Generator/Sample.Generator.csproj src/Sample.UnitTests/Sample.UnitTests.csproj }
 
     Invoke-Native { dotnet build $solution -c Release -warnaserror }
     $isGuarded = Invoke-Native { dotnet msbuild src/Sample/Sample.csproj -getProperty:_IsTrimGuardedProject }
     if ($isGuarded -ne 'true') { throw "The library layer's trim checks are off for a class library." }
-    # The commands of the build workflow.
-    Invoke-Native { dotnet test --test-modules '**/bin/Release/**/*.UnitTests.dll' --report-trx --coverage --coverage-output-format cobertura --results-directory artifacts/test-results }
+    # A netstandard2.0 project checks no code style unless the layer says so.
+    Set-File 'src/Sample.Generator/Mistake.cs' @'
+namespace Sample.Generator;
+
+static class Mistake
+{
+	private static int count;
+
+	public static int Next() => ++count;
+}
+'@
+    $mistakeBuild = dotnet build src/Sample.Generator/Sample.Generator.csproj -c Release | Out-String
+    if (!$LASTEXITCODE -or $mistakeBuild -notmatch 'error IDE0040') { throw "A private field built in a netstandard2.0 project:`n$mistakeBuild" }
+    Remove-Item (Join-Path $target 'src/Sample.Generator/Mistake.cs')
+
+    # The test commands of the build workflow, read from it so that the two can't differ.
+    $workflow = Get-Content '.github/workflows/build.yml' -Raw
+    $testCommands = @([regex]::Matches($workflow, '(?m)^[ \t]+run: (dotnet test [^\r\n]+)') | ForEach-Object { $_.Groups[1].Value })
+    if ($testCommands.Count -ne 2) { throw "Expected two test commands in build.yml, found $($testCommands.Count)." }
+    Invoke-Native ([scriptblock]::Create($testCommands[0]))
 
     # Windows ignores LANG and LC_ALL. The tr-TR test case covers Turkish there.
     if (!$IsWindows) {
         $env:LANG = $env:LC_ALL = 'tr_TR.UTF-8'
         $env:SAMPLE_CULTURE = 'tr-TR'
-        Invoke-Native { dotnet test --test-modules '**/bin/Release/**/*.UnitTests.dll' }
+        Invoke-Native ([scriptblock]::Create($testCommands[1]))
     }
 }
 finally {
