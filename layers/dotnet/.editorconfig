@@ -1,0 +1,201 @@
+# Suppress: EC112
+# top-most EditorConfig file
+root = true
+
+# Default settings:
+# Use 4 spaces as indentation
+# Editors don't add a newline at the end of a file
+[*]
+insert_final_newline = false
+indent_style = space
+indent_size = 4
+
+# Code files
+[*.{cs,csx,vb,vbx}]
+indent_style = tab
+indent_size = 4
+
+# Solution files
+[*.sln]
+indent_size = 4
+
+[*.slnx]
+indent_size = 2
+
+# YAML doesn't allow tabs
+[*.{yml,yaml}]
+indent_size = 2
+
+# Xml project files
+[*.{csproj,vbproj,vcxproj,vcxproj.filters,proj,projitems,shproj}]
+indent_size = 2
+
+# Xml config files
+[*.{props,targets,ruleset,config,nuspec,resx,vsixmanifest,vsct}]
+indent_size = 2
+
+# JSON files
+[*.json]
+indent_size = 2
+
+# XML files
+[*.xml]
+indent_size = 2
+
+[*.cs]
+
+# Organize usings
+dotnet_sort_system_directives_first = true
+
+# Member order (see .github/instructions/csharp-style.instructions.md)
+# No project references StyleCop.Analyzers, because it is too noisy while you write code. So these StyleCop lines do nothing in a build.
+# They are here for the nightly format bot, which turns StyleCop on for its own run. The eight categories stay off so that only the order rules run then.
+dotnet_analyzer_diagnostic.category-StyleCop.CSharp.SpecialRules.severity = none
+dotnet_analyzer_diagnostic.category-StyleCop.CSharp.SpacingRules.severity = none
+dotnet_analyzer_diagnostic.category-StyleCop.CSharp.ReadabilityRules.severity = none
+dotnet_analyzer_diagnostic.category-StyleCop.CSharp.OrderingRules.severity = none
+dotnet_analyzer_diagnostic.category-StyleCop.CSharp.NamingRules.severity = none
+dotnet_analyzer_diagnostic.category-StyleCop.CSharp.MaintainabilityRules.severity = none
+dotnet_analyzer_diagnostic.category-StyleCop.CSharp.LayoutRules.severity = none
+dotnet_analyzer_diagnostic.category-StyleCop.CSharp.DocumentationRules.severity = none
+
+# SA1201: Elements should appear in the correct order (fields -> constructors -> finalizers -> delegates -> events -> enums -> interfaces -> properties -> indexers -> methods)
+dotnet_diagnostic.SA1201.severity = warning
+
+# SA1202: Elements should be ordered by access (public -> internal -> protected internal -> protected -> private protected -> private)
+dotnet_diagnostic.SA1202.severity = warning
+
+# SA1204: Static elements should appear before instance elements
+dotnet_diagnostic.SA1204.severity = warning
+
+# SA1214: Readonly fields should appear before non-readonly fields
+dotnet_diagnostic.SA1214.severity = warning
+
+# IDE0160: Use file scoped namespace
+csharp_style_namespace_declarations = file_scoped:error
+
+# CS4014: Because this call is not awaited, execution of the current method continues before the call is completed
+dotnet_diagnostic.CS4014.severity = error
+
+# CA2012: a ValueTask is awaited once, right away. CA2008: a task is started without saying which TaskScheduler runs it.
+# An existing repo that has these already can start them at warning.
+dotnet_diagnostic.CA2012.severity = error
+dotnet_diagnostic.CA2008.severity = error
+
+# CS1998 : This async method lacks 'await' operators and will run synchronously. Consider using the 'await' operator to await non-blocking API calls, or 'await Task.Run(...)' to do CPU-bound work on a background thread.
+dotnet_diagnostic.CS1998.severity = error
+
+# Remove explicit default access modifiers
+dotnet_style_require_accessibility_modifiers = omit_if_default:error
+
+# CA1063: Implement IDisposable Correctly
+dotnet_diagnostic.CA1063.severity = error
+
+# CA1001: Type owns disposable field(s) but is not disposable
+dotnet_diagnostic.CA1001.severity = error
+
+# Add braces (IDE0011)
+csharp_prefer_braces = true
+dotnet_diagnostic.IDE0011.severity = error
+
+# Pattern matching
+dotnet_style_object_initializer = true:suggestion
+dotnet_style_collection_initializer = true:suggestion
+dotnet_style_coalesce_expression = true:suggestion
+dotnet_style_null_propagation = true:suggestion
+dotnet_style_explicit_tuple_names = true:suggestion
+dotnet_style_prefer_is_null_check_over_reference_equality_method=true:suggestion
+
+csharp_style_pattern_matching_over_is_with_cast_check = true:suggestion
+csharp_style_pattern_matching_over_as_with_null_check = true:suggestion
+csharp_style_inlined_variable_declaration = true:suggestion
+csharp_style_throw_expression = true:suggestion
+csharp_style_conditional_delegate_call = true:suggestion
+
+# Collection Expressions
+dotnet_style_prefer_collection_expression = when_types_loosely_match:suggestion
+dotnet_diagnostic.IDE0303.severity = suggestion
+
+# Naming rules
+# IDE1006 is one switch for all the naming rules below, and `dotnet format` can't fix what it reports.
+# A new repo keeps it at error. An existing repo with other names starts at warning and renames first.
+dotnet_diagnostic.IDE1006.severity = error
+
+## Public and Internal Fields are kept Pascal Case
+dotnet_naming_symbols.public_symbols.applicable_kinds           = field
+dotnet_naming_symbols.public_symbols.applicable_accessibilities = public, internal
+
+dotnet_naming_style.first_word_upper_case_style.capitalization = first_word_upper
+
+dotnet_naming_rule.public_members_must_be_capitalized.symbols   = public_symbols
+dotnet_naming_rule.public_members_must_be_capitalized.style    = first_word_upper_case_style
+dotnet_naming_rule.public_members_must_be_capitalized.severity = suggestion
+
+## Instance fields are camelCase
+dotnet_naming_rule.instance_fields_should_be_camel_case.severity = error
+dotnet_naming_rule.instance_fields_should_be_camel_case.symbols = instance_fields
+dotnet_naming_rule.instance_fields_should_be_camel_case.style = instance_field_style
+
+dotnet_naming_symbols.instance_fields.applicable_kinds = field
+
+dotnet_naming_style.instance_field_style.capitalization = camel_case
+dotnet_naming_style.instance_field_style.required_prefix =
+
+## Static fields are camelCase
+dotnet_naming_rule.static_fields_should_be_camel_case.severity = error
+dotnet_naming_rule.static_fields_should_be_camel_case.symbols = static_fields
+dotnet_naming_rule.static_fields_should_be_camel_case.style = static_field_style
+
+dotnet_naming_symbols.static_fields.applicable_kinds = field
+dotnet_naming_symbols.static_fields.required_modifiers = static
+dotnet_naming_symbols.static_fields.applicable_accessibilities = private, protected, protected_internal, private_protected
+
+dotnet_naming_style.static_field_style.capitalization = camel_case
+dotnet_naming_style.static_field_style.required_prefix =
+
+# Modifier preferences
+csharp_prefer_static_local_function = true:suggestion
+csharp_preferred_modifier_order = public,private,protected,internal,static,extern,new,virtual,abstract,sealed,override,readonly,unsafe,volatile,async:error
+
+# CA1822: Member does not access instance data and can be marked as static
+# Only a suggestion, so that it also suits projects with several target frameworks, where one platform's part may need the instance.
+# A repo with one target framework can raise it to error.
+dotnet_diagnostic.CA1822.severity = suggestion
+# Public and protected members stay instance members: making them static would break callers
+dotnet_code_quality.CA1822.api_surface = private, internal
+
+# CA1050: Declare types in namespaces
+dotnet_diagnostic.CA1050.severity = error
+
+# CA2016: Forward the 'cancellationToken' parameter methods that take one
+dotnet_diagnostic.CA2016.severity = error
+
+# CA1068: CancellationToken parameters must come last
+dotnet_diagnostic.CA1068.severity = error
+
+# CA2208: Method passes parameter as the paramName argument to a ArgumentNullException constructor. Replace this argument with one of the method's parameter names. Note that the provided parameter name should have the exact casing as declared on the method.
+dotnet_diagnostic.CA2208.severity = error
+
+# CA1834: Use 'StringBuilder.Append(char)' instead of 'StringBuilder.Append(string)' when the input is a constant unit string
+dotnet_diagnostic.CA1834.severity = error
+
+# IDE0220: Add explicit cast
+dotnet_diagnostic.IDE0220.severity = error
+
+# Warning CA2264 : Calling 'ArgumentNullException.ThrowIfNull' and passing a non-nullable value is a no-op
+dotnet_diagnostic.CA2264.severity = error
+
+# MVVMTK0042: the [ObservableProperty] field can be a partial property (only in projects that use [ObservableProperty])
+dotnet_diagnostic.MVVMTK0042.severity = error
+
+# XC0045: Binding property not found (only in .NET MAUI projects)
+dotnet_diagnostic.XC0045.severity = error
+
+# Culture rules CA1304, CA1305, CA1310 and CA1311 report string and number calls that don't say which culture they use.
+# They are off, because they are noisy for people who contribute now and then. To turn them on, remove the "# " in front of these lines.
+# dotnet_diagnostic.CA1304.severity = warning
+# dotnet_diagnostic.CA1305.severity = warning
+# dotnet_diagnostic.CA1310.severity = warning
+# dotnet_diagnostic.CA1311.severity = warning
+
+csharp_space_after_keywords_in_control_flow_statements = true

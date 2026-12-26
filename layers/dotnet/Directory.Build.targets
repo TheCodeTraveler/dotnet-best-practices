@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Project>
+  <ItemGroup>
+    <!-- Unit tests can use the internal members of the project that they test. -->
+    <InternalsVisibleTo Include="$(MSBuildProjectName).UnitTests" />
+  </ItemGroup>
+
+  <!-- Other layers add their targets in eng/<layer>.layer.targets, so that they don't have to edit this file. -->
+  <Import Project="$(MSBuildThisFileDirectory)eng/*.layer.targets" />
+</Project>

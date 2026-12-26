@@ -1,0 +1,72 @@
+name: Build and Test
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Path to the solution. Empty means the only .slnx or .sln file in the repo.
+  SOLUTION: ''
+
+jobs:
+  build:
+    name: Build and Test
+    # To build on another runner, for example for iOS, set the repository variable BUILD_RUNNER.
+    runs-on: ${{ vars.BUILD_RUNNER || 'ubuntu-latest' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Find the solution
+        run: |
+          solution="${SOLUTION:-$(git ls-files '*.slnx' '*.sln')}"
+          if [ ! -f "$solution" ]; then
+            echo "::error::Set SOLUTION in this workflow. It needs exactly one solution file, and found: ${solution:-none}"
+            exit 1
+          fi
+          echo "SOLUTION=$solution" >> "$GITHUB_ENV"
+
+      - name: Install the .NET SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      # Installs nothing when no project needs a workload.
+      - name: Install workloads
+        run: dotnet workload restore "$SOLUTION"
+
+      - name: Build
+        run: dotnet build "$SOLUTION" -c Release
+
+      - name: Test
+        run: dotnet test --solution "$SOLUTION" -c Release --no-build --report-trx --coverage --coverage-output-format cobertura --results-directory artifacts/test-results
+
+      # Turkish finds the most culture bugs: it upper-cases "i" to a dotted "İ", and it writes 3.5 as 3,5.
+      # Windows ignores LANG and LC_ALL, so this step is skipped there.
+      - name: Test again in Turkish
+        if: runner.os != 'Windows'
+        env:
+          LANG: tr_TR.UTF-8
+          LC_ALL: tr_TR.UTF-8
+        run: dotnet test --solution "$SOLUTION" -c Release --no-build
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: test-results
+          path: artifacts/test-results
