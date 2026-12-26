@@ -132,6 +132,8 @@ Test-Case 'Changes on both sides to different lines are both kept' {
     Assert-Says $result 'Changed (1)'
     $text = (Read-File $target '.editorconfig') -replace "`r"
     Assert ($text.Contains('severity = none') -and $text.Contains('indent = space')) "Lost a change:`n$text"
+    $record = Read-File $target '.github/best-practices.json' | ConvertFrom-Json
+    Assert ($record.commit -eq (git -C $source rev-parse HEAD)) 'The record still has the old commit'
 }
 
 Test-Case 'Changes on both sides to the same line are a conflict for a person' {
@@ -283,6 +285,100 @@ Test-Case 'It stops with a clear message and changes nothing when it cannot run 
         Assert-Says $result $case.Says
     }
     Assert (!(git -C $clean status --porcelain)) 'Something changed'
+}
+
+Test-Case 'A file that moves to another layer of the repo stays, with changes from both sides' {
+    foreach ($move in @(
+            @{ From = 'dotnet/.editorconfig'; To = 'every-repo/.editorconfig' }
+            @{ From = 'every-repo/AGENTS.md'; To = 'maui-app/AGENTS.md' }
+        )) {
+        $source = New-Source
+        $target = New-Repo
+        Assert-Exit (Invoke-Apply $target $source 'every-repo,dotnet,maui-app') 0
+        Save-Commit $target 'apply'
+        $path = Split-Path $move.From -Leaf
+        $lines = (Read-File $target $path).TrimEnd() -split "`n"
+        $lines[0] = 'changed by the repo'
+        Set-Files $target @{ $path = Get-Lines $lines }
+        Save-Commit $target
+        Invoke-Git -C $source mv "layers/$($move.From)" "layers/$($move.To)"
+        $lines = (Read-File $source "layers/$($move.To)").TrimEnd() -split "`n"
+        $lines[-1] = 'changed by the source'
+        Set-Files $source @{ "layers/$($move.To)" = Get-Lines $lines }
+        Save-Commit $source
+
+        $result = Invoke-Apply $target $source
+
+        Assert-Exit $result 0
+        $text = Read-File $target $path
+        Assert ($text.Contains('changed by the repo') -and $text.Contains('changed by the source')) "Lost a change in ${path}:`n$text"
+    }
+}
+
+Test-Case 'A layer that left the source keeps its files, and a person hears about it' {
+    $source = New-Source
+    $target = New-AppliedTarget $source
+    Invoke-Git -C $source mv layers/dotnet layers/csharp
+    Save-Commit $source
+
+    foreach ($run in 1, 2) {
+        $result = Invoke-Apply $target $source
+
+        Assert-Exit $result 1
+        Assert-Says $result "the layer 'dotnet' isn't in the best practices repo any more"
+        Assert (Test-Path (Join-Path $target '.editorconfig')) 'The file was removed'
+        Save-Commit $target 'update'
+    }
+}
+
+Test-Case "The user's git diff settings don't change where files go" {
+    $source = New-Source
+    $target = New-AppliedTarget $source
+    Invoke-Git -C $target config diff.noprefix true
+    Invoke-Git -C $target config diff.external no-such-diff-tool
+    Invoke-Git -C $target config color.diff always
+    Set-Files $source @{
+        'layers/every-repo/docs/My Notes.md' = Get-Lines 'new notes'
+        'layers/dotnet/eng/new.props'        = Get-Lines 'props'
+    }
+    Save-Commit $source
+
+    $result = Invoke-Apply $target $source
+
+    Assert-Exit $result 0
+    Assert ((Read-File $target 'docs/My Notes.md') -eq (Get-Lines 'new notes')) 'Not changed'
+    Assert (Test-Path (Join-Path $target 'eng/new.props')) 'Added in the wrong folder'
+}
+
+Test-Case 'A repo with the same kind of file in another folder hears about it' {
+    $source = New-Source
+    $target = New-Repo @{
+        'pull_request_template.md' = Get-Lines 'ours'
+        'src/.editorconfig'        = Get-Lines 'ours'
+        'src/AGENTS.md'            = Get-Lines 'ours'
+    }
+
+    $result = Invoke-Apply $target $source 'every-repo,dotnet'
+
+    Assert-Exit $result 1
+    Assert-Says $result 'pull_request_template.md  (this repo also has .github/PULL_REQUEST_TEMPLATE.md now'
+    Assert-Says $result 'src/.editorconfig  (this repo also has .editorconfig now'
+    Assert (!$result.Output.Contains('src/AGENTS.md')) 'A nested AGENTS.md is normal'
+}
+
+Test-Case 'A shallow clone as the source gets a clear message' {
+    $source = New-Source
+    Set-Files $source @{ 'layers/every-repo/AGENTS.md' = Get-Lines 'second commit' }
+    Save-Commit $source
+    $shallow = Join-Path $workFolder 'shallow'
+    Invoke-Git clone --quiet --depth 1 "file://$($source.Replace('\', '/'))" $shallow
+    $target = New-Repo
+
+    $result = Invoke-Apply $target $shallow 'every-repo'
+
+    Assert-Exit $result 2
+    Assert-Says $result 'git fetch --unshallow'
+    Assert (!(git -C $target status --porcelain)) 'Something changed'
 }
 
 # The repo's own layers, as they are on disk now.

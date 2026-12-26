@@ -8,10 +8,10 @@ Run it from the root of the repo that takes the rules, on a clean working tree.
 The changes are staged, never committed. Exit code 1 means a person has something to merge.
 
 .EXAMPLE
-pwsh ../best-practices/apply.ps1 -Layers every-repo,github,dotnet
+pwsh ../dotnet-best-practices/apply.ps1 -Layers every-repo,github,dotnet
 
 .EXAMPLE
-pwsh ../best-practices/apply.ps1
+pwsh ../dotnet-best-practices/apply.ps1
 Updates the layers that the repo already has.
 #>
 [CmdletBinding()]
@@ -28,7 +28,10 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 
 $recordFile = '.github/best-practices.json'
-$emptyTree = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+# Root folder or file names that a repo may already have somewhere else.
+$communityFolders = '', '.github', 'docs'
+$communityFiles = 'CONTRIBUTING.md', 'SECURITY.md', 'PULL_REQUEST_TEMPLATE.md'
+$folderWideFiles = 'Directory.Build.props', 'Directory.Build.targets', 'Directory.Packages.props', '.editorconfig', 'global.json', 'NuGet.config'
 
 function Stop-WithMessage([string] $message) {
     [Console]::Error.WriteLine($message)
@@ -42,6 +45,38 @@ function Write-Group([string] $title, [Collections.Generic.List[string]] $items)
     $items | ForEach-Object { "  $_" }
 }
 
+# The files of several layers as one tree, so that a file that moved between layers isn't a removal.
+function New-LayerTree([string] $commit, [string[]] $layerNames) {
+    $previousIndex = $env:GIT_INDEX_FILE
+    $env:GIT_INDEX_FILE = Join-Path ([IO.Path]::GetTempPath()) "layers-$([Guid]::NewGuid().ToString('n'))"
+    try {
+        foreach ($layer in $layerNames) {
+            git rev-parse --verify --quiet "${commit}:layers/$layer" | Out-Null
+            if ($LASTEXITCODE) { continue }
+            git read-tree --prefix= "${commit}:layers/$layer"
+            if ($LASTEXITCODE) { Stop-WithMessage "Two layers of commit $commit carry the same file." }
+        }
+        git write-tree
+    }
+    finally {
+        Remove-Item -LiteralPath $env:GIT_INDEX_FILE -ErrorAction Ignore
+        $env:GIT_INDEX_FILE = $previousIndex
+    }
+}
+
+# Files of the repo that can stop a new file from counting.
+function Find-Rival([string] $path, [string[]] $trackedFiles) {
+    $name = Split-Path $path -Leaf
+    $folder = "$(Split-Path $path)".Replace('\', '/')
+    foreach ($file in $trackedFiles) {
+        if ($file -eq $path -or (Split-Path $file -Leaf) -ne $name) { continue }
+        $otherFolder = "$(Split-Path $file)".Replace('\', '/')
+        $isSecondCommunityFile = $name -in $communityFiles -and $folder -in $communityFolders -and $otherFolder -in $communityFolders
+        $isInSubfolder = $name -in $folderWideFiles -and !$folder -and $otherFolder
+        if ($isSecondCommunityFile -or $isInSubfolder) { $file }
+    }
+}
+
 $prefix = git rev-parse --show-prefix 2>$null
 if ($LASTEXITCODE) { Stop-WithMessage "This folder isn't a git repo. Run 'git init' first." }
 if ($prefix) { Stop-WithMessage 'Run this from the root of the repo.' }
@@ -49,7 +84,10 @@ if (git status --porcelain) { Stop-WithMessage 'The working tree has changes. Co
 
 git fetch --quiet --no-tags $Source $Ref
 if ($LASTEXITCODE) { Stop-WithMessage "Can't read '$Ref' of '$Source'." }
-$new = git rev-parse FETCH_HEAD
+$new = git rev-parse --verify --quiet FETCH_HEAD
+if ($LASTEXITCODE) {
+    Stop-WithMessage "Git didn't take '$Ref' of '$Source'. If that is a shallow clone, run 'git fetch --unshallow' in it and try again."
+}
 
 $record = (Test-Path $recordFile) ? (Get-Content $recordFile -Raw | ConvertFrom-Json) : [pscustomobject]@{ commit = $null; layers = @() }
 $recordedLayers = @($record.layers | Where-Object { $_ })
@@ -80,56 +118,72 @@ $removed = [Collections.Generic.List[string]]::new()
 $skipped = [Collections.Generic.List[string]]::new()
 $forAPerson = [Collections.Generic.List[string]]::new()
 
-foreach ($layer in $allLayers) {
-    $old = $layer -cin $recordedLayers ? $record.commit : $emptyTree
-    $differences = @(git -c core.quotePath=false diff --name-status --no-renames "--relative=layers/$layer/" $old $new)
+$missingLayers = @($recordedLayers | Where-Object { $_ -cnotin $availableLayers })
+$presentLayers = @($allLayers | Where-Object { $_ -cin $availableLayers })
+foreach ($layer in $missingLayers) {
+    $forAPerson.Add("$recordFile  (the layer '$layer' isn't in the best practices repo any more. Its files are kept. Remove it from this file. Layers now: $($availableLayers -join ', '))")
+}
 
-    foreach ($difference in $differences) {
-        $status, $path = $difference -split "`t", 2
-        $newFile = "layers/$layer/$path"
-        $showNewFile = "git show $($new.Substring(0, 12)):$newFile"
-        $existingPath = $null
-        $isTracked = $tracked.TryGetValue($path, [ref] $existingPath)
+$layerOf = @{}
+foreach ($layer in $presentLayers) {
+    foreach ($file in @(git -c core.quotePath=false ls-tree -r --name-only "${new}:layers/$layer")) { $layerOf[$file] = $layer }
+}
+$oldTree = New-LayerTree $record.commit @($record.commit ? ($recordedLayers | Where-Object { $_ -cin $availableLayers }) : @())
+$newTree = New-LayerTree $new $presentLayers
+$differences = @(git -c core.quotePath=false diff --name-status --no-renames $oldTree $newTree)
 
-        if ($status -eq 'A' -and ($isTracked -or (Test-Path -LiteralPath $path))) {
-            $existingPath ??= $path
-            if ((git rev-parse "${new}:$newFile") -eq (git hash-object -- $existingPath)) {
-                $skipped.Add("$existingPath  (already the same)")
-            }
-            else {
-                $forAPerson.Add("$existingPath  (this repo has its own. See the new one: $showNewFile)")
-            }
-            continue
-        }
+foreach ($difference in $differences) {
+    $status, $path = $difference -split "`t", 2
+    $newFile = "layers/$($layerOf[$path])/$path"
+    $showNewFile = "git show $($new.Substring(0, 12)):$newFile"
+    $existingPath = $null
+    $isTracked = $tracked.TryGetValue($path, [ref] $existingPath)
 
-        if ($status -ne 'A' -and !$isTracked) {
-            if ($status -ne 'D') { $skipped.Add("$path  (this repo removed it)") }
-            continue
-        }
-
-        $patch = New-TemporaryFile
-        git diff --binary --full-index --no-renames "--relative=layers/$layer/" "--output=$patch" $old $new -- ":(top,literal)$newFile"
-        # One patch per file: git applies a patch completely or not at all.
-        git apply --3way --whitespace=nowarn $patch.FullName 2>$null
-        $applied = $LASTEXITCODE -eq 0
-        Remove-Item -LiteralPath $patch.FullName
-
-        if ($applied) {
-            switch ($status) {
-                'A' { $added.Add($path) }
-                'D' { $removed.Add($path) }
-                default { $changed.Add($path) }
-            }
-        }
-        elseif (git ls-files --unmerged -- $path) {
-            $forAPerson.Add("$path  (conflict: both sides changed the same lines. Edit the file, then 'git add' it)")
-        }
-        elseif ($status -eq 'D') {
-            $forAPerson.Add("$path  (removed from the layer, but changed here: kept. Delete it if you don't need it)")
+    if ($status -eq 'A' -and ($isTracked -or (Test-Path -LiteralPath $path))) {
+        $existingPath ??= $path
+        if ((git rev-parse "${newTree}:$path") -eq (git hash-object -- $existingPath)) {
+            $skipped.Add("$existingPath  (already the same)")
         }
         else {
-            $forAPerson.Add("$path  (could not be applied. See the new one: $showNewFile)")
+            $forAPerson.Add("$existingPath  (this repo has its own. See the new one: $showNewFile)")
         }
+        continue
+    }
+
+    if ($status -ne 'A' -and !$isTracked) {
+        if ($status -ne 'D') { $skipped.Add("$path  (this repo removed it)") }
+        continue
+    }
+
+    if ($status -eq 'A') {
+        foreach ($rival in Find-Rival $path @($tracked.Values)) {
+            $forAPerson.Add("$rival  (this repo also has $path now. Check which one counts, and merge them)")
+        }
+    }
+
+    $patch = New-TemporaryFile
+    # The options undo the user's diff settings, which would change the paths or the format of the patch.
+    git diff --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ --binary --full-index --no-renames "--output=$patch" $oldTree $newTree -- ":(top,literal)$path"
+    # One patch per file: git applies a patch completely or not at all.
+    git apply --3way --whitespace=nowarn $patch.FullName 2>$null
+    $applied = $LASTEXITCODE -eq 0
+    Remove-Item -LiteralPath $patch.FullName
+
+    if ($applied) {
+        switch ($status) {
+            'A' { $added.Add($path) }
+            'D' { $removed.Add($path) }
+            default { $changed.Add($path) }
+        }
+    }
+    elseif (git ls-files --unmerged -- $path) {
+        $forAPerson.Add("$path  (conflict: both sides changed the same lines. Edit the file, then 'git add' it)")
+    }
+    elseif ($status -eq 'D') {
+        $forAPerson.Add("$path  (removed from the layer, but changed here: kept. Delete it if you don't need it)")
+    }
+    else {
+        $forAPerson.Add("$path  (could not be applied. See the new one: $showNewFile)")
     }
 }
 
