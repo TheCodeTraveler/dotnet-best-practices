@@ -11,7 +11,7 @@ Pick the layers a repo needs. You don't have to take them all. Start with `every
 | Layer | For | What it adds |
 |---|---|---|
 | `every-repo` | every repo | `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, Copilot instructions, `.gitignore`, `.gitattributes` |
-| `github` | repos on GitHub | pull request and issue templates, security policy, Dependabot and its auto-merge, pull request and CI rules |
+| `github` | repos on GitHub | pull request and issue templates, security policy, Dependabot and its auto-merge, pull request and CI rules, and a weekly [update pull request](#updates-by-pull-request) |
 | `dotnet` | .NET code | `.editorconfig`, shared MSBuild and package files, `global.json`, a build and test workflow, a nightly formatting bot, C# rules |
 | `library` | libraries shipped as packages | XML docs, trimming and NativeAOT checks, library rules |
 | `maui` | .NET MAUI apps, controls and libraries | platform file suffixes, XAML errors, MAUI, memory leak and sample page rules |
@@ -148,6 +148,7 @@ With the `github` layer:
 
 * Under **Settings**, **General**, **Pull Requests**, set the default commit message of squash merges to the pull request title.
 * For the Dependabot auto-merge: allow auto-merge, let GitHub Actions approve pull requests, and add a ruleset that requires status checks on the default branch, such as `Build and Test` from the `dotnet` layer. If the ruleset also requires a review, turn on "Dismiss stale pull request approvals when new commits are pushed". In a private repository, rulesets and auto-merge need a paid GitHub plan.
+* For the [weekly update pull request](#updates-by-pull-request): allow GitHub Actions to create pull requests, and store the token.
 * Turn on private vulnerability reporting, which `SECURITY.md` uses.
 * If the repo has outside contributors, turn on Discussions: `gh repo edit --enable-discussions`. Questions and new features start there.
 
@@ -186,6 +187,34 @@ It names the commit that it took and its date, and lists the commits since your 
 To add a layer later, run it with `-Layers`, for example `-Layers maui`. The layers the repo already has are updated too.
 
 The record is `.github/best-practices.json`: the layers, the commit they came from, and your own files (`ownFiles`). Commit it.
+
+## Updates by pull request
+
+With the `github` layer, [a weekly bot](layers/github/.github/workflows/best-practices-updates.yml) runs the update for you. It opens one pull request with the result, and updates it until you merge it.
+
+Turn on once:
+
+1. Under **Settings**, **Actions**, **General**, **Workflow permissions**, turn on "Allow GitHub Actions to create and approve pull requests". An organization may have to allow it first.
+2. Create a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new) for this repository only, with read and write access to **Contents**, **Pull requests** and **Workflows**. Store it: `gh secret set BEST_PRACTICES_TOKEN`.
+
+Without the token, the pull request starts no CI until someone approves the workflow runs. An update that changes a workflow file makes the run fail and name the files, because GitHub's own token can't push them.
+
+With the token, the pull request belongs to the token's owner, who can't approve it. If your ruleset requires a review, someone else has to.
+
+What the pull request shows:
+
+* It holds what `apply.ps1` said.
+* It is a draft when the script exits with 1. Finish it first: a file with a conflict is committed with its markers.
+* Once a person commits to its branch, the bot leaves it alone until you merge or close it.
+
+When the script exits with 2, the run fails and its summary says why.
+
+What you trust:
+
+* The bot runs `apply.ps1` from the `main` branch of this repo, in a job that can read your code but can't write to your repo and doesn't get the token.
+* The next job puts the files that the script changed into the pull request. With the token, the workflows in that pull request run before you merge, with your secrets. So a harmful commit here could reach them.
+
+To stop the bot, disable it (`gh workflow disable best-practices-updates.yml`) or delete the file. Updates don't bring a deleted file back.
 
 ## Keep your own exceptions
 
