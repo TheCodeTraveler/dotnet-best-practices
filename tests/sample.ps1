@@ -1,7 +1,7 @@
 #!/usr/bin/env pwsh
 # Proves that the layers work together: applies all of them to an empty folder, adds a class library, a source
 # generator and an NUnit project, builds with warnings as errors and runs the tests, also in Turkish. Then it puts members
-# in order with eng/format.ps1.
+# in order with eng/format.ps1, and runs the 16 KB page check of the maui layer.
 [CmdletBinding()]
 param(
     # An empty or missing folder to work in. By default a temporary folder that is deleted after a success.
@@ -324,6 +324,64 @@ static class Greeting
     if (!$assets -or $withStyleCop) { throw "StyleCop is still referenced: $($withStyleCop.Path -join ', ')" }
     $buildAfterFormat = Invoke-Native { dotnet build $solution -c Release --no-incremental } | Out-String
     if ($buildAfterFormat -match 'warning SA[0-9]+') { throw "A normal build reports StyleCop warnings:`n$buildAfterFormat" }
+
+    # The check of the maui layer on APKs made here, because building an Android app needs a workload.
+    function New-Library([int[][]] $segments, [byte] $class = 2) {
+        $elf = [byte[]]::new(64 + 56 * $segments.Count)
+        ([byte[]](0x7F, 0x45, 0x4C, 0x46, $class, 1)).CopyTo($elf, 0)
+        [BitConverter]::GetBytes([long] 64).CopyTo($elf, 0x20)
+        [BitConverter]::GetBytes([int16] 56).CopyTo($elf, 0x36)
+        [BitConverter]::GetBytes([int16] $segments.Count).CopyTo($elf, 0x38)
+        $offset = 64
+        foreach ($segment in $segments) {
+            $type, $address, $size, $alignment = $segment
+            [BitConverter]::GetBytes([int] $type).CopyTo($elf, $offset)
+            [BitConverter]::GetBytes([long] $address).CopyTo($elf, $offset + 0x10)
+            [BitConverter]::GetBytes([long] $size).CopyTo($elf, $offset + 0x28)
+            [BitConverter]::GetBytes([long] $alignment).CopyTo($elf, $offset + 0x30)
+            $offset += 56
+        }
+        , $elf
+    }
+
+    function New-Apk([string] $name, [Collections.Specialized.OrderedDictionary] $entries, [string] $compression = 'Optimal') {
+        $apk = [IO.Compression.ZipFile]::Open((Join-Path $target $name), 'Create')
+        foreach ($entry in $entries.GetEnumerator()) {
+            $stream = $apk.CreateEntry($entry.Key, $compression).Open()
+            $stream.Write($entry.Value)
+            $stream.Dispose()
+        }
+        $apk.Dispose()
+    }
+
+    $load = 1
+    $relro = 0x6474E552
+    $aligned = New-Library @(, @($load, 0, 0, 16384))
+    # The first and the last example at https://developer.android.com/guide/practices/page-sizes
+    $relroBeforeData = New-Library @($load, 0, 0xcfaf0, 16384), @($load, 0xdfaf0, 0x4510, 16384), @($relro, 0xdfaf0, 0x1510, 1)
+    $relroFillsSegment = New-Library @($load, 0, 0x680, 16384), @($load, 0x4680, 0x980, 16384), @($relro, 0x4680, 0x980, 1)
+    $name = 'lib/x86_64/liba.so'
+    # A filler puts the data of the next entry at 16 KB: each entry starts with 30 bytes and its name.
+    $filler = [byte[]]::new(16384 - (30 + 1) - (30 + $name.Length))
+
+    New-Apk 'good.apk' ([ordered]@{ $name = $aligned; 'lib/arm64-v8a/librelro.so' = $relroFillsSegment; 'lib/armeabi-v7a/liba.so' = (New-Library @(, @($load, 0, 0, 4096)) 1) })
+    New-Apk 'stored.apk' ([ordered]@{ 'f' = $filler; $name = $aligned }) 'NoCompression'
+    New-Apk 'load.apk' ([ordered]@{ $name = (New-Library @($load, 0, 0, 16384), @($load, 0, 0, 4096)) })
+    New-Apk 'relro.apk' ([ordered]@{ $name = $relroBeforeData })
+    New-Apk 'offset.apk' ([ordered]@{ $name = $aligned }) 'NoCompression'
+    New-Apk 'empty.apk' ([ordered]@{ 'classes.dex' = $aligned })
+    New-Apk 'relro.aab' ([ordered]@{ "base/$name" = $relroBeforeData })
+
+    $output = dotnet run --file eng/check-16kb-pages.cs -- good.apk stored.apk load.apk relro.apk offset.apk empty.apk relro.aab
+    $problems = @($output -match '^::error::') -join "`n"
+    $expected = @(
+        "::error::load.apk: $name has a LOAD segment alignment of 4096 bytes, and needs 16 KB"
+        "::error::relro.apk: $name has writable data in the 16 KB page where GNU_RELRO ends"
+        "::error::offset.apk: $name is stored uncompressed at an offset that is not a multiple of 16 KB"
+        '::error::empty.apk: has no 64-bit native library (lib/arm64-v8a or lib/x86_64)'
+        "::error::relro.aab: base/$name has writable data in the 16 KB page where GNU_RELRO ends"
+    ) -join "`n"
+    if ($LASTEXITCODE -ne 1 -or $problems -cne $expected) { throw "eng/check-16kb-pages.cs reported:`n$($output -join "`n")" }
 
     # A small app often has its project in the root, where it compiles every .cs file below it, also those in eng.
     Set-File 'App.csproj' @'

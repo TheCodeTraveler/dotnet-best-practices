@@ -45,6 +45,19 @@ A change to something on the screen is finished only when you have looked at a r
 
 Why: tests can check the calculated shape and still pass while nothing is drawn.
 
+## Android apps work with 16 KB memory pages
+<!-- since 2026-12-27 -->
+
+Every 64-bit native library in an app has to work on devices with 16 KB memory pages. When a check names a library from a package, update the package, or replace it when it has no fixed version.
+
+Why: [Google Play requires it](https://developer.android.com/guide/practices/page-sizes) from apps that target Android 15 or later, and one old native library is enough to break it.
+
+Checked by: the build (XA0141, in `eng/maui.layer.props`), and in CI by `eng/check-16kb-pages.cs`, which also looks at where the app file puts each library and at its GNU_RELRO segment. To run it yourself, build in Release and name the `-Signed.apk` or `-Signed.aab` file:
+
+```shell
+dotnet run --file eng/check-16kb-pages.cs -- src/MyApp/bin/Release/net11.0-android/com.companyname.myapp-Signed.apk
+```
+
 ## One .NET MAUI version per app
 
 An app and the projects it references use the same .NET MAUI version.

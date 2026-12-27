@@ -14,7 +14,7 @@ Pick the layers a repo needs. You don't have to take them all. Start with `every
 | `github` | repos on GitHub | pull request and issue templates, security policy, Dependabot and its auto-merge, pull request and CI rules, and a weekly [update pull request](#updates-by-pull-request) |
 | `dotnet` | .NET code | `.editorconfig`, shared MSBuild and package files, `global.json`, a build and test workflow that shows code coverage, bots that format the code and build with the newest .NET every night, C# rules |
 | `library` | libraries shipped as packages | XML docs, trimming and NativeAOT checks, library rules |
-| `maui` | .NET MAUI apps, controls and libraries | platform file suffixes, XAML errors, MAUI, memory leak and sample page rules |
+| `maui` | .NET MAUI apps, controls and libraries | platform file suffixes, XAML errors, [16 KB page checks](layers/maui/.github/instructions/maui.instructions.md#android-apps-work-with-16-kb-memory-pages) for Android apps, MAUI, memory leak and sample page rules |
 | `generators` | source generators, analyzers and code fixes | source generator rules |
 | `docs` | repos with written docs | documentation rules |
 | `ai-agents` | repos where AI agents work | rules for AI agents |
@@ -188,6 +188,7 @@ With the `dotnet` layer:
 
   A runner doesn't have your signing certificates. If your app project sets `CodesignProvision`, add `Condition="'$(GITHUB_ACTIONS)' != 'true'"` to it, or its iOS build fails there.
 
+* With the `maui` layer, the build workflow and the newest .NET bot also check each `-Signed.apk` and `-Signed.aab` that the build made for [16 KB memory pages](layers/maui/.github/instructions/maui.instructions.md#android-apps-work-with-16-kb-memory-pages). A repo without an Android app has nothing to check.
 * The build workflow runs for pull requests, and for pushes to `main`. If your default branch has another name, change it in `build.yml`.
 * For the [nightly formatting bot](layers/dotnet/.github/workflows/nightly-format.yml): under **Settings**, **Actions**, **General**, **Workflow permissions**, turn on "Allow GitHub Actions to create and approve pull requests". An organization may have to allow it first.
   * Its pull request starts no CI until someone approves the workflow runs. To start CI by itself, store a personal access token that may write contents and pull requests as the secret `FORMAT_TOKEN`: `gh secret set FORMAT_TOKEN`. The pull request then belongs to the token's owner, who can't approve it. If your ruleset requires a review, someone else has to.

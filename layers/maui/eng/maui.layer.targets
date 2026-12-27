@@ -1,4 +1,9 @@
 <Project>
+  <!-- CI runs this file on its own. A project in the root of the repo would compile it too, and fail. -->
+  <ItemGroup Condition="'$(FileBasedProgram)' != 'true'">
+    <Compile Remove="$(MSBuildThisFileDirectory)check-16kb-pages.cs" />
+  </ItemGroup>
+
   <!--
     In a project with several target frameworks, a file builds only for the platform in its name:
     .android.cs, .ios.cs (iOS only), .maccatalyst.cs (Mac Catalyst only), .macios.cs (both), .windows.cs and .net.cs (no platform).
