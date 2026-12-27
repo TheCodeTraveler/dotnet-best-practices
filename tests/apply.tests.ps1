@@ -419,6 +419,23 @@ Test-Case 'A repo with the same kind of file in another folder hears about it' {
     Assert (!$result.Output.Contains('src/AGENTS.md')) 'A nested AGENTS.md is normal'
 }
 
+Test-Case 'A repo that keeps its own Directory.Build.targets hears about the ones in subfolders that replace it' {
+    $source = New-Source
+    Set-Files $source @{ 'layers/dotnet/Directory.Build.targets' = Get-Lines '<Project />' }
+    Save-Commit $source
+    $target = New-Repo @{
+        'Directory.Build.targets'       = Get-Lines '<Project><!-- ours --></Project>'
+        'app/Directory.Build.targets'   = Get-Lines '<Project />'
+        'tests/Directory.Build.targets' = Get-Lines '<Project><Import Project="../Directory.Build.targets" /></Project>'
+    }
+
+    $result = Invoke-Apply $target $source 'dotnet'
+
+    Assert-Exit $result 1
+    Assert-Says $result 'app/Directory.Build.targets  (this repo also has Directory.Build.targets now'
+    Assert (!$result.Output.Contains('tests/Directory.Build.targets')) 'A file that imports the one in the root is listed'
+}
+
 Test-Case 'A shallow clone as the source gets a clear message' {
     $source = New-Source
     Set-Files $source @{ 'layers/every-repo/AGENTS.md' = Get-Lines 'second commit' }
@@ -742,6 +759,19 @@ Test-Case 'Every rule file says which files it covers' {
 
     Assert ($ruleFiles.Count -gt 0) 'No rule files found'
     Assert (!$silent) "No applyTo line: $($silent -join ', ')"
+}
+
+Test-Case 'The newest .NET bot builds and tests like the build workflow' {
+    function Get-Step([string] $workflow, [string] $name) {
+        $text = (Get-Content (Join-Path $repoRoot "layers/dotnet/.github/workflows/$workflow") -Raw).ReplaceLineEndings("`n")
+        [regex]::Match($text, "(?ms)^      - name: $name`n.*?(?=`n`n|\z)").Value.TrimEnd()
+    }
+
+    foreach ($name in 'Find the solution', 'Build', 'Test', 'Test again in Turkish') {
+        $step = Get-Step 'build.yml' $name
+        Assert ($step -ne '') "No step '$name' in build.yml"
+        Assert ($step -ceq (Get-Step 'nightly-newest-dotnet.yml' $name)) "The step '$name' differs"
+    }
 }
 
 Test-Case 'AGENTS.md stays short enough for agents to read it all' {
