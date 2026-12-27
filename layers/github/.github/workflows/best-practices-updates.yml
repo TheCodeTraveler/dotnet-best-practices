@@ -1,6 +1,6 @@
 # Runs apply.ps1 of https://github.com/TheCodeTraveler/dotnet-best-practices every week and opens or updates one pull
 # request with the result. A person merges it.
-# Repository setting it needs: "Allow GitHub Actions to create and approve pull requests".
+# Without the token below it needs the repository setting "Allow GitHub Actions to create and approve pull requests".
 # GITHUB_TOKEN can't push changes to workflow files, and its pull requests start no CI until someone approves the runs.
 # A fine-grained personal access token in the secret BEST_PRACTICES_TOKEN does both: give it this repository, with read
 # and write access to Contents, Pull requests and Workflows.
@@ -60,9 +60,8 @@ jobs:
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
           # Without new commits for these layers only the commit in the record moved, which isn't worth a pull request.
-          if [ "$code" = 0 ] && ! grep -q '^Changes to these layers since the last update' "$report"; then
-            : > "$RUNNER_TEMP/update/update.patch"
-          else
+          : > "$RUNNER_TEMP/update/update.patch"
+          if grep -q '^Changes to these layers since the last update' "$report"; then
             # Also stages files with conflict markers, which a pull request can't be made without.
             git add -A
             git diff --cached --binary HEAD > "$RUNNER_TEMP/update/update.patch"
@@ -121,9 +120,9 @@ jobs:
               echo "**A person must finish this update before it is merged.** The end of the report lists what to look at. A file with a conflict is committed with its \`<<<<<<<\` markers."
               echo
             fi
-            echo 'This repository took newer files from [dotnet-best-practices](https://github.com/TheCodeTraveler/dotnet-best-practices). Review and merge it. To fix something, push to this branch: the bot then leaves this pull request alone.'
+            echo 'This pull request updates the files from [dotnet-best-practices](https://github.com/TheCodeTraveler/dotnet-best-practices). Review and merge it. To fix something, push to this branch: the bot then leaves this pull request alone.'
             echo
-            echo "What \`apply.ps1\` said:"
+            echo "What \`apply.ps1\` said. The changes it calls staged are already committed on this branch. Before you run one of its \`git show\` or \`git diff\` commands, run \`git fetch https://github.com/TheCodeTraveler/dotnet-best-practices\` in your clone."
             echo
             echo '````text'
             cat "$RUNNER_TEMP/update/report.txt"

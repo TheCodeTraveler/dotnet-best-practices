@@ -148,7 +148,7 @@ With the `github` layer:
 
 * Under **Settings**, **General**, **Pull Requests**, set the default commit message of squash merges to the pull request title.
 * For the Dependabot auto-merge: allow auto-merge, let GitHub Actions approve pull requests, and add a ruleset that requires status checks on the default branch, such as `Build and Test` from the `dotnet` layer. If the ruleset also requires a review, turn on "Dismiss stale pull request approvals when new commits are pushed". In a private repository, rulesets and auto-merge need a paid GitHub plan.
-* For the [weekly update pull request](#updates-by-pull-request): allow GitHub Actions to create pull requests, and store the token.
+* For the weekly update pull request: [store a token](#updates-by-pull-request).
 * Turn on private vulnerability reporting, which `SECURITY.md` uses.
 * If the repo has outside contributors, turn on Discussions: `gh repo edit --enable-discussions`. Questions and new features start there.
 
@@ -192,10 +192,10 @@ The record is `.github/best-practices.json`: the layers, the commit they came fr
 
 With the `github` layer, [a weekly bot](layers/github/.github/workflows/best-practices-updates.yml) runs the update for you. It opens one pull request with the result, and updates it until you merge it.
 
-Turn on once:
+Store a token. Without one, the bot does only part of its job:
 
-1. Under **Settings**, **Actions**, **General**, **Workflow permissions**, turn on "Allow GitHub Actions to create and approve pull requests". An organization may have to allow it first.
-2. Create a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new) for this repository only, with read and write access to **Contents**, **Pull requests** and **Workflows**. Store it: `gh secret set BEST_PRACTICES_TOKEN`.
+1. Create a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new?name=BEST_PRACTICES_TOKEN&expires_in=366&contents=write&pull_requests=write&workflows=write) for this repository only. The link fills in what it needs: write access to **Contents**, **Pull requests** and **Workflows**. Store it: `gh secret set BEST_PRACTICES_TOKEN`. When it expires, the run fails with `The process '/usr/bin/git' failed with exit code 128`. Create a new one then and store it again.
+2. Without a token: under **Settings**, **Actions**, **General**, **Workflow permissions**, turn on "Allow GitHub Actions to create and approve pull requests". An organization may have to allow it first.
 
 Without the token, the pull request starts no CI until someone approves the workflow runs. An update that changes a workflow file makes the run fail and name the files, because GitHub's own token can't push them.
 
@@ -206,6 +206,7 @@ What the pull request shows:
 * It holds what `apply.ps1` said.
 * It is a draft when the script exits with 1. Finish it first: a file with a conflict is committed with its markers.
 * Once a person commits to its branch, the bot leaves it alone until you merge or close it.
+* If you close it without merging, the next run opens a new one.
 
 When the script exits with 2, the run fails and its summary says why.
 
@@ -214,7 +215,7 @@ What you trust:
 * The bot runs `apply.ps1` from the `main` branch of this repo, in a job that can read your code but can't write to your repo and doesn't get the token.
 * The next job puts the files that the script changed into the pull request. With the token, the workflows in that pull request run before you merge, with your secrets. So a harmful commit here could reach them.
 
-To stop the bot, disable it (`gh workflow disable best-practices-updates.yml`) or delete the file. Updates don't bring a deleted file back.
+To stop the bot, disable it (`gh workflow disable best-practices-updates.yml`) or delete the file. Updates don't bring a deleted file back. In a public repo without activity for 60 days, GitHub turns the schedule off. Turn it on again with `gh workflow enable best-practices-updates.yml`.
 
 ## Keep your own exceptions
 
