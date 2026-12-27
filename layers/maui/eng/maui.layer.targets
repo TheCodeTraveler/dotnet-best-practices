@@ -4,6 +4,11 @@
     .android.cs, .ios.cs (iOS only), .maccatalyst.cs (Mac Catalyst only), .macios.cs (both), .windows.cs and .net.cs (no platform).
     .shared.cs has no filter. Folder names don't count: a folder such as Net or Windows often holds code for every platform.
   -->
+  <!-- CI runs this file on its own. A project in the root of the repo would compile it too, and fail. -->
+  <ItemGroup Condition="'$(FileBasedProgram)' != 'true'">
+    <Compile Remove="$(MSBuildThisFileDirectory)check-16kb-pages.cs" />
+  </ItemGroup>
+
   <PropertyGroup Condition="'$(TargetFrameworks)' != '' AND '$(TargetFramework)' != ''">
     <_PlatformSuffixTarget>$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)'))</_PlatformSuffixTarget>
   </PropertyGroup>
