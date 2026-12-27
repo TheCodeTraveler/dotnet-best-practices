@@ -419,6 +419,23 @@ Test-Case 'A repo with the same kind of file in another folder hears about it' {
     Assert (!$result.Output.Contains('src/AGENTS.md')) 'A nested AGENTS.md is normal'
 }
 
+Test-Case 'A repo that keeps its own Directory.Build.targets hears about the ones in subfolders that replace it' {
+    $source = New-Source
+    Set-Files $source @{ 'layers/dotnet/Directory.Build.targets' = Get-Lines '<Project />' }
+    Save-Commit $source
+    $target = New-Repo @{
+        'Directory.Build.targets'       = Get-Lines '<Project><!-- ours --></Project>'
+        'app/Directory.Build.targets'   = Get-Lines '<Project />'
+        'tests/Directory.Build.targets' = Get-Lines '<Project><Import Project="../Directory.Build.targets" /></Project>'
+    }
+
+    $result = Invoke-Apply $target $source 'dotnet'
+
+    Assert-Exit $result 1
+    Assert-Says $result 'app/Directory.Build.targets  (this repo also has Directory.Build.targets now'
+    Assert (!$result.Output.Contains('tests/Directory.Build.targets')) 'A file that imports the one in the root is listed'
+}
+
 Test-Case 'A shallow clone as the source gets a clear message' {
     $source = New-Source
     Set-Files $source @{ 'layers/every-repo/AGENTS.md' = Get-Lines 'second commit' }
