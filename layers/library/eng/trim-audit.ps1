@@ -131,7 +131,8 @@ try {
         Set-Content (Join-Path $folder 'Program.cs') 'System.Console.WriteLine();'
 
         Write-Host "Publishing a $framework app with NativeAOT that uses: $($used.PackageId -join ', ')"
-        $output = dotnet publish (Join-Path $folder 'TrimAudit.csproj') -c Release --use-current-runtime --tl:off -clp:NoSummary
+        # Without node reuse, because on Windows a build process that lives on keeps files open in the folders deleted below.
+        $output = dotnet publish (Join-Path $folder 'TrimAudit.csproj') -c Release --use-current-runtime --tl:off -clp:NoSummary -nodeReuse:false
         if ($LASTEXITCODE) { throw "Publishing failed, so nothing was checked:`n$($output -join "`n")" }
         Add-Content $log $output
 
@@ -156,9 +157,10 @@ try {
     "No trim or AOT warnings in: $($libraries.PackageId -join ', ')"
 }
 finally {
-    # A project in the root of the repo would compile the .cs files left in these folders.
+    # A project in the root of the repo would compile the .cs files left in these folders. A file that is still open must not
+    # change the result of the audit.
     foreach ($folder in $build, $app, $packages) {
-        if ($folder -and (Test-Path $folder)) { Remove-Item $folder -Recurse -Force }
+        if ($folder -and (Test-Path $folder)) { Remove-Item $folder -Recurse -Force -ErrorAction Continue }
     }
     Pop-Location
 }
