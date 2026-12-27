@@ -109,6 +109,14 @@ Then do the steps above. In the test project file, reference `..\MyApp.Core\MyAp
 3. With the `dotnet` layer, do these before the first build:
    * Move every package version into `Directory.Packages.props`, and remove `Version` from each `PackageReference`.
    * Merge your `Directory.Build.props` and `Directory.Build.targets` with the new ones, and keep your own settings. The files named `eng/*.layer.*` do nothing until these import them, and the script lists the ones that aren't imported.
+   * MSBuild reads only the nearest `Directory.Build.props` and `Directory.Build.targets`. One in a subfolder switches the root one off for the projects there. Delete it when it only repeats the root one. Otherwise import the root one in its first line, here for the targets file:
+
+     ```xml
+     <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.targets', '$(MSBuildThisFileDirectory)../'))" />
+     ```
+
+   * Add our `test` section to your `global.json`. A repo on an older .NET keeps its own SDK version, 10 or later, and its own `NetVersion`.
+   * If you already have a `Directory.Packages.props`, copy our "Tests" group into it unchanged and delete your own entries for those packages. Later updates then don't conflict with your packages.
    * Remove a `StyleCop.Analyzers` reference, or its ordering rules warn in every build.
    * `NuGet.config` allows only nuget.org. Add each other package feed there, with a pattern for its packages.
    * Rename each unit test project so that its name ends in `.UnitTests`. The build workflow runs only those, and fails when it finds only others.
@@ -118,7 +126,7 @@ Then do the steps above. In the test project file, reference `..\MyApp.Core\MyAp
      * Move xUnit v2 projects to xUnit v3, with the package `xunit.v3.mtp-v2`.
      * NUnit and xUnit projects also need the packages `Microsoft.Testing.Extensions.CodeCoverage` and `Microsoft.Testing.Extensions.TrxReport`, because the test commands in `build.yml` use their options.
      * To wait with all that, remove the `test` section from `global.json`, set `EnableNUnitRunner` to `false` in `Directory.Build.props`, and change both test commands in `build.yml` to `dotnet test "$SOLUTION" -c Release`.
-4. Delete your old issue templates (such as `bug_report.md`) and CI workflows that the new ones replace. The script doesn't list them.
+4. Delete your old issue templates (such as `bug_report.md`) and CI workflows that the new ones replace. The script doesn't list them. First move over what only your workflow does, such as a second runner or a step that selects Xcode.
 5. [Fill in the placeholders](#fill-in-the-placeholders).
 6. Build and test, then commit.
 
@@ -155,7 +163,23 @@ With the `dotnet` layer:
 
 * A test project's name ends in `.UnitTests`.
 * The build workflow expects one solution file. Set `SOLUTION` in it when there are more.
-* The build workflow runs on Linux. To use another runner, change `runs-on` in `build.yml`. A .NET MAUI app needs one that can build its platforms.
+* The build workflow runs on Linux. To use another runner, change `runs-on` in `build.yml`. A .NET MAUI app needs macOS for iOS and Mac Catalyst, and Windows for its Windows target. For both, use a matrix:
+
+  ```yaml
+      strategy:
+        matrix:
+          os: [ xcode-27, windows-latest ]
+      runs-on: ${{ matrix.os }}
+  ```
+
+  `xcode-27` is GitHub's macOS runner with Xcode 27. Select the version that your iOS workload needs in a step before "Install workloads". `nightly-format.yml` needs that step too. GitHub [lists the Xcode versions of each runner](https://github.com/actions/runner-images).
+
+  ```yaml
+        - name: Select Xcode
+          if: runner.os == 'macOS'
+          run: sudo xcode-select -s /Applications/Xcode_27.1.app
+  ```
+
 * The build workflow runs for pull requests, and for pushes to `main`. If your default branch has another name, change it in `build.yml`.
 * For the [nightly formatting bot](layers/dotnet/.github/workflows/nightly-format.yml): under **Settings**, **Actions**, **General**, **Workflow permissions**, turn on "Allow GitHub Actions to create and approve pull requests". An organization may have to allow it first.
   * Its pull request starts no CI until someone approves the workflow runs. To start CI by itself, store a personal access token that may write contents and pull requests as the secret `FORMAT_TOKEN`: `gh secret set FORMAT_TOKEN`. The pull request then belongs to the token's owner, who can't approve it. If your ruleset requires a review, someone else has to.
