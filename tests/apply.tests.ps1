@@ -729,6 +729,19 @@ Test-Case 'Every rule file says which files it covers' {
     Assert (!$silent) "No applyTo line: $($silent -join ', ')"
 }
 
+Test-Case 'The newest .NET bot builds and tests like the build workflow' {
+    function Get-Step([string] $workflow, [string] $name) {
+        $text = (Get-Content (Join-Path $repoRoot "layers/dotnet/.github/workflows/$workflow") -Raw).ReplaceLineEndings("`n")
+        [regex]::Match($text, "(?ms)^      - name: $name`n.*?(?=`n`n|\z)").Value.TrimEnd()
+    }
+
+    foreach ($name in 'Find the solution', 'Build', 'Test', 'Test again in Turkish') {
+        $step = Get-Step 'build.yml' $name
+        Assert ($step -ne '') "No step '$name' in build.yml"
+        Assert ($step -ceq (Get-Step 'nightly-newest-dotnet.yml' $name)) "The step '$name' differs"
+    }
+}
+
 Test-Case 'AGENTS.md stays short enough for agents to read it all' {
     $agents = Join-Path $repoRoot 'layers/every-repo/AGENTS.md'
 
