@@ -21,7 +21,7 @@ try {
         # ReportGenerator would add the numbers of an earlier run to these.
         if (Test-Path artifacts/coverage) { Remove-Item artifacts/coverage -Recurse -Force }
         # Not the solution, so that a repo with several needs no setting. A new project counts before it is committed.
-        $projects = @(git -c core.quotePath=false ls-files --cached --others --exclude-standard '*.UnitTests.csproj')
+        $projects = @(git -c core.quotePath=false ls-files --cached --others --exclude-standard '*.UnitTests.csproj' | Where-Object { Test-Path -LiteralPath $_ })
         if (!$projects) { 'No *.UnitTests.csproj project, so there is no coverage.'; return }
         foreach ($project in $projects) {
             Invoke-Dotnet build $project -c Release
