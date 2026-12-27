@@ -21,23 +21,22 @@ try {
         # ReportGenerator would add the numbers of an earlier run to these.
         if (Test-Path artifacts/coverage) { Remove-Item artifacts/coverage -Recurse -Force }
         # Not the solution, so that a repo with several needs no setting. A new project counts before it is committed.
-        $projects = @(git ls-files --cached --others --exclude-standard '*.UnitTests.csproj')
+        $projects = @(git -c core.quotePath=false ls-files --cached --others --exclude-standard '*.UnitTests.csproj')
         if (!$projects) { 'No *.UnitTests.csproj project, so there is no coverage.'; return }
-        foreach ($project in $projects) { Invoke-Dotnet build $project -c Release }
-        # Failed tests still leave coverage to report.
-        dotnet test --test-modules '**/bin/Release/**/*.UnitTests.dll' --coverage --coverage-output-format cobertura --results-directory $Results
+        foreach ($project in $projects) {
+            Invoke-Dotnet build $project -c Release
+            # Failed tests still leave coverage to report.
+            dotnet test --project $project -c Release --no-build --coverage --coverage-output-format cobertura --results-directory $Results
+        }
     }
 
     if (!(Test-Path (Join-Path $Results '*.cobertura.xml'))) { "No coverage files in $Results."; return }
 
-    $title = 'Code coverage'
-    # Each job of a matrix has its own summary on the same page.
-    if ($env:RUNNER_OS) { $title += " ($env:RUNNER_OS)" }
-
     Invoke-Dotnet tool restore
-    # Generated code is in obj, or in files with these endings. The coverage tool leaves out test projects and packages itself.
+    # Generated code is in obj, or in files with these endings. The coverage tool leaves out packages itself, but not a test project
+    # that another one references.
     Invoke-Dotnet reportgenerator "-reports:$Results/*.cobertura.xml" '-targetdir:artifacts/coverage' '-reporttypes:Html;MarkdownSummaryGithub;TextSummary' `
-        '-filefilters:-*/obj/*;-*\obj\*;-*.g.cs;-*.Designer.cs' "-title:$title"
+        '-assemblyfilters:-*.UnitTests' '-filefilters:-*/obj/*;-*\obj\*;-*.g.cs;-*.Designer.cs' '-title:Code coverage'
 
     if ($env:GITHUB_STEP_SUMMARY) {
         Get-Content artifacts/coverage/SummaryGithub.md | Add-Content $env:GITHUB_STEP_SUMMARY

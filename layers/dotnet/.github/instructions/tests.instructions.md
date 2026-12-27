@@ -134,4 +134,6 @@ To see the code coverage, as each CI run shows it in its summary:
 pwsh eng/coverage.ps1
 ```
 
-It counts your own code, without test projects and generated code, and writes a line-by-line report to `artifacts/coverage`. It sets no minimum.
+It counts the projects that the unit tests use, without test projects and generated code. A project that no test uses is missing from it, so the total can look better than it is. It writes a line-by-line report to `artifacts/coverage`, and it sets no minimum.
+
+To leave out a helper project for tests, add `<AssemblyAttribute Include="System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute" />` to an `ItemGroup` in its project file.
