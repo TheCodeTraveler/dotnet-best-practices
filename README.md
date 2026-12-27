@@ -12,7 +12,7 @@ Pick the layers a repo needs. You don't have to take them all. Start with `every
 |---|---|---|
 | `every-repo` | every repo | `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, Copilot instructions, `.gitignore`, `.gitattributes` |
 | `github` | repos on GitHub | pull request and issue templates, security policy, Dependabot and its auto-merge, pull request and CI rules |
-| `dotnet` | .NET code | `.editorconfig`, shared MSBuild and package files, `global.json`, a build and test workflow, a nightly formatting bot, C# rules |
+| `dotnet` | .NET code | `.editorconfig`, shared MSBuild and package files, `global.json`, a build and test workflow, bots that format the code and build with the newest .NET every night, C# rules |
 | `library` | libraries shipped as packages | XML docs, trimming and NativeAOT checks, library rules |
 | `maui` | .NET MAUI apps, controls and libraries | platform file suffixes, XAML errors, MAUI, memory leak and sample page rules |
 | `generators` | source generators, analyzers and code fixes | source generator rules |
@@ -126,7 +126,7 @@ Then do the steps above. In the test project file, reference `..\MyApp.Core\MyAp
      * MSTest projects need `EnableMSTestRunner` set to `true`.
      * Move xUnit v2 projects to xUnit v3, with the package `xunit.v3.mtp-v2`.
      * NUnit and xUnit projects also need the packages `Microsoft.Testing.Extensions.CodeCoverage` and `Microsoft.Testing.Extensions.TrxReport`, because the test commands in `build.yml` use their options.
-     * To wait with all that, remove the `test` section from `global.json`, set `EnableNUnitRunner` to `false` in `Directory.Build.props`, and change both test commands in `build.yml` to `dotnet test "$SOLUTION" -c Release`.
+     * To wait with all that, remove the `test` section from `global.json`, set `EnableNUnitRunner` to `false` in `Directory.Build.props`, and change both test commands in `build.yml` and `nightly-newest-dotnet.yml` to `dotnet test "$SOLUTION" -c Release`.
 4. Delete your old issue templates (such as `bug_report.md`) and CI workflows that the new ones replace. The script doesn't list them. First move over what only your workflow does, such as a second runner or a step that selects Xcode.
 5. [Fill in the placeholders](#fill-in-the-placeholders).
 6. Build and test, then commit.
@@ -175,7 +175,7 @@ With the `dotnet` layer:
 
   Each job of a matrix is a check of its own. In your ruleset, require `Build and Test (xcode-27)` and `Build and Test (windows-latest)`: a check named only `Build and Test` never reports then.
 
-  `xcode-27` is GitHub's macOS runner with Xcode 27. Select the version that your iOS workload needs in a step before "Install workloads". `nightly-format.yml` needs that step too. GitHub [lists the Xcode versions of each runner](https://github.com/actions/runner-images).
+  `xcode-27` is GitHub's macOS runner with Xcode 27. Select the version that your iOS workload needs in a step before "Install workloads". `nightly-format.yml` and `nightly-newest-dotnet.yml` need that step too. GitHub [lists the Xcode versions of each runner](https://github.com/actions/runner-images).
 
   ```yaml
         - name: Select Xcode
@@ -191,6 +191,10 @@ With the `dotnet` layer:
   * Set `SOLUTION` in `nightly-format.yml` as in `build.yml`. With a project file there, the bot formats only that project.
   * Set `runs-on` there to one runner that can build it, never to a matrix. The second job couldn't upload its changes under the same name, and no pull request would open.
   * The first pull request can be big. Ordering members only moves lines, and `dotnet format` fixes whitespace and style. Open pull requests that change the same files can get conflicts.
+* The [newest .NET bot](layers/dotnet/.github/workflows/nightly-newest-dotnet.yml) builds and tests every night with the newest released .NET SDK of your major version and, if the repo needs them, the newest workloads. Package versions stay as you pinned them. While it fails, it keeps one issue open. It needs no secret, only Issues turned on.
+  * Set `SOLUTION` and `runs-on` in `nightly-newest-dotnet.yml` as in `build.yml`. Add there any other step that your build needs.
+  * To stop it, delete `nightly-newest-dotnet.yml`. Updates don't bring it back.
+* In a public repository, GitHub [turns off scheduled workflows](https://docs.github.com/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows), such as these two bots, after 60 days without activity. Turn them on again on the **Actions** tab.
 
 ## Update
 
