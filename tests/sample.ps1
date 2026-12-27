@@ -349,14 +349,16 @@ static class Greeting
     New-Apk 'relro.apk' ([ordered]@{ $name = $relroBeforeData })
     New-Apk 'offset.apk' ([ordered]@{ $name = $aligned }) 'NoCompression'
     New-Apk 'empty.apk' ([ordered]@{ 'classes.dex' = $aligned })
+    New-Apk 'relro.aab' ([ordered]@{ "base/$name" = $relroBeforeData })
 
-    $output = dotnet run --file eng/check-16kb-pages.cs -- good.apk stored.apk load.apk relro.apk offset.apk empty.apk
+    $output = dotnet run --file eng/check-16kb-pages.cs -- good.apk stored.apk load.apk relro.apk offset.apk empty.apk relro.aab
     $problems = @($output -match '^::error::') -join "`n"
     $expected = @(
         "::error::load.apk: $name has a LOAD segment alignment of 4096 bytes, and needs 16 KB"
         "::error::relro.apk: $name has writable data in the 16 KB page where GNU_RELRO ends"
         "::error::offset.apk: $name is stored uncompressed at an offset that is not a multiple of 16 KB"
         '::error::empty.apk: has no 64-bit native library (lib/arm64-v8a or lib/x86_64)'
+        "::error::relro.aab: base/$name has writable data in the 16 KB page where GNU_RELRO ends"
     ) -join "`n"
     if ($LASTEXITCODE -ne 1 -or $problems -cne $expected) { throw "eng/check-16kb-pages.cs reported:`n$($output -join "`n")" }
 

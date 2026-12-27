@@ -186,7 +186,7 @@ With the `dotnet` layer:
 
   A runner doesn't have your signing certificates. If your app project sets `CodesignProvision`, add `Condition="'$(GITHUB_ACTIONS)' != 'true'"` to it, or its iOS build fails there.
 
-* With the `maui` layer, the build workflow and the newest .NET bot also check each `-Signed.apk` under a `bin/Release` folder for [16 KB memory pages](layers/maui/.github/instructions/maui.instructions.md#android-apps-work-with-16-kb-memory-pages). A repo without an Android app has nothing to check.
+* With the `maui` layer, the build workflow and the newest .NET bot also check each `-Signed.apk` and `-Signed.aab` that the build made for [16 KB memory pages](layers/maui/.github/instructions/maui.instructions.md#android-apps-work-with-16-kb-memory-pages). A repo without an Android app has nothing to check.
 * The build workflow runs for pull requests, and for pushes to `main`. If your default branch has another name, change it in `build.yml`.
 * For the [nightly formatting bot](layers/dotnet/.github/workflows/nightly-format.yml): under **Settings**, **Actions**, **General**, **Workflow permissions**, turn on "Allow GitHub Actions to create and approve pull requests". An organization may have to allow it first.
   * Its pull request starts no CI until someone approves the workflow runs. To start CI by itself, store a personal access token that may write contents and pull requests as the secret `FORMAT_TOKEN`: `gh secret set FORMAT_TOKEN`. The pull request then belongs to the token's owner, who can't approve it. If your ruleset requires a review, someone else has to.

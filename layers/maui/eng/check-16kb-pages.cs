@@ -1,6 +1,6 @@
 // Fails when a native library in an Android app may not load on a device with 16 KB memory pages. Google Play requires that
 // of apps that target Android 15 or later: https://developer.android.com/guide/practices/page-sizes
-// Arguments: the APK files. Run it with: dotnet run --file eng/check-16kb-pages.cs -- <app-Signed.apk>
+// Arguments: the APK or AAB files. Run it with: dotnet run --file eng/check-16kb-pages.cs -- <app-Signed.apk>
 #:property PublishAot=false
 // A repository that locks its packages would get a lock file next to this one.
 #:property RestorePackagesWithLockFile=false
@@ -14,7 +14,7 @@ const uint relroSegment = 0x6474E552;
 
 if (args.Length is 0)
 {
-	Console.Error.WriteLine("Name the APK files to check.");
+	Console.Error.WriteLine("Name the APK or AAB files to check.");
 	return 2;
 }
 
@@ -28,8 +28,8 @@ foreach (var apkPath in args)
 
 	foreach (var entry in archive.Entries)
 	{
-		// 32-bit libraries are exempt: devices with 16 KB pages run only 64-bit code.
-		if (entry.FullName.Split('/') is not ["lib", "arm64-v8a" or "x86_64", var fileName] || !fileName.EndsWith(".so", StringComparison.Ordinal))
+		// 32-bit libraries are exempt: devices with 16 KB pages run only 64-bit code. An AAB has its libraries in base/lib.
+		if (entry.FullName.Split('/') is not [.., "lib", "arm64-v8a" or "x86_64", var fileName] || !fileName.EndsWith(".so", StringComparison.Ordinal))
 		{
 			continue;
 		}
