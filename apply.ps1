@@ -100,6 +100,8 @@ function Find-Rival([string] $path, [string[]] $trackedFiles) {
         $otherFolder = "$(Split-Path $file)".Replace('\', '/')
         $isSecondCommunityFile = $name -in $communityFiles -and $folder -in $communityFolders -and $otherFolder -in $communityFolders
         $isInSubfolder = $name -in $folderWideFiles -and !$folder -and $otherFolder
+        # MSBuild reads only the nearest of these files. One that imports the file above it is fine.
+        if ($isInSubfolder -and $name -like 'Directory.*' -and (Get-Content -LiteralPath $file -Raw -ErrorAction Ignore) -match "<Import\s[^>]*$([regex]::Escape($name))") { continue }
         if ($isSecondCommunityFile -or $isInSubfolder) { $file }
     }
 }
@@ -186,6 +188,12 @@ foreach ($difference in $differences) {
         continue
     }
 
+    if ($status -eq 'A') {
+        foreach ($rival in Find-Rival $path @($tracked.Values)) {
+            $forAPerson.Add("$rival  (this repo also has $path now. Check which one counts, and merge them)")
+        }
+    }
+
     if ($status -eq 'A' -and ($isTracked -or (Test-Path -LiteralPath $path))) {
         $existingPath ??= $path
         if ((git rev-parse "${newTree}:$path") -eq (git hash-object -- $existingPath)) {
@@ -201,12 +209,6 @@ foreach ($difference in $differences) {
     if ($status -ne 'A' -and !$isTracked) {
         if ($status -ne 'D') { $skipped.Add("$path  (this repo removed it)") }
         continue
-    }
-
-    if ($status -eq 'A') {
-        foreach ($rival in Find-Rival $path @($tracked.Values)) {
-            $forAPerson.Add("$rival  (this repo also has $path now. Check which one counts, and merge them)")
-        }
     }
 
     $patch = New-TemporaryFile

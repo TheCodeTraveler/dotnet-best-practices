@@ -195,6 +195,12 @@ if ($env:DOTNET_ROOT -and (Test-Path (Join-Path $dotnetFolder 'sdk'))) {
     $env:DOTNET_ROOT = $dotnetFolder
 }
 
+# When a restore fails, dotnet format says only "Restore operation failed", after it has changed files. This names the reason first.
+$firstRestoreExitCode = Invoke-DotNet @('restore', $Target)
+if ($firstRestoreExitCode -ne 0) {
+    exit $firstRestoreExitCode
+}
+
 $verifyArguments = @(if ($Verify) { '--verify-no-changes' })
 # Without 'dotnet format analyzers', which applies the code fixes of compiler and analyzer warnings, and those change code.
 $formatExitCode = Invoke-DotNet (@('format', 'whitespace', $Target) + $verifyArguments + @(Remove-Option $FormatArguments '--diagnostics', '--exclude-diagnostics', '--severity'))
