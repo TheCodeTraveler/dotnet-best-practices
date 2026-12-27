@@ -64,19 +64,21 @@ Why: otherwise casts fail or COM calls crash, and only in the trimmed app.
 
 ## Check with a real app
 
-Before a PR that changes package, build or generator code, pack the library and publish an app that uses the package, with NativeAOT or full trimming. In that app, name the library in a `TrimmerRootAssembly` item. Otherwise only the code that the app calls is checked. Publish from a clean `obj` folder, and set `TrimmerSingleWarn` to `false` to see each warning. Any warning from the library or its dependencies fails the check, unless it is on an allow list. Every line of that list has a reason and a maintainer's approval, and goes away when the cause is fixed.
+Before a PR that changes package, build or generator code, run:
+
+```shell
+pwsh eng/trim-audit.ps1
+```
+
+It packs the libraries, publishes an empty app with NativeAOT that uses the packages, and fails on each trim or AOT warning from them or their dependencies. The build workflow runs it too.
+
+A warning passes only when it is in `$allowed` in the script. Every entry has a reason and a maintainer's approval, and goes away when the cause is fixed.
+
+The app uses the plain .NET target of each library. Platform targets aren't checked: publish an app of that platform with trimming, such as the sample app, and name the library there in a `TrimmerRootAssembly` item.
 
 Why: some problems show only when a whole app is published.
 
-```xml
-<PropertyGroup>
-  <TrimmerSingleWarn>false</TrimmerSingleWarn>
-</PropertyGroup>
-<ItemGroup>
-  <!-- The assembly name, not the package id. -->
-  <TrimmerRootAssembly Include="MyLibrary" />
-</ItemGroup>
-```
+Checked by: the build workflow, which runs `eng/trim-audit.ps1`.
 
 ## Say which platforms support it
 

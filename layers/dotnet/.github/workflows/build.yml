@@ -80,6 +80,11 @@ jobs:
           LC_ALL: tr_TR.UTF-8
         run: dotnet test --test-modules "**/bin/Release/**/*.UnitTests.dll" --report-trx --results-directory artifacts/test-results/turkish
 
+      # Publishes a small app with NativeAOT that uses the packages. The library layer brings the script.
+      - name: Check trimming and NativeAOT
+        if: hashFiles('eng/trim-audit.ps1') != ''
+        run: pwsh eng/trim-audit.ps1
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
