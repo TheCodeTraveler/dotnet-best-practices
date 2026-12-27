@@ -12,7 +12,7 @@ Pick the layers a repo needs. You don't have to take them all. Start with `every
 |---|---|---|
 | `every-repo` | every repo | `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, Copilot instructions, `.gitignore`, `.gitattributes` |
 | `github` | repos on GitHub | pull request and issue templates, security policy, Dependabot and its auto-merge, pull request and CI rules |
-| `dotnet` | .NET code | `.editorconfig`, shared MSBuild and package files, `global.json`, a build and test workflow, C# rules |
+| `dotnet` | .NET code | `.editorconfig`, shared MSBuild and package files, `global.json`, a build and test workflow, a nightly formatting bot, C# rules |
 | `library` | libraries shipped as packages | XML docs, trimming and NativeAOT checks, library rules |
 | `maui` | .NET MAUI apps, controls and libraries | platform file suffixes, XAML errors, MAUI, memory leak and sample page rules |
 | `generators` | source generators, analyzers and code fixes | source generator rules |
@@ -157,6 +157,10 @@ With the `dotnet` layer:
 * The build workflow expects one solution file. Set `SOLUTION` in it when there are more.
 * The build workflow runs on Linux. To use another runner, change `runs-on` in `build.yml`. A .NET MAUI app needs one that can build its platforms.
 * The build workflow runs for pull requests, and for pushes to `main`. If your default branch has another name, change it in `build.yml`.
+* For the [nightly formatting bot](layers/dotnet/.github/workflows/nightly-format.yml): under **Settings**, **Actions**, **General**, **Workflow permissions**, turn on "Allow GitHub Actions to create and approve pull requests". An organization may have to allow it first.
+  * Its pull request starts no CI until someone approves the workflow runs. To start CI by itself, store a personal access token that may write contents and pull requests as the secret `FORMAT_TOKEN`: `gh secret set FORMAT_TOKEN`.
+  * Set `SOLUTION` and `runs-on` in `nightly-format.yml` as in `build.yml`.
+  * The first pull request can be big. Ordering members only moves lines, and `dotnet format` fixes whitespace and style. Merge open pull requests first, or they get conflicts.
 
 ## Update
 
@@ -211,7 +215,7 @@ dotnet_diagnostic.IDE1006.severity = warning
 | Braces are required | `dotnet_diagnostic.IDE0011.severity` in `.editorconfig`, and the rule in `csharp-style.instructions.md` |
 | Libraries get a new major version with each .NET major, which removes obsolete APIs | "Obsolete APIs", "Versions" and "The next .NET major" in `library.instructions.md` |
 | NUnit for unit tests | the packages in `Directory.Packages.props`, and `tests.instructions.md` |
-| A fixed member order | `csharp-style.instructions.md` |
+| A fixed member order (StyleCop's SA1201, SA1202, SA1204, SA1214 and SA1215), put in place by a nightly pull request | `csharp-style.instructions.md` and the `SA` lines in `.editorconfig`. To stop the pull requests, delete `nightly-format.yml` |
 | Package versions in one file | `ManagePackageVersionsCentrally` in `Directory.Packages.props` |
 
 ## Suggest or change a rule

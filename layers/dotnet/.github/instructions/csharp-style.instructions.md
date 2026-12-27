@@ -9,7 +9,7 @@ applyTo: '**/*.cs'
 
 ### Keep the member order
 <!-- since 2026-12-26 -->
-Order members by kind, then by access, then static before instance, then `readonly` before other fields.
+Order members by kind, then by access, then static before instance, then `readonly` before other fields. These are StyleCop's SA1201, SA1202, SA1204, SA1214 and SA1215.
 
 - Kinds in a type: fields, constructors, finalizers, delegates, events, enums, interfaces, extension blocks, properties, indexers, conversion operators, operators, methods, structs, classes.
 - Kinds in a file or namespace: delegates, enums, interfaces, structs, classes.
@@ -17,7 +17,7 @@ Order members by kind, then by access, then static before instance, then `readon
 - Access: `public`, `internal`, `protected internal`, `protected`, `private protected`, `private`.
 - When a static field's initial value uses another static field, the order that initializes correctly wins. Add a comment that says why.
 
-The build doesn't check this, so follow it when you write code. Don't comment on it in a review.
+The build doesn't check this, so follow it when you write code. The [nightly format](#formatting) fixes what slips through. Don't comment on it in a review.
 
 Why: a standard order makes a file easier to read and maintain.
 
@@ -105,6 +105,14 @@ Why: a dead condition suggests that the old version is still supported.
 - A library writes diagnostics with `Trace.WriteLine`, not `Debug.WriteLine`, which the compiler removes from Release builds. An app that has a logger uses `ILogger`.
 
 ## Formatting
+
+### Leave formatting to the nightly pull request
+<!-- since 2026-12-26 -->
+Every night a workflow runs `eng/format.ps1` and opens a pull request with only formatted code. A person merges it. Anyone may run the script, but nobody has to, so don't ask for it before a push or in a review.
+
+The script runs `dotnet format` and puts members in order (SA1201, SA1202, SA1204, SA1214 and SA1215). It turns StyleCop on for its own run only, so no project references StyleCop.
+
+Why: contributors never see StyleCop's warnings, and the code still ends up in order.
 
 ### Don't run a plain `dotnet format`
 Exclude the obsolete-API warnings:

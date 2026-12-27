@@ -9,7 +9,7 @@ Many of the config files and rules here started in two projects, and we adapted 
 
 Adapted files:
 
-* `layers/dotnet/.editorconfig`, the MSBuild and NuGet files of `layers/dotnet/`, and its build workflow
+* `layers/dotnet/.editorconfig`, the MSBuild and NuGet files of `layers/dotnet/`, its formatting scripts in `eng/`, and its workflows
 * The MSBuild files under `layers/library/eng/` and `layers/maui/eng/`
 * The templates and workflows under `layers/github/.github/`
 * The rule files: `AGENTS.md`, `CONTRIBUTING.md` and the instruction files under `layers/`
