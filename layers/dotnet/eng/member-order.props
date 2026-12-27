@@ -6,11 +6,13 @@
   Dependabot doesn't find this file. Update the version by hand, then run eng/format.ps1 and check what it moves.
 -->
 <Project>
+  <PropertyGroup>
+    <!-- StyleCop isn't in the repository's lock files, and it must not be written to them. -->
+    <NuGetLockFilePath>$(MSBuildProjectDirectory)/obj/member-order.lock.json</NuGetLockFilePath>
+    <RestoreLockedMode>false</RestoreLockedMode>
+  </PropertyGroup>
   <ItemGroup>
-    <!-- With central package management a version on the reference fails the restore (NU1008), and without it VersionOverride is ignored. -->
-    <PackageReference Include="StyleCop.Analyzers" PrivateAssets="all">
-      <Version Condition="'$(ManagePackageVersionsCentrally)' != 'true'">1.3.180</Version>
-      <VersionOverride Condition="'$(ManagePackageVersionsCentrally)' == 'true'">1.3.180</VersionOverride>
-    </PackageReference>
+    <!-- Central package management reads VersionOverride and rejects a Version alone (NU1008). Other projects read Version. -->
+    <PackageReference Include="StyleCop.Analyzers" Version="1.3.180" VersionOverride="1.3.180" PrivateAssets="all" />
   </ItemGroup>
 </Project>

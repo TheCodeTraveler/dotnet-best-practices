@@ -208,12 +208,12 @@ namespace Sample;
 /// <summary>Counts up from a start.</summary>
 public class Counter
 {
+	int count;
+	readonly int start = 10;
+
 	/// <summary>Returns the next number.</summary>
 	/// <returns>The next number.</returns>
 	public int Next() => start + ++count;
-
-	int count;
-	readonly int start = 10;
 }
 '@
 
@@ -231,6 +231,27 @@ static class Names
 	public static void Change() => suffix = "";
 
 	static string CreateName() => "file" + suffix;
+}
+'@
+
+    # The code fix of this warning would change what the code does.
+    Set-File 'src/Sample/Rethrow.cs' @'
+namespace Sample;
+
+static class Rethrow
+{
+	public static void Run(Action run)
+	{
+		try
+		{
+			run();
+		}
+		catch (InvalidOperationException exception)
+		{
+			Console.WriteLine(exception.Message);
+			throw exception;
+		}
+	}
 }
 '@
 
@@ -270,6 +291,8 @@ static class Greeting
         throw "Names.cs wasn't put back as it was:`n$formatOutput"
     }
 
+    if ((Get-Content 'src/Sample/Rethrow.cs' -Raw) -cnotmatch 'throw exception;') { throw "eng/format.ps1 changed code:`n$formatOutput" }
+
     Invoke-Native { git add -A }
     Invoke-Native { pwsh -NoProfile -File eng/format.ps1 }
     $secondRunChanges = git status --porcelain | Where-Object { $_ -notmatch '^. ' }
@@ -280,6 +303,19 @@ static class Greeting
     if (!$assets -or $withStyleCop) { throw "StyleCop is still referenced: $($withStyleCop.Path -join ', ')" }
     $buildAfterFormat = Invoke-Native { dotnet build $solution -c Release --no-incremental } | Out-String
     if ($buildAfterFormat -match 'warning SA[0-9]+') { throw "A normal build reports StyleCop warnings:`n$buildAfterFormat" }
+
+    # A small app often has its project in the root, where it compiles every .cs file below it, also those in eng.
+    Set-File 'App.csproj' @'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>$(NetVersion)</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="src/**" />
+  </ItemGroup>
+</Project>
+'@
+    Invoke-Native { dotnet build App.csproj -c Release }
 }
 finally {
     Pop-Location

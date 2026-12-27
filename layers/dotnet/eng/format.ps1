@@ -1,16 +1,10 @@
 <#
 .SYNOPSIS
-    Formats the repository with dotnet format and puts type members in order, without letting it add [Obsolete] attributes.
+    Formats the repository with dotnet format and puts type members in order.
 
 .DESCRIPTION
-    Runs 'dotnet format' on the repository's only solution (.slnx or .sln).
-
-    CS0612, CS0618, CS0672, CS1062 and CS1064 are excluded because, for these compiler warnings, dotnet format applies
-    Roslyn's "Add [Obsolete]" code fix: it adds the [Obsolete] attribute to every member that uses (CS0612, CS0618,
-    CS1062, CS1064) or overrides (CS0672) an obsolete API (https://github.com/dotnet/format/issues/1230). The exclusion
-    only affects dotnet format; the compiler still reports these warnings when building.
-
-    CA1416 is excluded too: dotnet format has no code fix for it, so -Verify could never pass. Builds still report it.
+    Runs 'dotnet format whitespace' and 'dotnet format style' on the repository's only solution (.slnx or .sln). It leaves
+    out 'dotnet format analyzers', which applies the code fixes of compiler and analyzer warnings, and those change code.
 
     It then puts members in order with StyleCop's SA1201, SA1202, SA1204, SA1214 and SA1215. StyleCop is referenced only while
     this script runs (eng/member-order.props), and the projects are restored without it at the end. StyleCop's code fix
@@ -53,7 +47,6 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$excludedDiagnostics = @('CS0612', 'CS0618', 'CS0672', 'CS1062', 'CS1064', 'CA1416')
 $memberOrderDiagnostics = @('SA1201', 'SA1202', 'SA1204', 'SA1214', 'SA1215')
 # Each pass moves about one member of each type, so a type far out of order needs many passes.
 $maximumOrderPasses = 200
@@ -202,14 +195,14 @@ if ($env:DOTNET_ROOT -and (Test-Path (Join-Path $dotnetFolder 'sdk'))) {
     $env:DOTNET_ROOT = $dotnetFolder
 }
 
-$arguments = @('format', $Target, '--exclude-diagnostics') + $excludedDiagnostics
-if ($Verify) {
-    $arguments += '--verify-no-changes'
+$verifyArguments = @(if ($Verify) { '--verify-no-changes' })
+# Without 'dotnet format analyzers', which applies the code fixes of compiler and analyzer warnings, and those change code.
+$formatExitCode = Invoke-DotNet (@('format', 'whitespace', $Target) + $verifyArguments + @(Remove-Option $FormatArguments '--diagnostics', '--exclude-diagnostics', '--severity'))
+# -Verify goes on, so that one run reports everything.
+if ($formatExitCode -eq 0 -or $Verify) {
+    $styleExitCode = Invoke-DotNet (@('format', 'style', $Target) + $verifyArguments + $FormatArguments)
+    $formatExitCode = $formatExitCode -ne 0 ? $formatExitCode : $styleExitCode
 }
-$arguments += $FormatArguments
-
-$formatExitCode = Invoke-DotNet $arguments
-# -Verify goes on to check the member order, so that one run reports both.
 if ($formatExitCode -ne 0 -and -not $Verify) {
     exit $formatExitCode
 }

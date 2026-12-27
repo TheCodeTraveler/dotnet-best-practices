@@ -108,9 +108,9 @@ Why: a dead condition suggests that the old version is still supported.
 
 ### Leave formatting to the nightly pull request
 <!-- since 2026-12-26 -->
-Every night a workflow runs `eng/format.ps1` and opens a pull request with only formatted code. A person merges it. Anyone may run the script, but nobody has to, so don't ask for it before a push or in a review.
+Every night a workflow runs `eng/format.ps1` and opens a pull request with only formatted code. A person merges it, because a moved member can compile and still behave differently, and CI may not notice. Anyone may run the script, but nobody has to, so don't ask for it before a push or in a review.
 
-The script runs `dotnet format` and puts members in order (SA1201, SA1202, SA1204, SA1214 and SA1215). It turns StyleCop on for its own run only, so no project references StyleCop.
+The script runs `dotnet format` and puts members in [the order above](#keep-the-member-order). It turns StyleCop on for its own run only, so no project references StyleCop.
 
 Why: contributors never see StyleCop's warnings, and the code still ends up in order.
 

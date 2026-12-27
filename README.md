@@ -158,7 +158,7 @@ With the `dotnet` layer:
 * The build workflow runs on Linux. To use another runner, change `runs-on` in `build.yml`. A .NET MAUI app needs one that can build its platforms.
 * The build workflow runs for pull requests, and for pushes to `main`. If your default branch has another name, change it in `build.yml`.
 * For the [nightly formatting bot](layers/dotnet/.github/workflows/nightly-format.yml): under **Settings**, **Actions**, **General**, **Workflow permissions**, turn on "Allow GitHub Actions to create and approve pull requests". An organization may have to allow it first.
-  * Its pull request starts no CI until someone approves the workflow runs. To start CI by itself, store a personal access token that may write contents and pull requests as the secret `FORMAT_TOKEN`: `gh secret set FORMAT_TOKEN`.
+  * Its pull request starts no CI until someone approves the workflow runs. To start CI by itself, store a personal access token that may write contents and pull requests as the secret `FORMAT_TOKEN`: `gh secret set FORMAT_TOKEN`. The pull request then belongs to the token's owner, who can't approve it. If your ruleset requires a review, someone else has to.
   * Set `SOLUTION` and `runs-on` in `nightly-format.yml` as in `build.yml`.
   * The first pull request can be big. Ordering members only moves lines, and `dotnet format` fixes whitespace and style. Merge open pull requests first, or they get conflicts.
 

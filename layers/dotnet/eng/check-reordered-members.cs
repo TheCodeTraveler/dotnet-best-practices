@@ -7,13 +7,12 @@
 #:property PublishAot=false
 // A repository with central package management would reject the version above (NU1008).
 #:property ManagePackageVersionsCentrally=false
+// A repository that locks its packages would get a lock file next to this one.
+#:property RestorePackagesWithLockFile=false
 
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-
-// A file is parsed once per platform, because the members inside an inactive #if are invisible to the parser.
-string[][] symbolSets = [[], ["ANDROID"], ["IOS", "MACIOS"], ["MACCATALYST", "MACIOS"], ["WINDOWS"]];
 
 var originalFolder = args[0];
 var currentFolder = args[1];
@@ -24,7 +23,7 @@ foreach (var originalFile in Directory.EnumerateFiles(originalFolder, "*.cs", Se
 	var original = File.ReadAllText(originalFile);
 	var current = File.ReadAllText(Path.Combine(currentFolder, relativePath));
 
-	var problems = symbolSets.SelectMany(symbols => FindProblems(Parse(original, symbols), Parse(current, symbols))).ToHashSet();
+	var problems = GetSymbolSets(original).SelectMany(symbols => FindProblems(Parse(original, symbols), Parse(current, symbols))).ToHashSet();
 
 	if (current.Contains("Unmerged change from project", StringComparison.Ordinal))
 	{
@@ -38,6 +37,20 @@ foreach (var originalFile in Directory.EnumerateFiles(originalFolder, "*.cs", Se
 }
 
 return 0;
+
+// The members inside an inactive #if are invisible to the parser, so each file is read without the symbols that it tests,
+// with all of them, and with each one alone.
+static string[][] GetSymbolSets(string code)
+{
+	string[] symbols = [.. CSharpSyntaxTree.ParseText(code).GetRoot()
+		.DescendantNodes(descendIntoTrivia: true)
+		.OfType<ConditionalDirectiveTriviaSyntax>()
+		.SelectMany(directive => directive.Condition.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>())
+		.Select(name => name.Identifier.ValueText)
+		.Distinct()];
+
+	return [[], symbols, .. symbols.Select(symbol => new[] { symbol })];
+}
 
 static Dictionary<string, List<TypeDeclarationSyntax>> Parse(string code, string[] symbols)
 {
