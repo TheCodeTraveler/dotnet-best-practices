@@ -55,28 +55,21 @@ jobs:
             echo "::notice::No *.UnitTests.csproj project, so there are no tests to run."
           fi
 
-      - name: Read the .NET major version from global.json
+      # global.json can hold back the SDK or the workloads. Only the runner's copy changes.
+      - name: Let global.json take the newest SDK and workloads
         shell: pwsh
         run: |
-          $major = (Get-Content global.json -Raw | ConvertFrom-Json).sdk.version.Split('.')[0]
-          "DOTNET_MAJOR=$major" >> $env:GITHUB_ENV
+          $settings = Get-Content global.json -Raw | ConvertFrom-Json
+          $major = $settings.sdk.version.Split('.')[0]
+          $settings.sdk = @{ version = "$major.0.100"; rollForward = 'latestFeature'; allowPrerelease = $false }
+          $settings | ConvertTo-Json -Depth 10 | Set-Content global.json
 
       - name: Install the newest .NET SDK
         id: dotnet
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: ${{ env.DOTNET_MAJOR }}.x
+          global-json-file: global.json
           dotnet-quality: ga
-
-      # global.json can hold back the SDK or the workloads. Only the runner's copy changes.
-      - name: Use that SDK and no pinned workloads
-        env:
-          SDK: ${{ steps.dotnet.outputs.dotnet-version }}
-        shell: pwsh
-        run: |
-          $settings = Get-Content global.json -Raw | ConvertFrom-Json
-          $settings.sdk = @{ version = $env:SDK; rollForward = 'disable' }
-          $settings | ConvertTo-Json -Depth 10 | Set-Content global.json
 
       # Only for projects that need a workload. With none pinned in global.json, the command installs the newest workload set.
       - name: Install the newest workloads
@@ -130,9 +123,10 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           title='The nightly build with the newest .NET fails'
-          # Only the bot's own issue, so that it never closes one that a person opened.
-          issue=$(gh issue list --state open --limit 1000 --json number,title,author \
-            --jq "map(select(.title == \"$title\" and .author.login == \"app/github-actions\")) | .[0].number // empty")
+          marker='<!-- nightly-newest-dotnet -->'
+          # Found by its marker, because a person can change the title. Only the bot's own issue, so that it never closes one that a person opened.
+          issue=$(gh issue list --state open --limit 1000 --json number,body,author \
+            --jq "map(select((.body | contains(\"$marker\")) and .author.login == \"app/github-actions\")) | .[0].number // empty")
           details="SDK: ${SDK:-not installed}${WORKLOADS:+, workload set: $WORKLOADS}. Run: $RUN_URL"
 
           if [ "$RESULT" = success ]; then
@@ -144,7 +138,9 @@ jobs:
           else
             gh issue create --title "$title" --body "The build or the tests fail with the newest released .NET SDK of this major version. $details
 
-          If the normal build fails too, the cause is in this repository. If not, look at what the new .NET or .NET MAUI release changed.
+          If the normal build fails too, the cause is in this repository. If only this one fails, first check that nightly-newest-dotnet.yml has the same SOLUTION, runner and steps as build.yml. Then look at what the new .NET or .NET MAUI release changed.
 
-          This bot comments here after each run that fails, and closes this issue when a run passes. It changes no file in the repository."
+          This bot comments here after each run that fails, and closes this issue when a run passes. It changes no file in the repository.
+
+          $marker"
           fi

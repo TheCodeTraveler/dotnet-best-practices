@@ -163,8 +163,8 @@ With the `dotnet` layer:
   * The first pull request can be big. Ordering members only moves lines, and `dotnet format` fixes whitespace and style. Open pull requests that change the same files can get conflicts.
 * The [newest .NET bot](layers/dotnet/.github/workflows/nightly-newest-dotnet.yml) builds and tests every night with the newest released .NET SDK of your major version and, if the repo needs them, the newest workloads. Package versions stay as you pinned them. While it fails, it keeps one issue open. It needs no secret, only Issues turned on.
   * Set `SOLUTION` and `runs-on` in `nightly-newest-dotnet.yml` as in `build.yml`. Add there any other step that your build needs.
-  * In a public repository, GitHub [turns off scheduled workflows](https://docs.github.com/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows) after 60 days without activity. Turn it on again on the **Actions** tab.
   * To stop it, delete `nightly-newest-dotnet.yml`. Updates don't bring it back.
+* In a public repository, GitHub [turns off scheduled workflows](https://docs.github.com/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows), such as these two bots, after 60 days without activity. Turn them on again on the **Actions** tab.
 
 ## Update
 
