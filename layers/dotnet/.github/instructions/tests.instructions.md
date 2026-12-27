@@ -127,3 +127,11 @@ LANG=tr_TR.UTF-8 LC_ALL=tr_TR.UTF-8 dotnet test
 ```
 
 Windows ignores these variables. There, use `[SetCulture("tr-TR")]`, or let CI do the Turkish run on Linux.
+
+To see the code coverage, as each CI run shows it in its summary:
+
+```shell
+pwsh eng/coverage.ps1
+```
+
+It counts your own code, without test projects and generated code, and writes a line-by-line report to `artifacts/coverage`. It sets no minimum.

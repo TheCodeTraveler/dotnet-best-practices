@@ -54,8 +54,17 @@ try {
 namespace Sample;
 
 /// <summary>Formats the keywords that programs read.</summary>
-public static class Keyword
+public static partial class Keyword
 {
+	// Generated code, which the coverage report leaves out.
+	[System.Text.RegularExpressions.GeneratedRegex("^[a-z]+$")]
+	private static partial System.Text.RegularExpressions.Regex Pattern();
+
+	/// <summary>Says whether the text is a keyword.</summary>
+	/// <param name="text">The text to check.</param>
+	/// <returns>Whether it is one.</returns>
+	public static bool IsKeyword(string text) => Pattern().IsMatch(text);
+
 	/// <summary>Returns the keyword in upper case, the same in every culture.</summary>
 	/// <param name="keyword">The keyword to format.</param>
 	/// <returns>The keyword in upper case.</returns>
@@ -103,7 +112,7 @@ public class KeywordTests
 		try
 		{
 			// Act
-			var keyword = Keyword.Format("title");
+			var keyword = Keyword.IsKeyword("title") ? Keyword.Format("title") : "";
 
 			// Assert
 			Assert.That(keyword, Is.EqualTo("TITLE"));
@@ -194,6 +203,18 @@ static class Mistake
     $testCommands = @([regex]::Matches($workflow, '(?m)^[ \t]+run: (dotnet test [^\r\n]+)') | ForEach-Object { $_.Groups[1].Value })
     if ($testCommands.Count -ne 2) { throw "Expected two test commands in build.yml, found $($testCommands.Count)." }
     Invoke-Native ([scriptblock]::Create($testCommands[0]))
+
+    # As in the build workflow, from the results of that run, and then as a person does it, with one command.
+    foreach ($arguments in @(, @('-Results', 'artifacts/test-results')) + @(, @())) {
+        $summaryFile = Join-Path $Folder "summary-$($arguments.Count).md"
+        $previousSummaryFile = $env:GITHUB_STEP_SUMMARY
+        $env:GITHUB_STEP_SUMMARY = $summaryFile
+        try { Invoke-Native { pwsh -NoProfile -File eng/coverage.ps1 @arguments } }
+        finally { $env:GITHUB_STEP_SUMMARY = $previousSummaryFile }
+        $summary = Get-Content $summaryFile -Raw
+        if ($summary -cnotmatch 'Sample\.Keyword') { throw "The coverage summary misses the repo's own code:`n$summary" }
+        if ($summary -cmatch 'RegularExpressions|UnitTests|KeywordTests') { throw "The coverage summary counts generated code or tests:`n$summary" }
+    }
 
     # Windows ignores LANG and LC_ALL. The tr-TR test case covers Turkish there.
     if (!$IsWindows) {
