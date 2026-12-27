@@ -117,6 +117,7 @@ Then do the steps above. In the test project file, reference `..\MyApp.Core\MyAp
 
    * Add our `test` section to your `global.json`. A repo on an older .NET keeps its own SDK version, 10 or later, and its own `NetVersion`.
    * If you already have a `Directory.Packages.props`, copy our "Tests" group into it unchanged and delete your own entries for those packages. Later updates then don't conflict with your packages.
+     * From NUnit 4, this moves you to NUnit 5. A test then has to `await` each `Assert.ThrowsAsync`, so it becomes `async Task`. To do that later, keep your own versions of `NUnit` and `NUnit.Analyzers`, and take the other three.
    * Remove a `StyleCop.Analyzers` reference, or its ordering rules warn in every build.
    * `NuGet.config` allows only nuget.org. Add each other package feed there, with a pattern for its packages.
    * Rename each unit test project so that its name ends in `.UnitTests`. The build workflow runs only those, and fails when it finds only others.
@@ -172,6 +173,8 @@ With the `dotnet` layer:
       runs-on: ${{ matrix.os }}
   ```
 
+  Each job of a matrix is a check of its own. In your ruleset, require `Build and Test (xcode-27)` and `Build and Test (windows-latest)`: a check named only `Build and Test` never reports then.
+
   `xcode-27` is GitHub's macOS runner with Xcode 27. Select the version that your iOS workload needs in a step before "Install workloads". `nightly-format.yml` needs that step too. GitHub [lists the Xcode versions of each runner](https://github.com/actions/runner-images).
 
   ```yaml
@@ -180,10 +183,13 @@ With the `dotnet` layer:
           run: sudo xcode-select -s /Applications/Xcode_27.1.app
   ```
 
+  A runner doesn't have your signing certificates. If your app project sets `CodesignProvision`, add `Condition="'$(GITHUB_ACTIONS)' != 'true'"` to it, or its iOS build fails there.
+
 * The build workflow runs for pull requests, and for pushes to `main`. If your default branch has another name, change it in `build.yml`.
 * For the [nightly formatting bot](layers/dotnet/.github/workflows/nightly-format.yml): under **Settings**, **Actions**, **General**, **Workflow permissions**, turn on "Allow GitHub Actions to create and approve pull requests". An organization may have to allow it first.
   * Its pull request starts no CI until someone approves the workflow runs. To start CI by itself, store a personal access token that may write contents and pull requests as the secret `FORMAT_TOKEN`: `gh secret set FORMAT_TOKEN`. The pull request then belongs to the token's owner, who can't approve it. If your ruleset requires a review, someone else has to.
-  * Set `SOLUTION` and `runs-on` in `nightly-format.yml` as in `build.yml`.
+  * Set `SOLUTION` in `nightly-format.yml` as in `build.yml`. With a project file there, the bot formats only that project.
+  * Set `runs-on` there to one runner that can build it, never to a matrix. The second job couldn't upload its changes under the same name, and no pull request would open.
   * The first pull request can be big. Ordering members only moves lines, and `dotnet format` fixes whitespace and style. Open pull requests that change the same files can get conflicts.
 
 ## Update
@@ -196,6 +202,8 @@ pwsh ../dotnet-best-practices/apply.ps1
 The script merges what changed here into your files, and keeps [what you changed](#keep-your-own-exceptions). It stages the changes and never commits.
 
 It names the commit that it took and its date, and lists the commits since your last update that touched your layers. An old date means that your clone needs a `git pull`.
+
+When it adds a workflow, set its `SOLUTION`, `runs-on` and extra steps as in [Set up GitHub](#set-up-github) before you commit.
 
 * To undo a run before you commit, use `git reset --hard`.
 * To go back later, `git revert` the update commit. The record goes back with it.
