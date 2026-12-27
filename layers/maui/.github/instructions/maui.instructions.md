@@ -52,7 +52,7 @@ Every 64-bit native library in an app has to work on devices with 16 KB memory p
 
 Why: [Google Play requires it](https://developer.android.com/guide/practices/page-sizes) from apps that target Android 15 or later, and one old native library is enough to break it.
 
-Checked by: the build (XA0141, in `eng/maui.layer.props`), and in CI by `eng/check-16kb-pages.cs`, which also looks at where the APK puts each library and at its GNU_RELRO segment. To run it yourself, build in Release and name the APK:
+Checked by: the build (XA0141, in `eng/maui.layer.props`), and in CI by `eng/check-16kb-pages.cs`, which also looks at where the app file puts each library and at its GNU_RELRO segment. To run it yourself, build in Release and name the `-Signed.apk` or `-Signed.aab` file:
 
 ```shell
 dotnet run --file eng/check-16kb-pages.cs -- src/MyApp/bin/Release/net11.0-android/com.companyname.myapp-Signed.apk
