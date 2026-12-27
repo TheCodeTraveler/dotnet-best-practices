@@ -66,6 +66,11 @@ jobs:
       - name: Build
         run: dotnet build "$SOLUTION" -c Release
 
+      # The warning XA0141 doesn't see where the APK puts a library, or its GNU_RELRO segment.
+      - name: Check that Android apps work with 16 KB memory pages
+        if: hashFiles('eng/check-16kb-pages.cs') != ''
+        run: find . \( -name '*-Signed.apk' -o -name '*-Signed.aab' \) -exec dotnet run --file eng/check-16kb-pages.cs -- {} +
+
       # Runs the built test assemblies, because "dotnet test --solution" stops when the solution also has a .NET MAUI app.
       - name: Test
         if: env.HAS_UNIT_TESTS == 'true'
@@ -79,6 +84,13 @@ jobs:
           LANG: tr_TR.UTF-8
           LC_ALL: tr_TR.UTF-8
         run: dotnet test --test-modules "**/bin/Release/**/*.UnitTests.dll" --report-trx --results-directory artifacts/test-results/turkish
+
+      # Only informs, so a report that can't be made doesn't fail the build.
+      - name: Show code coverage
+        if: ${{ !cancelled() && env.HAS_UNIT_TESTS == 'true' }}
+        continue-on-error: true
+        shell: pwsh
+        run: eng/coverage.ps1 -Results artifacts/test-results
 
       # Publishes a small app with NativeAOT that uses the packages. The library layer brings the script.
       - name: Check trimming and NativeAOT

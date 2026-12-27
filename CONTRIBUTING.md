@@ -18,7 +18,7 @@ These rules are opinionated, and the maintainer decides what goes in. A rule tha
 
 1. Fork and create a branch.
 2. Change one rule per pull request. [AGENTS.md](AGENTS.md#adding-a-rule) shows the form of a rule.
-3. Run `pwsh tests/apply.tests.ps1`. After a change to a config, MSBuild or package file, to `build.yml`, to the formatting script or to the generator samples, also run `pwsh tests/sample.ps1`.
+3. Run `pwsh tests/apply.tests.ps1`. After a change to a config, MSBuild or package file, to `build.yml`, to a script in `eng/` or to the generator samples, also run `pwsh tests/sample.ps1`.
 4. To try a rule in a real repo, commit it on your branch and run `apply.ps1 -Ref <your branch>` there, on a branch that you throw away.
 5. Open a pull request and fill in the template.
 
