@@ -80,6 +80,13 @@ jobs:
           LC_ALL: tr_TR.UTF-8
         run: dotnet test --test-modules "**/bin/Release/**/*.UnitTests.dll" --report-trx --results-directory artifacts/test-results/turkish
 
+      # Only informs, so a report that can't be made doesn't fail the build.
+      - name: Show code coverage
+        if: ${{ !cancelled() && env.HAS_UNIT_TESTS == 'true' }}
+        continue-on-error: true
+        shell: pwsh
+        run: eng/coverage.ps1 -Results artifacts/test-results
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

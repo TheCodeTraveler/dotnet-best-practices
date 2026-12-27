@@ -12,7 +12,7 @@ Pick the layers a repo needs. You don't have to take them all. Start with `every
 |---|---|---|
 | `every-repo` | every repo | `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, Copilot instructions, `.gitignore`, `.gitattributes` |
 | `github` | repos on GitHub | pull request and issue templates, security policy, Dependabot and its auto-merge, pull request and CI rules, and a weekly [update pull request](#updates-by-pull-request) |
-| `dotnet` | .NET code | `.editorconfig`, shared MSBuild and package files, `global.json`, a build and test workflow, bots that format the code and build with the newest .NET every night, C# rules |
+| `dotnet` | .NET code | `.editorconfig`, shared MSBuild and package files, `global.json`, a build and test workflow that shows code coverage, bots that format the code and build with the newest .NET every night, C# rules |
 | `library` | libraries shipped as packages | XML docs, trimming and NativeAOT checks, library rules |
 | `maui` | .NET MAUI apps, controls and libraries | platform file suffixes, XAML errors, MAUI, memory leak and sample page rules |
 | `generators` | source generators, analyzers and code fixes | source generator rules |
@@ -120,6 +120,7 @@ Then do the steps above. In the test project file, reference `..\MyApp.Core\MyAp
      * From NUnit 4, this moves you to NUnit 5. A test then has to `await` each `Assert.ThrowsAsync`, so it becomes `async Task`. To do that later, keep your own versions of `NUnit` and `NUnit.Analyzers`, and take the other three.
    * Remove a `StyleCop.Analyzers` reference, or its ordering rules warn in every build.
    * `NuGet.config` allows only nuget.org. Add each other package feed there, with a pattern for its packages.
+   * If you already have a `.config/dotnet-tools.json`, add our `dotnet-reportgenerator-globaltool` entry to it. The code coverage report needs it.
    * Rename each unit test project so that its name ends in `.UnitTests`. The build workflow runs only those, and fails when it finds only others.
    * Every test project has to run on Microsoft.Testing.Platform, because `global.json` selects it ([how](https://aka.ms/dotnet-test/mtp)).
      * NUnit projects do, once `Directory.Build.props` is merged.
@@ -165,6 +166,7 @@ With the `dotnet` layer:
 
 * A test project's name ends in `.UnitTests`.
 * The build workflow expects one solution file. Set `SOLUTION` in it when there are more.
+* Each run of the build workflow shows the code coverage of the unit tests in its summary, and [your computer can too](layers/dotnet/.github/instructions/tests.instructions.md#setting-up-and-running-tests). It never fails a build. The report tool's version is in `.config/dotnet-tools.json`, where the `github` layer's Dependabot offers newer ones.
 * The build workflow runs on Linux. To use another runner, change `runs-on` in `build.yml`. A .NET MAUI app needs macOS for iOS and Mac Catalyst, and Windows for its Windows target. For both, use a matrix:
 
   ```yaml
