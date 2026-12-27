@@ -1,7 +1,7 @@
 #!/usr/bin/env pwsh
 # Proves that the layers work together: applies all of them to an empty folder, adds a class library, a source
-# generator and an NUnit project, builds with warnings as errors and runs the tests, also in Turkish. Then it puts members
-# in order with eng/format.ps1, and runs the 16 KB page check of the maui layer.
+# generator and an NUnit project, builds with warnings as errors and runs the tests, also in Turkish. Then it runs the trim
+# audit, eng/trim-audit.ps1, puts members in order with eng/format.ps1, and runs the 16 KB page check of the maui layer.
 [CmdletBinding()]
 param(
     # An empty or missing folder to work in. By default a temporary folder that is deleted after a success.
@@ -222,6 +222,30 @@ static class Mistake
         $env:SAMPLE_CULTURE = 'tr-TR'
         Invoke-Native ([scriptblock]::Create($testCommands[1]))
     }
+
+    # The pragma hides the warning from the analyzers of the build, but not from the app that the audit publishes.
+    Set-File 'src/Sample/Hidden.cs' @'
+namespace Sample;
+
+/// <summary>Creates objects by name.</summary>
+public static class Hidden
+{
+	/// <summary>Creates an object of a type.</summary>
+	/// <param name="typeName">The name of the type.</param>
+	/// <returns>The object.</returns>
+	public static object? Create(string typeName)
+	{
+#pragma warning disable IL2057, IL2072
+		return Activator.CreateInstance(Type.GetType(typeName, true)!);
+#pragma warning restore IL2057, IL2072
+	}
+}
+'@
+    Invoke-Native { dotnet build $solution -c Release -warnaserror }
+    $audit = pwsh -NoProfile -File eng/trim-audit.ps1 2>&1 | Out-String
+    if (!$LASTEXITCODE -or $audit -notmatch 'warning IL2057') { throw "eng/trim-audit.ps1 missed a hidden warning:`n$audit" }
+    Remove-Item (Join-Path $target 'src/Sample/Hidden.cs')
+    Invoke-Native { pwsh -NoProfile -File eng/trim-audit.ps1 }
 
     Set-File 'src/Sample/Counter.cs' @'
 namespace Sample;
