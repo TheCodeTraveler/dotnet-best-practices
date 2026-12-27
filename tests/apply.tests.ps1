@@ -478,8 +478,23 @@ Test-Case 'A run says which commit it took, and what changed in these layers sin
 
     Assert-Exit $result 0
     Assert-Says $result "From main at $head ($date)"
+    Assert-Says $result 'Changes to these layers since the last update'
     Assert-Says $result "$head Stricter: change the editorconfig"
     Assert (!$result.Output.Contains('does not have')) 'Lists a commit of another layer'
+}
+
+# The update bot reads this heading to tell whether there is anything worth a pull request.
+Test-Case 'With nothing new for its layers, a run changes only the record and lists no changes' {
+    $source = New-Source
+    $target = New-AppliedTarget $source
+    Set-Files $source @{ 'layers/maui/eng/devices.ps1' = Get-Lines 'other' }
+    Save-Commit $source
+
+    $result = Invoke-Apply $target $source
+
+    Assert-Exit $result 0
+    Assert (!$result.Output.Contains('Changes to these layers since the last update')) "Lists changes:`n$($result.Output)"
+    Assert ((git -C $target diff --cached --name-only) -eq '.github/best-practices.json') 'Changed more than the record'
 }
 
 Test-Case '-Ref takes a branch, an annotated tag or a full commit id, and records the commit' {
