@@ -1,6 +1,7 @@
 #!/usr/bin/env pwsh
 # Proves that the layers work together: applies all of them to an empty folder, adds a class library, a source
-# generator and an NUnit project, builds with warnings as errors and runs the tests, also in Turkish.
+# generator and an NUnit project, builds with warnings as errors and runs the tests, also in Turkish. Then it puts members
+# in order with eng/format.ps1.
 [CmdletBinding()]
 param(
     # An empty or missing folder to work in. By default a temporary folder that is deleted after a success.
@@ -200,6 +201,121 @@ static class Mistake
         $env:SAMPLE_CULTURE = 'tr-TR'
         Invoke-Native ([scriptblock]::Create($testCommands[1]))
     }
+
+    Set-File 'src/Sample/Counter.cs' @'
+namespace Sample;
+
+/// <summary>Counts up from a start.</summary>
+public class Counter
+{
+	int count;
+	readonly int start = 10;
+
+	/// <summary>Returns the next number.</summary>
+	/// <returns>The next number.</returns>
+	public int Next() => start + ++count;
+}
+'@
+
+    # Putting the readonly field first would give "name" a suffix that is still null.
+    Set-File 'src/Sample/Names.cs' @'
+namespace Sample;
+
+static class Names
+{
+	static string suffix = "s";
+	static readonly string name = CreateName();
+
+	public static string Get() => name;
+
+	public static void Change() => suffix = "";
+
+	static string CreateName() => "file" + suffix;
+}
+'@
+
+    # The code fix of this warning would change what the code does.
+    Set-File 'src/Sample/Rethrow.cs' @'
+namespace Sample;
+
+static class Rethrow
+{
+	public static void Run(Action run)
+	{
+		try
+		{
+			run();
+		}
+		catch (InvalidOperationException exception)
+		{
+			Console.WriteLine(exception.Message);
+			throw exception;
+		}
+	}
+}
+'@
+
+    # The rest of the solution uses central package management, and not every repository does.
+    Set-File 'src/Sample.OwnVersions/Sample.OwnVersions.csproj' @'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>$(NetVersion)</TargetFramework>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+</Project>
+'@
+    Set-File 'src/Sample.OwnVersions/Greeting.cs' @'
+namespace Sample.OwnVersions;
+
+static class Greeting
+{
+	static string Get() => text;
+
+	static readonly string text = "hello";
+}
+'@
+    Invoke-Native { dotnet sln $solution add --include-references false src/Sample.OwnVersions/Sample.OwnVersions.csproj }
+    # The script finds the solution among the files that git tracks.
+    Invoke-Native { git add -A }
+
+    $unorderedNames = Get-Content 'src/Sample/Names.cs' -Raw
+    $formatOutput = pwsh -NoProfile -File eng/format.ps1 | Out-String
+    if ($LASTEXITCODE) { throw "eng/format.ps1 failed:`n$formatOutput" }
+
+    $counter = Get-Content 'src/Sample/Counter.cs' -Raw
+    if ($counter -cnotmatch '(?s)readonly int start.*\bint count;.*int Next\(\)') { throw "Counter.cs isn't in order:`n$counter`n$formatOutput" }
+    $greeting = Get-Content 'src/Sample.OwnVersions/Greeting.cs' -Raw
+    if ($greeting -cnotmatch '(?s)readonly string text.*string Get\(\)') { throw "Greeting.cs isn't in order:`n$greeting`n$formatOutput" }
+    if ((Get-Content 'src/Sample/Names.cs' -Raw).ReplaceLineEndings().TrimEnd() -cne $unorderedNames.ReplaceLineEndings().TrimEnd() -or $formatOutput -notmatch 'Not reordered: Names\.name and suffix') {
+        throw "Names.cs wasn't put back as it was:`n$formatOutput"
+    }
+
+    if ((Get-Content 'src/Sample/Rethrow.cs' -Raw) -cnotmatch 'throw exception;') { throw "eng/format.ps1 changed code:`n$formatOutput" }
+
+    Invoke-Native { git add -A }
+    Invoke-Native { pwsh -NoProfile -File eng/format.ps1 }
+    $secondRunChanges = git status --porcelain | Where-Object { $_ -notmatch '^. ' }
+    if ($secondRunChanges) { throw "A second run changed files:`n$($secondRunChanges -join "`n")" }
+
+    $assets = @(Get-ChildItem -Recurse -Filter project.assets.json)
+    $withStyleCop = @($assets | Select-String -SimpleMatch 'StyleCop' -List)
+    if (!$assets -or $withStyleCop) { throw "StyleCop is still referenced: $($withStyleCop.Path -join ', ')" }
+    $buildAfterFormat = Invoke-Native { dotnet build $solution -c Release --no-incremental } | Out-String
+    if ($buildAfterFormat -match 'warning SA[0-9]+') { throw "A normal build reports StyleCop warnings:`n$buildAfterFormat" }
+
+    # A small app often has its project in the root, where it compiles every .cs file below it, also those in eng.
+    Set-File 'App.csproj' @'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>$(NetVersion)</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="src/**" />
+  </ItemGroup>
+</Project>
+'@
+    Invoke-Native { dotnet build App.csproj -c Release }
 }
 finally {
     Pop-Location

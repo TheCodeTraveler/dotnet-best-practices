@@ -6,6 +6,11 @@
     <InternalsVisibleTo Include="$(MSBuildProjectName).UnitTests" Condition="'$(SignAssembly)' != 'true' OR '$(PublicKey)' != ''" />
   </ItemGroup>
 
+  <!-- eng/format.ps1 runs this file on its own. A project in the root of the repo would compile it too, and fail (CS9298). -->
+  <ItemGroup Condition="'$(FileBasedProgram)' != 'true'">
+    <Compile Remove="$(MSBuildThisFileDirectory)eng/check-reordered-members.cs" />
+  </ItemGroup>
+
   <!-- Other layers add their targets in eng/<layer>.layer.targets, so that they don't have to edit this file. -->
   <Import Project="$(MSBuildThisFileDirectory)eng/*.layer.targets" />
 </Project>
