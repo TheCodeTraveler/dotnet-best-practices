@@ -767,7 +767,7 @@ Test-Case 'The newest .NET bot builds and tests like the build workflow' {
         [regex]::Match($text, "(?ms)^      - name: $name`n.*?(?=`n`n|\z)").Value.TrimEnd()
     }
 
-    foreach ($name in 'Find the solution', 'Build', 'Test', 'Test again in Turkish') {
+    foreach ($name in 'Find the solution', 'Build', 'Test', 'Test again in Turkish', 'Check trimming and NativeAOT') {
         $step = Get-Step 'build.yml' $name
         Assert ($step -ne '') "No step '$name' in build.yml"
         Assert ($step -ceq (Get-Step 'nightly-newest-dotnet.yml' $name)) "The step '$name' differs"

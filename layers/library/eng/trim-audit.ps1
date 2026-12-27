@@ -21,19 +21,19 @@ function Invoke-DotNet([string[]] $arguments) {
 }
 
 $repoRoot = Split-Path $PSScriptRoot
-$build = $app = $null
+$build = $app = $packages = $null
 Push-Location $repoRoot
 try {
     $work = Join-Path $repoRoot 'artifacts/trim-audit'
     # What an earlier run left could stand in for what this run doesn't produce.
     if (Test-Path $work) { Remove-Item $work -Recurse -Force }
 
-    $projects = git ls-files --cached --others --exclude-standard -- '*.csproj'
+    $projects = git -c core.quotePath=false ls-files --cached --others --exclude-standard -- '*.csproj'
     if ($LASTEXITCODE) { throw 'git ls-files failed.' }
 
     $libraries = @()
     $unchecked = @()
-    foreach ($project in $projects | Where-Object { Test-Path $_ }) {
+    foreach ($project in $projects | Where-Object { Test-Path -LiteralPath $_ }) {
         $names = 'IsPackable,IsTestProject,IsRoslynComponent,IncludeBuildOutput,PackAsTool,OutputType,TargetFramework,TargetFrameworks,PackageId,AssemblyName'
         $properties = (Invoke-DotNet 'msbuild', $project, '-p:Configuration=Release', "-getProperty:$names" | ConvertFrom-Json).Properties
 
@@ -43,7 +43,7 @@ try {
         $frameworks = "$($properties.TargetFrameworks);$($properties.TargetFramework)" -split ';' | ForEach-Object Trim
         # A console app can use a plain .NET or .NET Standard target, not a platform target.
         if ($frameworks -match '^(netstandard|netcoreapp|net)\d+\.\d+$') {
-            $libraries += [pscustomobject]@{ Project = $project; PackageId = $properties.PackageId; AssemblyName = $properties.AssemblyName }
+            $libraries += [pscustomobject]@{ Project = $project; PackageId = $properties.PackageId; AssemblyName = $properties.AssemblyName; Frameworks = $frameworks }
         }
         elseif ($frameworks -match '^net\d+\.\d+-') { $unchecked += $project }
     }
@@ -63,11 +63,27 @@ try {
     $build = Join-Path $work 'build'
     foreach ($library in $libraries) {
         Write-Host "Packing $($library.Project)"
-        # Only "pack" gets the version. A restore with it would write it into the lock files of the repo.
-        Invoke-DotNet 'restore', $library.Project, '-p:Configuration=Release', '--artifacts-path', $build | Out-Null
         # With GeneratePackageOnBuild, "pack" doesn't build first, and finds nothing to pack.
-        Invoke-DotNet 'pack', $library.Project, '-c', 'Release', '--no-restore', '--artifacts-path', $build, '--output', $feed,
-            '-p:GeneratePackageOnBuild=false', "-p:PackageVersion=$version" | Out-Null
+        Invoke-DotNet 'pack', $library.Project, '-c', 'Release', '--artifacts-path', $build, '--output', $feed, '-p:GeneratePackageOnBuild=false', '-p:IncludeSymbols=false' | Out-Null
+    }
+    # Not with -p:PackageVersion, because tools that take the version from git, such as MinVer, overwrite it.
+    foreach ($package in Get-ChildItem $feed -Filter *.nupkg) {
+        $zip = [IO.Compression.ZipFile]::Open($package.FullName, 'Update')
+        $entry = $zip.Entries | Where-Object FullName -Like '*.nuspec' | Select-Object -First 1
+        $reader = [IO.StreamReader]::new($entry.Open())
+        $nuspec = [xml]$reader.ReadToEnd()
+        $reader.Dispose()
+        $nuspec.package.metadata.version = $version
+        # A dependency between these libraries must not bring in a published version of one.
+        foreach ($dependency in $nuspec.SelectNodes("//*[local-name()='dependency']")) {
+            if ($dependency.id -in $libraries.PackageId) { $dependency.version = $version }
+        }
+        $stream = $entry.Open()
+        $stream.SetLength(0)
+        $nuspec.Save($stream)
+        $stream.Dispose()
+        $zip.Dispose()
+        Rename-Item $package "$($nuspec.package.metadata.id).$version.nupkg"
     }
 
     $app = Join-Path $work 'app'
@@ -88,15 +104,21 @@ try {
     # A package folder of its own, so that no package from an earlier run or build is used. The usual one still saves downloads.
     $packages = Join-Path $work 'packages'
     $globalPackages = (Invoke-DotNet 'nuget', 'locals', 'global-packages', '--list', '--force-english-output') -replace '^global-packages:\s*'
-    $references = -join ($libraries | ForEach-Object {
-            "`n    <PackageReference Include=`"$($_.PackageId)`" Version=`"$version`" />`n    <TrimmerRootAssembly Include=`"$($_.AssemblyName)`" />"
-        })
-    $sdkMajor = (Invoke-DotNet '--version').Split('.')[0]
-    Set-Content (Join-Path $app 'TrimAudit.csproj') @"
+    $sdkFramework = "net$((Invoke-DotNet '--version').Split('.')[0]).0"
+    $log = Join-Path $work 'publish.log'
+    # Each .NET target of a library can have code of its own, so each gets an app.
+    foreach ($framework in @($sdkFramework) + $libraries.Frameworks -match '^net([89]|\d\d)\.0$' | Sort-Object -Unique) {
+        $used = @($libraries | Where-Object { $framework -in @($sdkFramework) + $_.Frameworks })
+        $references = -join ($used | ForEach-Object {
+                "`n    <PackageReference Include=`"$($_.PackageId)`" Version=`"$version`" />`n    <TrimmerRootAssembly Include=`"$($_.AssemblyName)`" />"
+            })
+        $folder = Join-Path $app $framework
+        New-Item -ItemType Directory $folder | Out-Null
+        Set-Content (Join-Path $folder 'TrimAudit.csproj') @"
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net$sdkMajor.0</TargetFramework>
+    <TargetFramework>$framework</TargetFramework>
     <PublishAot>true</PublishAot>
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
     <RestorePackagesPath>$packages</RestorePackagesPath>
@@ -106,20 +128,21 @@ try {
   </ItemGroup>
 </Project>
 "@
-    Set-Content (Join-Path $app 'Program.cs') 'System.Console.WriteLine();'
+        Set-Content (Join-Path $folder 'Program.cs') 'System.Console.WriteLine();'
 
-    Write-Host "Publishing an app with NativeAOT that uses: $($libraries.PackageId -join ', ')"
-    $log = Join-Path $work 'publish.log'
-    dotnet publish (Join-Path $app 'TrimAudit.csproj') -c Release --use-current-runtime --tl:off -clp:NoSummary > $log
-    if ($LASTEXITCODE) { throw "Publishing failed, so nothing was checked:`n$(Get-Content $log -Raw)" }
+        Write-Host "Publishing a $framework app with NativeAOT that uses: $($used.PackageId -join ', ')"
+        $output = dotnet publish (Join-Path $folder 'TrimAudit.csproj') -c Release --use-current-runtime --tl:off -clp:NoSummary
+        if ($LASTEXITCODE) { throw "Publishing failed, so nothing was checked:`n$($output -join "`n")" }
+        Add-Content $log $output
 
-    # A publish that succeeds proves nothing by itself: the AOT compiler must have read each library from its package, as a whole.
-    $compilerArguments = @(Get-ChildItem $app -Recurse -Filter TrimAudit.ilc.rsp | Get-Content) -replace '\\', '/'
-    foreach ($library in $libraries) {
-        $folder = "$packages/$($library.PackageId.ToLowerInvariant())/$version" -replace '\\', '/'
-        $fromPackage = "$([regex]::Escape($folder))/.*/$([regex]::Escape($library.AssemblyName))\.dll$"
-        if ($compilerArguments -notcontains "--root:$($library.AssemblyName)" -or !($compilerArguments -match $fromPackage)) {
-            throw "Nothing was checked for $($library.PackageId): the AOT compiler didn't get $($library.AssemblyName).dll from its package as a whole."
+        # A publish that succeeds proves nothing by itself: the AOT compiler must have read each library from its package, as a whole.
+        $compilerArguments = @(Get-ChildItem $folder -Recurse -Filter TrimAudit.ilc.rsp | Get-Content) -replace '\\', '/'
+        foreach ($library in $used) {
+            $fromPackage = "$packages/$($library.PackageId.ToLowerInvariant())/$version" -replace '\\', '/'
+            $fromPackage = "$([regex]::Escape($fromPackage))/.*/$([regex]::Escape($library.AssemblyName))\.dll$"
+            if ($compilerArguments -notcontains "--root:$($library.AssemblyName)" -or !($compilerArguments -match $fromPackage)) {
+                throw "Nothing was checked for $($library.PackageId): the AOT compiler didn't get $($library.AssemblyName).dll from its package as a whole."
+            }
         }
     }
 
@@ -134,7 +157,7 @@ try {
 }
 finally {
     # A project in the root of the repo would compile the .cs files left in these folders.
-    foreach ($folder in $build, $app) {
+    foreach ($folder in $build, $app, $packages) {
         if ($folder -and (Test-Path $folder)) { Remove-Item $folder -Recurse -Force }
     }
     Pop-Location

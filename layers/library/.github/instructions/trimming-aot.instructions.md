@@ -74,7 +74,9 @@ It packs the libraries, publishes an empty app with NativeAOT that uses the pack
 
 A warning passes only when it is in `$allowed` in the script. Every entry has a reason and a maintainer's approval, and goes away when the cause is fixed.
 
-The app uses the plain .NET target of each library. Platform targets aren't checked: publish an app of that platform with trimming, such as the sample app, and name the library there in a `TrimmerRootAssembly` item.
+The apps use each plain .NET target of the libraries, from .NET 8 on.
+
+Platform targets aren't checked. Publish an app of that platform with trimming, such as the sample app. In that app, name the library's assembly (not the package id) in a `TrimmerRootAssembly` item and set `TrimmerSingleWarn` to `false` to see each warning. Delete its `obj` folder before each publish, because a second publish doesn't show the warnings again.
 
 Why: some problems show only when a whole app is published.
 
