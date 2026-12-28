@@ -194,6 +194,10 @@ With the `dotnet` layer:
 * The build workflow runs for pull requests, and for pushes to `main`. If your default branch has another name, change it in `build.yml`.
 * For the [nightly formatting bot](layers/dotnet/.github/workflows/nightly-format.yml): under **Settings**, **Actions**, **General**, **Workflow permissions**, turn on "Allow GitHub Actions to create and approve pull requests". An organization may have to allow it first.
   * Its pull request starts no CI until someone approves the workflow runs. To start CI by itself, store a personal access token that may write contents and pull requests as the secret `FORMAT_TOKEN`: `gh secret set FORMAT_TOKEN`. The pull request then belongs to the token's owner, who can't approve it. If your ruleset requires a review, someone else has to.
+  * To let the bot approve and merge its pull request when CI passes, set the variable `FORMAT_AUTO_MERGE`: `gh variable set FORMAT_AUTO_MERGE --body true`. It's off by default, and it needs three things first:
+    * the secret `FORMAT_TOKEN` from above, because GitHub Actions can't approve a pull request that it opened itself. Close a pull request that the bot opened without the token.
+    * auto-merge, turned on under **Settings**, **General**.
+    * a ruleset on the default branch that requires status checks, such as `Build and Test`. Without required checks, GitHub merges the pull request before CI has finished.
   * Set `SOLUTION` in `nightly-format.yml` as in `build.yml`. With a project file there, the bot formats only that project.
   * Set `runs-on` there to one runner that can build it, never to a matrix. The second job couldn't upload its changes under the same name, and no pull request would open.
   * The first pull request can be big. Ordering members only moves lines, and `dotnet format` fixes whitespace and style. Open pull requests that change the same files can get conflicts.

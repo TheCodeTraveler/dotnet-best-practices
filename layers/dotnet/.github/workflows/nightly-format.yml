@@ -1,4 +1,5 @@
-# Runs eng/format.ps1 and opens or updates one pull request with the result. A person merges it.
+# Runs eng/format.ps1 and opens or updates one pull request with the result. A person merges it, unless the repository variable
+# FORMAT_AUTO_MERGE is true. The README of the best practices says what that needs.
 # Repository setting it needs: "Allow GitHub Actions to create and approve pull requests".
 # Its pull request starts no CI until someone approves the runs. A personal access token in the optional secret FORMAT_TOKEN starts CI by itself.
 name: Nightly format
@@ -102,6 +103,7 @@ jobs:
         run: git apply --allow-empty "$RUNNER_TEMP/format.patch"
 
       - name: Open or update the pull request
+        id: pull-request
         uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8
         with:
           token: ${{ secrets.FORMAT_TOKEN || github.token }}
@@ -114,4 +116,14 @@ jobs:
           body: |
             The nightly format ran `eng/format.ps1`. This pull request has only formatted code.
 
-            Review it and merge it. Don't push to its branch, because the next run replaces what is there.
+            ${{ vars.FORMAT_AUTO_MERGE == 'true' && 'It merges by itself when the required checks pass.' || 'Review it and merge it.' }} Don't push to its branch, because the next run replaces what is there.
+
+      # FORMAT_TOKEN's owner opened the pull request and pushed its branch, so the approval of GitHub Actions counts.
+      - name: Approve the pull request and merge it when CI passes
+        if: vars.FORMAT_AUTO_MERGE == 'true' && (steps.pull-request.outputs.pull-request-operation == 'created' || steps.pull-request.outputs.pull-request-operation == 'updated')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL_REQUEST_URL: ${{ steps.pull-request.outputs.pull-request-url }}
+        run: |
+          gh pr review --approve "$PULL_REQUEST_URL"
+          gh pr merge --auto --squash "$PULL_REQUEST_URL"
