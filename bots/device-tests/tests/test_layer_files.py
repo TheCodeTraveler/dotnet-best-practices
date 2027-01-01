@@ -170,13 +170,59 @@ class MadeUpBumpOfTheLayerTests(unittest.TestCase):
         after = read_pinned(head)
 
         # Assert
-        self.assertEqual((plan.source_problems, plan.things_to_check, plan.changes_for_a_person), ([], [], []))
+        self.assertEqual((plan.source_problems, plan.things_to_check), ([], []))
         self.assertEqual(sorted(change.kind for change in plan.safe_changes),
                          ['replace-api-level', 'replace-runner-label', 'replace-runner-label', 'set-workload-set-and-xcode'])
         self.assertEqual(problems, [])
         self.assertEqual((after.shared_env[WORKLOAD_SET_KEY].value, after.shared_env[XCODE_VERSION_KEY].value), (new_set, new_xcode))
         self.assertEqual(after.newest_android_entry.level.text, new_level)
         self.assertEqual(movable_labels(after), {ANDROID_JOB: new_ubuntu, WINDOWS_JOB: new_windows})
+
+    def test_a_newer_xcode_image_moves_both_apple_jobs_of_the_layer_with_the_pair(self) -> None:
+        # Arrange
+        texts = read_texts_of_the_layer()
+        pinned = read_pinned(texts)
+        old_set = pinned.shared_env[WORKLOAD_SET_KEY].value
+        old_label = pinned.apple_label.label
+        major_of_the_label = int(old_label.rsplit('-', 1)[1])
+        new_label = 'xcode-%d' % (major_of_the_label + 1)
+        new_xcode = '%d.0' % (major_of_the_label + 1)
+        numbers = old_set.split('.')
+        new_set = '.'.join(numbers[:2] + [str(int(numbers[2]) + 1)])
+
+        def software_list(label: str, version: str) -> Dict[str, Any]:
+            return {'status': 'ok', 'label': label, 'image': {'name': label, 'version': '1.2.3'},
+                    'xcode_apps': [app('Xcode_%s.app' % version, version)]}
+
+        labels = (old_label, new_label)
+        current_labels = sorted(movable_labels(pinned).values())
+        night = Night(
+            self,
+            required=required_xcode([workload_set(old_set, pinned.shared_env[XCODE_VERSION_KEY].value),
+                                     workload_set(new_set, new_xcode)]),
+            images={'status': 'ok', 'rollout_states_error': None,
+                    'rows': [{'name': label, 'arch': 'arm64', 'labels': [label], 'badges': [], 'rollout_state_key': label}
+                             for label in labels]
+                    + [{'name': label, 'arch': 'x64', 'labels': [label], 'badges': [], 'rollout_state_key': None}
+                       for label in current_labels],
+                    'rollout_states': {label: {'deployed_build': '1.2', 'message': 'Deployed', 'deploying_to': None}
+                                       for label in labels}},
+            software_lists={old_label: software_list(old_label, pinned.shared_env[XCODE_VERSION_KEY].value),
+                            new_label: software_list(new_label, new_xcode)},
+            labels_to_inspect=list(labels))
+        for path, text in texts.items():
+            night.write_repo_file(path.rsplit('/', 1)[1], text.encode('utf-8'))
+
+        # Act
+        plan = night.plan()
+        head = apply_changes_to_texts(texts, plan.safe_changes)
+        problems = validate_changes(texts, head)
+        after = read_pinned(head)
+
+        # Assert
+        self.assertEqual((plan.source_problems, plan.things_to_check, problems), ([], [], []))
+        self.assertEqual(after.apple_label.label, new_label)
+        self.assertEqual((after.shared_env[WORKLOAD_SET_KEY].value, after.shared_env[XCODE_VERSION_KEY].value), (new_set, new_xcode))
 
 
 if __name__ == '__main__':

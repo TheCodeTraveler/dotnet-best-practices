@@ -1,11 +1,9 @@
-"""Reads which checks the base branch requires, so a version change that would rename one is routed to a person."""
+"""Reads which checks the base branch requires, and what it asks of an approval."""
 from __future__ import annotations
 
-import re
 import urllib.parse
-from typing import Any, Dict, Iterable, List, Pattern, Tuple
+from typing import Any, Dict, List
 
-from .data_types import SafeChange
 from .errors import GitHubApiError
 
 
@@ -33,26 +31,3 @@ def read_branch_rules(github: Any, base: str) -> Dict[str, Any]:
     return {'status': 'ok', 'base': base, 'required_checks': required_checks,
             'require_last_push_approval': require_last_push_approval,
             'required_approving_review_count': required_approving_review_count}
-
-
-def _compile_standing_alone_pattern(value: str) -> Pattern[str]:
-    return re.compile(r'(?<![\w.])' + re.escape(value) + r'(?![\w.])', re.ASCII)
-
-
-def is_value_standing_alone_in(text: str, value: str) -> bool:
-    return bool(value) and _compile_standing_alone_pattern(value).search(text) is not None
-
-
-def renamed_required_checks(change: SafeChange, required_checks: Iterable[str]) -> List[Tuple[str, str]]:
-    """The old value must stand alone, so 27.2 never matches inside 27.20 or 127.2."""
-    if not change.old or not change.new or change.old == change.new:
-        return []
-    standing_alone = _compile_standing_alone_pattern(change.old)
-    renamed: List[Tuple[str, str]] = []
-    for context in required_checks:
-        if standing_alone.search(context) is None:
-            continue
-        pair = (context, standing_alone.sub(lambda _: change.new, context))
-        if pair not in renamed:
-            renamed.append(pair)
-    return renamed

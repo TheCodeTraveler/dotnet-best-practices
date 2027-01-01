@@ -3,9 +3,8 @@ from __future__ import annotations
 import json
 import unittest
 
-from newest_xcode_and_os.data_types import SafeChange
 from newest_xcode_and_os.errors import GitHubApiError
-from newest_xcode_and_os.required_checks import read_branch_rules, renamed_required_checks
+from newest_xcode_and_os.required_checks import read_branch_rules
 
 from .helpers import FakeGitHub, fixture
 
@@ -17,11 +16,6 @@ def fake_github(answer) -> FakeGitHub:
     github = FakeGitHub({'GET ' + RULES_PATH: answer})
     github.repo = 'octo-org/my-app'
     return github
-
-
-def change(old, new) -> SafeChange:
-    return SafeChange(family='xcode', kind='set-workload-set-and-xcode', file='f', line=1, old=old, new=new,
-                      pin='p', description='d', source='s')
 
 
 class ReadBranchRulesTests(unittest.TestCase):
@@ -68,56 +62,6 @@ class ReadBranchRulesTests(unittest.TestCase):
         github = FakeGitHub({'GET /repos/octo-org/my-app/rules/branches/release%2F1': []})
         github.repo = 'octo-org/my-app'
         self.assertEqual(read_branch_rules(github, 'release/1')['status'], 'ok')
-
-
-class RenamedRequiredChecksTests(unittest.TestCase):
-    CONTEXTS = ['Build App (xcode-27)', 'Build (windows-latest)', 'Build Samples (xcode-27)', 'Tests (iOS 26.5 Simulator)',
-                'Tests (Android API 36)', 'Device Tests']
-
-    def test_xcode_27_is_found_in_both_xcode_checks(self):
-        self.assertEqual(renamed_required_checks(change('xcode-27', 'xcode-28'), self.CONTEXTS), [
-            ('Build App (xcode-27)', 'Build App (xcode-28)'), ('Build Samples (xcode-27)', 'Build Samples (xcode-28)')])
-
-    def test_the_ios_version_in_a_device_test_check(self):
-        self.assertEqual(renamed_required_checks(change('26.5', '26.6'), self.CONTEXTS),
-                         [('Tests (iOS 26.5 Simulator)', 'Tests (iOS 26.6 Simulator)')])
-
-    def test_android_level_in_a_check_name(self):
-        self.assertEqual(renamed_required_checks(change('36', '37'), self.CONTEXTS),
-                         [('Tests (Android API 36)', 'Tests (Android API 37)')])
-
-    def test_no_check_holds_the_pinned_xcode_value_today(self):
-        self.assertEqual(renamed_required_checks(change('27.2', '27.3'), self.CONTEXTS), [])
-
-    def test_27_2_does_not_match_inside_27_20(self):
-        self.assertEqual(renamed_required_checks(change('27.2', '27.3'), ['Build 27.20 (x)']), [])
-
-    def test_a_longer_number_or_name_before_the_value_does_not_match(self):
-        self.assertEqual(renamed_required_checks(change('27.2', '27.3'), ['Build 127.2', 'Build v27.2', 'Build 27.2.1']), [])
-
-    def test_the_value_at_the_ends_or_before_punctuation_matches(self):
-        self.assertEqual(renamed_required_checks(change('27.2', '27.3'), ['27.2', 'Build 27.2)', '(27.2 x)']),
-                         [('27.2', '27.3'), ('Build 27.2)', 'Build 27.3)'), ('(27.2 x)', '(27.3 x)')])
-
-    def test_a_sentence_ending_dot_after_the_value_blocks_the_match_like_a_version_dot(self):
-        self.assertEqual(renamed_required_checks(change('27.2', '27.3'), ['Build 27.2.']), [])
-
-    def test_every_occurrence_in_one_context_is_renamed(self):
-        self.assertEqual(renamed_required_checks(change('a1', 'a2'), ['x a1 y a1']), [('x a1 y a1', 'x a2 y a2')])
-
-    def test_replacement_text_with_backslashes_is_literal(self):
-        self.assertEqual(renamed_required_checks(change('a1', r'\1'), ['x a1']), [('x a1', r'x \1')])
-
-    def test_turkish_dotted_capitals_neither_match_nor_break(self):
-        self.assertEqual(renamed_required_checks(change('xcode-27', 'xcode-28'), ['BİLD (XCODE-27)', 'Build (xcode-27)']),
-                         [('Build (xcode-27)', 'Build (xcode-28)')])
-        self.assertEqual(renamed_required_checks(change('ı-1', 'ı-2'), ['A ı-1']), [('A ı-1', 'A ı-2')])
-
-    def test_a_missing_or_an_unchanged_value_renames_nothing(self):
-        self.assertEqual(renamed_required_checks(change(None, '27.3'), self.CONTEXTS), [])
-        self.assertEqual(renamed_required_checks(change('27.2', None), self.CONTEXTS), [])
-        self.assertEqual(renamed_required_checks(change('27.2', '27.2'), ['27.2']), [])
-        self.assertEqual(renamed_required_checks(change('', '27.2'), ['27.2']), [])
 
 
 if __name__ == '__main__':

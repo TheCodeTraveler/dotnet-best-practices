@@ -661,17 +661,6 @@ class UpdateIssueForAPersonTests(CommandTestCase):
         self.assertIn('bump-not-pushed:abcdef012345', body)
         self.assertIn('diff --git', body)
 
-    def test_the_patches_of_the_plan_folder_are_read_by_their_path_in_the_folder(self) -> None:
-        plan = {'changes_for_a_person': [{'patch_file': 'patches/a_b.patch'}]}
-        self.assertEqual(commands._read_patches(self.path('plan'), plan), {})
-        os.makedirs(self.path('plan', 'patches'))
-        with open(self.path('plan', 'patches', 'a_b.patch'), 'w', encoding='utf-8') as file:
-            file.write('diff text\n')
-        with open(self.path('plan', 'changes.patch'), 'w', encoding='utf-8') as file:
-            file.write('all changes\n')
-        self.assertEqual(commands._read_patches(self.path('plan'), plan),
-                         {'changes.patch': 'all changes\n', 'patches/a_b.patch': 'diff text\n'})
-
 
 class ModuleSurfaceTests(unittest.TestCase):
     def test_the_entry_script_runs_main_and_exits_with_its_code(self) -> None:

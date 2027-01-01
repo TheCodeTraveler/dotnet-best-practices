@@ -142,11 +142,6 @@ class RolloutState:
         return cls(deployed_build=data['deployed_build'], message=data['message'], deploying_to=data['deploying_to'])
 
 
-# The bot pushes these. The validator passes a runner label change only for an ubuntu or windows label; a move to a new
-# xcode-NN label exists only inside a change for a person.
-PULL_REQUEST_CHANGE_KINDS = ('set-workload-set-and-xcode', 'replace-api-level', 'replace-runner-label')
-
-
 @dataclass
 class SafeChange:
     family: str
@@ -155,7 +150,7 @@ class SafeChange:
     line: int
     old: Optional[str]
     new: Optional[str]
-    pin: str  # stable across nights so rejections and carried changes match the same change
+    pin: str  # stable across nights, so that a later night knows what a person closed
     description: str
     source: str
 
@@ -169,26 +164,6 @@ class SafeChange:
         return cls(family=data['family'], kind=data['kind'], file=data['file'], line=data['line'], old=data['old'],
                    new=data['new'], pin=data['pin'],
                    description=data['description'], source=data['source'])
-
-
-@dataclass
-class ChangeForAPerson:
-    key: str
-    title: str
-    why: str
-    steps: List[str]
-    changes: List[SafeChange]
-    patch_file: str
-
-    def to_json(self) -> Dict[str, Any]:
-        return {'key': self.key, 'title': self.title, 'why': self.why, 'steps': list(self.steps),
-                'changes': [change.to_json() for change in self.changes], 'patch_file': self.patch_file}
-
-    @classmethod
-    def from_json(cls, data: Dict[str, Any]) -> 'ChangeForAPerson':
-        return cls(key=data['key'], title=data['title'], why=data['why'], steps=list(data['steps']),
-                   changes=[SafeChange.from_json(change) for change in data['changes']],
-                   patch_file=data['patch_file'])
 
 
 @dataclass
@@ -236,7 +211,6 @@ class RunFailure:
 class FamilyPlan:
     family: str
     safe_changes: List[SafeChange] = field(default_factory=list)
-    changes_for_a_person: List[ChangeForAPerson] = field(default_factory=list)
     things_to_check: List[ThingToCheck] = field(default_factory=list)
     notes: List[str] = field(default_factory=list)
     source_problems: List[SourceProblem] = field(default_factory=list)
@@ -247,7 +221,6 @@ class FamilyPlan:
         return FamilyPlan(
             family=family,
             safe_changes=self.safe_changes + other.safe_changes,
-            changes_for_a_person=self.changes_for_a_person + other.changes_for_a_person,
             things_to_check=self.things_to_check + other.things_to_check,
             notes=self.notes + other.notes,
             source_problems=self.source_problems + other.source_problems,
@@ -258,7 +231,6 @@ class FamilyPlan:
         return {
             'family': self.family,
             'safe_changes': [change.to_json() for change in self.safe_changes],
-            'changes_for_a_person': [change.to_json() for change in self.changes_for_a_person],
             'things_to_check': [thing.to_json() for thing in self.things_to_check],
             'notes': list(self.notes),
             'source_problems': [problem.to_json() for problem in self.source_problems],
@@ -270,7 +242,6 @@ class FamilyPlan:
         return cls(
             family=data['family'],
             safe_changes=[SafeChange.from_json(change) for change in data.get('safe_changes', [])],
-            changes_for_a_person=[ChangeForAPerson.from_json(change) for change in data.get('changes_for_a_person', [])],
             things_to_check=[ThingToCheck.from_json(thing) for thing in data.get('things_to_check', [])],
             notes=list(data.get('notes', [])),
             source_problems=[SourceProblem.from_json(problem) for problem in data.get('source_problems', [])],

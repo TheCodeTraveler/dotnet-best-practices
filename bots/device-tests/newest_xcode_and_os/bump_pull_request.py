@@ -1,22 +1,15 @@
 """Reads the bot's own pull requests, so a night's plan knows what is open, what a person touched and what was rejected."""
 from __future__ import annotations
 
-import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import android_levels, markers, runner_labels, xcode_changes
-from .data_types import PULL_REQUEST_CHANGE_KINDS, PinnedVersions, SafeChange, ThingToCheck
+from . import markers
+from .data_types import ThingToCheck
 from .errors import GitHubApiError
 from .markdown_text import markdown_code
-from .pinned_versions import WORKLOAD_SET_KEY, XCODE_VERSION_KEY, is_a_newer_label_of_the_same_family
-from .version_numbers import parse_android_level, parse_workload_set_with_xcode
 
 SOURCE_KEY = 'source:bump-pull-request'
 CHECKS_FAILED_KEY_PREFIX = 'pull-request-checks-failed:'
-_ANDROID_FILE = markers.PIN_FILES[1]
-_SHARED_ENV_FILE = markers.PIN_FILES[0]
-_CARRIED_SOURCE = 'carried-forward-from-the-open-pull-request'
-_WORKLOAD_SET_AND_XCODE_KINDS = ('set-workload-set-and-xcode',)
 
 _READ_CHECKS_QUERY = """
 query ReadBumpPullRequestChecks($owner: String!, $name: String!, $number: Int!) {
@@ -151,91 +144,3 @@ def _is_closed_by_a_person(pull: Dict[str, Any]) -> bool:
 def _change_pairs(pull: Dict[str, Any]) -> List[Tuple[str, str]]:
     changes = markers.read_change_list(pull.get('body')) or []
     return [(str(change.get('pin', '')), str(change.get('new', ''))) for change in changes if change.get('pin')]
-
-
-def rebuild_change(pinned: PinnedVersions, change: Dict[str, Any]) -> Optional[SafeChange]:
-    """The open PR's change is re-placed on today's main, or dropped when it no longer applies."""
-    kind = change.get('kind')
-    pin = change.get('pin') or ''
-    new = change.get('new')
-    if not isinstance(pin, str) or not isinstance(new, str) or not new:
-        return None
-    old = change.get('old') or None
-    if kind == 'replace-api-level' and not _parse_as_android_levels(new, old):
-        return None
-    if kind in _WORKLOAD_SET_AND_XCODE_KINDS and not _is_workload_set_with_xcode_text(new, old):
-        return None
-    family_and_rebuilder = _FAMILY_AND_REBUILDER_OF_KIND.get(kind) if kind in PULL_REQUEST_CHANGE_KINDS else None
-    if family_and_rebuilder is None or change.get('file') not in markers.PIN_FILES:
-        return None
-    family, rebuild = family_and_rebuilder
-    if change.get('family') != family:
-        return None
-    return rebuild(pinned, change, pin, old, new)
-
-
-def _is_workload_set_with_xcode_text(new: str, old: Optional[str]) -> bool:
-    """The body is editable by a person, and a pair is only carried when both of its values are present and well formed."""
-    return old is not None and parse_workload_set_with_xcode(new) is not None and parse_workload_set_with_xcode(old) is not None
-
-
-def _parse_as_android_levels(*texts: Optional[str]) -> bool:
-    """The change list comes out of a pull request body that a person could have edited."""
-    try:
-        for text in texts:
-            if text:
-                parse_android_level(text)
-    except ValueError:
-        return False
-    return True
-
-
-def _carried(change: Dict[str, Any], line: int, old: Optional[str], new: str, pin: str, description: str) -> SafeChange:
-    return SafeChange(family=change.get('family') or '', kind=change['kind'], file=change['file'], line=line,
-                      old=old, new=new, pin=pin, description=description, source=_CARRIED_SOURCE)
-
-
-def _rebuild_workload_set_and_xcode(pinned: PinnedVersions, change: Dict[str, Any], pin: str, old: Optional[str],
-                                    new: str) -> Optional[SafeChange]:
-    """Carried only while main still holds both old values, so a pair is never half applied."""
-    if pin != 'env:' + WORKLOAD_SET_KEY or change['file'] != _SHARED_ENV_FILE:
-        return None
-    current_set = pinned.shared_env[WORKLOAD_SET_KEY]
-    current_xcode = pinned.shared_env[XCODE_VERSION_KEY]
-    if (current_set.value, current_xcode.value) != parse_workload_set_with_xcode(old):
-        return None
-    new_set, new_xcode = parse_workload_set_with_xcode(new)
-    return _carried(change, current_set.line, old, new, pin, 'Use workload set %s with Xcode %s' % (new_set, new_xcode))
-
-
-def _rebuild_api_level(pinned: PinnedVersions, change: Dict[str, Any], pin: str, old: Optional[str],
-                       new: str) -> Optional[SafeChange]:
-    entry = pinned.newest_android_entry
-    if pin != android_levels.ANDROID_PIN or change['file'] != _ANDROID_FILE or entry is None or entry.level.text != old:
-        return None
-    return _carried(change, entry.line, old, new, pin, android_levels.describe_android_move(old, new))
-
-
-def _rebuild_runner_label(pinned: PinnedVersions, change: Dict[str, Any], pin: str, old: Optional[str],
-                          new: str) -> Optional[SafeChange]:
-    """The change list comes from a body a person can edit, so only a rise of one job that device_tests needs is carried."""
-    place = runner_labels.parse_runner_label_pin(pin)
-    if place is None or place[0] != change['file'] or old is None:
-        return None
-    if not is_a_newer_label_of_the_same_family(old, new):
-        return None
-    for occurrence in pinned.ubuntu_and_windows_label_occurrences:
-        if occurrence.is_movable and (occurrence.file, occurrence.job_id) == place:
-            if occurrence.label != old:
-                return None
-            return _carried(change, occurrence.line, old, new, pin,
-                            runner_labels.describe_runner_label_move(occurrence.job_id, old, new))
-    return None
-
-
-# A body a person edited could pair a kind with another family and slip past that family's freeze.
-_FAMILY_AND_REBUILDER_OF_KIND = {
-    'set-workload-set-and-xcode': (xcode_changes.FAMILY, _rebuild_workload_set_and_xcode),
-    'replace-api-level': (android_levels.FAMILY, _rebuild_api_level),
-    'replace-runner-label': (runner_labels.RUNNER_LABELS_FAMILY, _rebuild_runner_label),
-}

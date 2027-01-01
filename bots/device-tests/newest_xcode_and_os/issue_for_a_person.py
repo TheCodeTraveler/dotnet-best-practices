@@ -53,9 +53,6 @@ TOKEN_PROBLEMS = {
 PATCH_FILE_OF_UNOPENED_BUMP = 'changes.patch'
 # A person's close must never turn the bot off, so these stay listed (and the run red) while the problem lasts.
 KEY_PREFIXES_THAT_TURN_THE_RUN_RED = ('source:', 'failed-', 'token-unusable:')
-# CI can't reach the newest workload set until the move to the new Xcode label happens, so a close that dismissed it would
-# leave CI behind silently. It is a reminder, not a failure, so it doesn't turn the run red.
-KEY_PREFIXES_A_CLOSE_NEVER_DISMISSES = KEY_PREFIXES_THAT_TURN_THE_RUN_RED + ('xcode-label:',)
 _UPDATED_BY_LINE = re.compile(r'Updated by \[run [^\]]*\]\([^)]*\) on [^\n]*? UTC\.')
 _FAILURES_SECTION = re.compile(r'\n*### ' + re.escape(SECTION_FAILURES) + r' ###\n.*\Z', re.DOTALL)
 
@@ -114,7 +111,7 @@ def _text_of(token_status: Mapping[str, Any]) -> str:
 
 
 def _unopened_bump_item(plan: Mapping[str, Any], key_prefix: str, title: str, cause: str,
-                        patches: Mapping[str, str]) -> IssueItem:
+                        patch: Optional[str]) -> IssueItem:
     safe_changes = plan.get('safe_changes') or []
     rows = ['| File | Change |', '|---|---|']
     for change in safe_changes:
@@ -129,15 +126,11 @@ def _unopened_bump_item(plan: Mapping[str, Any], key_prefix: str, title: str, ca
         'Or apply the patch by hand, open a pull request, and have another maintainer approve it.',
     ]
     return IssueItem(key=key_prefix + ':' + str(plan.get('change_list_key') or ''), section=SECTION_CHANGES,
-                     text=why, title=title, steps=steps, patch=patches.get(PATCH_FILE_OF_UNOPENED_BUMP))
+                     text=why, title=title, steps=steps, patch=patch)
 
 
-def _items_from_plan(plan: Mapping[str, Any], patches: Mapping[str, str]) -> Items:
+def _items_from_plan(plan: Mapping[str, Any]) -> Items:
     items = Items()
-    for change in plan.get('changes_for_a_person') or []:
-        items.changes_for_a_person.append(IssueItem(
-            key=change['key'], section=SECTION_CHANGES, text=change.get('why', ''), title=change.get('title', ''),
-            steps=list(change.get('steps') or []), patch=patches.get(change.get('patch_file', ''))))
     for thing in plan.get('things_to_check') or []:
         items.things_to_check.append(IssueItem(key=thing['key'], section=SECTION_THINGS_TO_CHECK, text=thing['text']))
     for problem in plan.get('source_problems') or []:
@@ -167,9 +160,8 @@ def _failed_step_key(outcome_name: str) -> str:
 def collect_items(plan: Optional[Mapping[str, Any]], decision: Optional[Mapping[str, Any]],
                   approval: Optional[Mapping[str, Any]], step_outcomes: Optional[Mapping[str, Any]],
                   job_results: Optional[Mapping[str, Any]], push_error: Optional[str],
-                  patches: Optional[Mapping[str, str]] = None) -> Items:
-    patches = patches or {}
-    items = _items_from_plan(plan, patches) if plan else Items(plan_available=False)
+                  patch: Optional[str] = None) -> Items:
+    items = _items_from_plan(plan) if plan else Items(plan_available=False)
     _add_things_to_check(items, decision)
     _add_things_to_check(items, approval)
 
@@ -178,7 +170,7 @@ def collect_items(plan: Optional[Mapping[str, Any]], decision: Optional[Mapping[
     if plan and safe_changes and decision and token_status.get('usable') is False:
         cause = 'The token in `%s` %s' % (TOKEN_SECRET_NAME, _text_of(token_status))
         items.changes_for_a_person.append(_unopened_bump_item(
-            plan, 'bump-not-opened', "Open the bump the bot couldn't open", cause, patches))
+            plan, 'bump-not-opened', "Open the bump the bot couldn't open", cause, patch))
 
     outcomes = step_outcomes or {}
     if plan and safe_changes and outcomes.get('open_or_update') == 'failure':
@@ -189,7 +181,7 @@ def collect_items(plan: Optional[Mapping[str, Any]], decision: Optional[Mapping[
         cause = "create-pull-request couldn't push the branch or open the pull request: %s. " \
                 "A token without the `workflow` scope fails this way" % quoted
         items.changes_for_a_person.append(_unopened_bump_item(
-            plan, 'bump-not-pushed', "Open the bump the bot couldn't push", cause, patches))
+            plan, 'bump-not-pushed', "Open the bump the bot couldn't push", cause, patch))
 
     for job_id, result in (job_results or {}).items():
         outcome = result.get('result') if isinstance(result, Mapping) else result
@@ -277,8 +269,7 @@ def _render(items: Items, run_url: str, now: datetime, notice_for_keys: Set[str]
             WORKFLOW_FILE, _workflow_url_of(run_url), run_id, run_url, _timestamp(now)),
         '',
         'Closing this issue dismisses the items listed here: the bot won\'t list them again, and opens a new issue '
-        'for anything new. Problems reading sources, failed jobs, an unusable token and a pending move to a new Xcode '
-        'label come back while they last.',
+        'for anything new. Problems reading sources, failed jobs and an unusable token come back while they last.',
     ]
     if items.changes_for_a_person:
         parts.extend(['', '### %s ###' % SECTION_CHANGES])
@@ -344,7 +335,7 @@ def _dismissed_keys(candidates: List[Dict[str, Any]]) -> Set[str]:
         if candidate.get('state') != 'closed' or has_marker(body, CLOSED_BY_BOT_MARKER):
             continue
         for key in read_item_keys(body):
-            if not key.startswith(KEY_PREFIXES_A_CLOSE_NEVER_DISMISSES):
+            if not key.startswith(KEY_PREFIXES_THAT_TURN_THE_RUN_RED):
                 dismissed.add(key)
     return dismissed
 

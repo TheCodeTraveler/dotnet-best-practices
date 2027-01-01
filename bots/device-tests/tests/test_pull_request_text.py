@@ -6,8 +6,7 @@ from typing import Any, List, Optional
 from newest_xcode_and_os import markers
 from newest_xcode_and_os.android_levels import ANDROID_PIN
 from newest_xcode_and_os.change_plan import Plan
-from newest_xcode_and_os.data_types import (
-    ChangeForAPerson, SafeChange, SourceProblem, ThingToCheck)
+from newest_xcode_and_os.data_types import SafeChange, SourceProblem, ThingToCheck
 from newest_xcode_and_os.pull_request_text import (
     MAX_BODY, MAX_TITLE, OPERATING_SYSTEMS_TITLE_START, TITLE_START, WORKLOAD_SET_TITLE_START, describe_pin,
     render_commit_message, render_pull_request_body, render_run_summary, render_title)
@@ -204,11 +203,6 @@ class BodyTests(unittest.TestCase):
         self.assertIn('| `11.0.101.1 with Xcode 27.2` | `11.0.101.2 with Xcode 27.3` |', row)
         self.assertIn('workload set `11.0.101.2`; Xcode 27.3 GA on `xcode-27` `20261204.0400`', row)
 
-    def test_a_carried_change_says_where_it_came_from(self) -> None:
-        change = android_change()
-        change.source = 'carried-forward-from-the-open-pull-request'
-        self.assertIn('carried forward from the open pull request', render_pull_request_body(plan_with([change])))
-
     def test_a_body_over_the_limit_is_cut_with_a_note_and_keeps_its_markers(self) -> None:
         notes = ['A long note %d: %s' % (index, 'x' * 500) for index in range(200)]
         body = render_pull_request_body(plan_with([android_change()], notes=notes))
@@ -233,6 +227,27 @@ class BodyTests(unittest.TestCase):
         self.assertNotIn(BANNED_JARGON_WORD, render_pull_request_body(plan_with([android_change()])).lower())
 
 
+class AppleLabelMoveTextTests(unittest.TestCase):
+    def test_the_title_and_the_commit_message_name_the_pair_and_the_new_runners_once(self) -> None:
+        # Arrange
+        jobs = ('device_tests_ios', 'device_tests_maccatalyst')
+        moves = [SafeChange(family='xcode', kind='replace-runner-label', file=DEVICE_TESTS, line=205, old='xcode-27',
+                            new='xcode-28', pin='apple-label:%s:%s' % (DEVICE_TESTS, job), description='Run %s' % job,
+                            source='workload-sets+macos-runner-image:xcode-28') for job in jobs]
+        plan = plan_with([pair_change('11.0.102 with Xcode 28.0')] + moves)
+
+        # Act
+        title = render_title(plan)
+        message = render_commit_message(plan)
+        body = render_pull_request_body(plan)
+
+        # Assert
+        self.assertEqual(title, TITLE_START + ': workload set 11.0.102 with Xcode 28.0, xcode-28 runners')
+        self.assertIn('- Apple job device_tests_ios (device-tests.yml): xcode-27 -> xcode-28', message)
+        self.assertIn('the .NET workload set and the `xcode-28` runner image', body)
+        self.assertEqual(len(markers.read_change_list(body)), 3)
+
+
 class RunSummaryTests(unittest.TestCase):
     def test_the_summary_lists_each_group_with_its_keys(self) -> None:
         plan = plan_with([android_change()], notes=['A note.'], pull_request_action='open-or-update',
@@ -240,13 +255,11 @@ class RunSummaryTests(unittest.TestCase):
                          families={'android': {'state': 'planned', 'reason': ''},
                                    'xcode': {'state': 'deferred', 'reason': 'rollout in progress'}},
                          things_to_check=[ThingToCheck('runner-label-deprecated:macos-15', 'A deprecated label.')],
-                         source_problems=[SourceProblem('source:branch-rules', 'branch-rules', 'no access `x`', '')],
-                         changes_for_a_person=[ChangeForAPerson('xcode-label:xcode-27:xcode-28', 'Move to xcode-28', 'why',
-                                                                [], [], 'patches/x.patch')])
+                         source_problems=[SourceProblem('source:branch-rules', 'branch-rules', 'no access `x`', '')])
         summary = render_run_summary(plan, changes_patch='diff text', pull_request_body='body text')
         for text in ('`open-or-update` (open pull request #5)', '| xcode | deferred | `rollout in progress` |',
                      '`runner-label-deprecated:macos-15`: A deprecated label.', "`source:branch-rules`: `no access 'x'`",
-                     '`xcode-label:xcode-27:xcode-28`: `Move to xcode-28`', '- A note.', 'diff text', 'body text'):
+                     '- A note.', 'diff text', 'body text'):
             self.assertIn(text, summary)
 
     def test_a_patch_holding_backticks_gets_a_longer_fence(self) -> None:
@@ -266,7 +279,7 @@ class RunSummaryTests(unittest.TestCase):
 
     def test_an_empty_plan_says_none_everywhere(self) -> None:
         summary = render_run_summary(plan_with([]))
-        self.assertEqual(summary.count('None.'), 5)
+        self.assertEqual(summary.count('None.'), 4)
         self.assertNotIn('<details>', summary)
 
 

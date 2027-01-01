@@ -112,8 +112,6 @@ def _source_cell(change: Any) -> str:
             markdown_code(image_version, in_table=True))
     if source.startswith('workload-sets+macos-runner-image:'):
         return 'the .NET workload set and the %s runner image' % markdown_code(source.split(':', 1)[1], in_table=True)
-    if source.startswith('carried-forward'):
-        return 'carried forward from the open pull request'
     return markdown_code(source, in_table=True)
 
 
@@ -192,9 +190,6 @@ def render_run_summary(plan: Any, changes_patch: Optional[str] = None, pull_requ
         lines.append('| %s | %s | %s |' % (name, state.get('state', ''), markdown_code(reason, in_table=True) if reason else ''))
     lines.extend(['', '### Changes for the pull request', ''])
     lines.extend(_change_table(plan) if plan.safe_changes else ['None.'])
-    lines.extend(['', '### Changes a person must make', ''])
-    lines.extend(['- `%s`: %s' % (change.key, markdown_code(change.title)) for change in plan.changes_for_a_person]
-                 or ['None.'])
     lines.extend(['', '### Things to check', ''])
     lines.extend(['- `%s`: %s' % (thing.key, thing.text) for thing in plan.things_to_check] or ['None.'])
     lines.extend(['', '### Problems reading sources', ''])

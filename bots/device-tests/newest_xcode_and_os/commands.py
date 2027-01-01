@@ -361,20 +361,12 @@ def _read_job_results(environ: Mapping[str, str]) -> Optional[Dict[str, Any]]:
     return results if isinstance(results, dict) else None
 
 
-def _read_patches(plan_folder: str, plan: Optional[Mapping[str, Any]]) -> Dict[str, str]:
-    """Keyed by the file's path inside the plan folder, as the plan names each change's patch_file."""
-    names = [PATCH_FILE_OF_UNOPENED_BUMP]
-    names.extend(str(change.get('patch_file', '')) for change in (plan or {}).get('changes_for_a_person') or [])
-    patches: Dict[str, str] = {}
-    for name in names:
-        if not name:
-            continue
-        try:
-            with open(os.path.join(plan_folder, *name.split('/')), 'r', encoding='utf-8') as file:
-                patches[name] = file.read()
-        except OSError:
-            continue
-    return patches
+def _read_text_if_present(path: str) -> Optional[str]:
+    try:
+        with open(path, 'r', encoding='utf-8') as file:
+            return file.read()
+    except OSError:
+        return None
 
 
 def update_issue_for_a_person(args: argparse.Namespace, environ: Mapping[str, str], services: Services) -> int:
@@ -391,7 +383,7 @@ def update_issue_for_a_person(args: argparse.Namespace, environ: Mapping[str, st
             markers.PULL_REQUEST_JOB_NAME)
 
     items = collect_items(plan, decision, approval, step_outcomes, _read_job_results(environ), push_error,
-                          _read_patches(args.plan, plan))
+                          _read_text_if_present(os.path.join(args.plan, PATCH_FILE_OF_UNOPENED_BUMP)))
     result = sync_issue(github, items, args.run_url, _now())
     print('Issue %s%s.' % (result['action'], ' #%s' % result['number'] if result.get('number') else ''))
     return int(result['exit_code'])

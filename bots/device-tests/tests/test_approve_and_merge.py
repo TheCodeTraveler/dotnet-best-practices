@@ -421,9 +421,24 @@ class RefusalTests(unittest.TestCase):
         self.assertEqual(approval['refusals'], [])
         self.assertEqual(write_names(client), ['TurnOnAutoMerge', 'POST %s/reviews' % PULL])
 
-    def test_refuses_validator_for_a_plan_with_an_apple_label_move_even_when_the_head_matches(self) -> None:
-        move = runner_move(DEVICE_TESTS, 205, 'device_tests_ios', 'xcode-27', 'xcode-28', 'xcode', 'apple-label:')
-        self.assert_refused(scenario_with([move]), 'validator')
+    def apple_moves(self) -> List[SafeChange]:
+        return [runner_move(DEVICE_TESTS, line, job, 'xcode-27', 'xcode-28', 'xcode', 'apple-label:')
+                for line, job in ((205, 'device_tests_ios'), (278, 'device_tests_maccatalyst'))]
+
+    def test_refuses_validator_for_an_apple_label_move_without_the_pair_even_when_the_head_matches(self) -> None:
+        self.assert_refused(scenario_with(self.apple_moves()), 'validator')
+
+    def test_approves_the_apple_label_move_that_comes_with_the_pair_of_the_new_xcode(self) -> None:
+        # Arrange
+        pair = workload_set_and_xcode_change(SHA_PINNED_TEXT[SHARED_ENV], '11.0.102 with Xcode 28.0')
+        scenario = scenario_with([pair] + self.apple_moves())
+
+        # Act
+        approval, client = scenario.run()
+
+        # Assert
+        self.assertEqual((approval['refusals'], approval['approved'], approval['auto_merge']), ([], 'new', 'turned-on'))
+        self.assertEqual(write_names(client), ['TurnOnAutoMerge', 'POST %s/reviews' % PULL])
 
     def test_refuses_validator_for_a_pair_that_lowers_the_workload_set(self) -> None:
         # Arrange

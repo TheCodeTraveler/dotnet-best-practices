@@ -1,28 +1,24 @@
-"""Turns everything the earlier jobs read into one night's plan: what the pull request holds, what a person must do, what to check.
+"""Turns everything the earlier jobs read into one night's plan: what the pull request holds and what a person must check.
 
-The plan is the only thing the publishing jobs and the issue job read, so every decision about families, carry-forward,
-rejections and required checks is made here, once.
+The plan is the only thing the publishing jobs and the issue job read, so every decision about families, closed pull requests
+and an open one that stays as it is gets made here, once.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import os
-import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from . import android_levels, bump_pull_request, markers, pull_request_text, runner_labels, xcode_changes
 from .change_validator import validate_changes
-from .data_types import (ChangeForAPerson, FamilyPlan, PinnedVersions, RunnerImageRow, SafeChange, SourceProblem,
-                         ThingToCheck)
-from .errors import PinnedVersionsFormatError, UnreadableSourceError
+from .data_types import FamilyPlan, PinnedVersions, RunnerImageRow, SafeChange, SourceProblem, ThingToCheck
+from .errors import UnreadableSourceError
 from .line_editor import apply_changes_to_texts, unified_diff
 from .markdown_text import markdown_code
-from .pinned_versions import (ANDROID_JOB, APPLE_JOBS, WINDOWS_JOB, WORKLOAD_SET_KEY, XCODE_VERSION_KEY, find_job_block,
-                              read_pinned_versions, split_into_lines)
-from .required_checks import is_value_standing_alone_in, renamed_required_checks
+from .pinned_versions import ANDROID_JOB, APPLE_JOBS, WINDOWS_JOB, read_pinned_versions
 
 ANDROID_FAMILY = android_levels.FAMILY
 XCODE_FAMILY = xcode_changes.FAMILY
@@ -53,7 +49,6 @@ class Plan:
     bot_branch: str
     families: Dict[str, Dict[str, str]] = field(default_factory=dict)
     safe_changes: List[SafeChange] = field(default_factory=list)
-    changes_for_a_person: List[ChangeForAPerson] = field(default_factory=list)
     things_to_check: List[ThingToCheck] = field(default_factory=list)
     source_problems: List[SourceProblem] = field(default_factory=list)
     notes: List[str] = field(default_factory=list)
@@ -76,7 +71,6 @@ class Plan:
             'bot_branch': self.bot_branch,
             'families': {name: dict(state) for name, state in self.families.items()},
             'safe_changes': [change.to_json() for change in self.safe_changes],
-            'changes_for_a_person': [change.to_json() for change in self.changes_for_a_person],
             'things_to_check': [thing.to_json() for thing in self.things_to_check],
             'source_problems': [problem.to_json() for problem in self.source_problems],
             'notes': list(self.notes),
@@ -94,7 +88,6 @@ class Plan:
             bot_branch=data['bot_branch'],
             families={name: dict(state) for name, state in data.get('families', {}).items()},
             safe_changes=[SafeChange.from_json(change) for change in data.get('safe_changes', [])],
-            changes_for_a_person=[ChangeForAPerson.from_json(change) for change in data.get('changes_for_a_person', [])],
             things_to_check=[ThingToCheck.from_json(thing) for thing in data.get('things_to_check', [])],
             source_problems=[SourceProblem.from_json(problem) for problem in data.get('source_problems', [])],
             notes=list(data.get('notes', [])),
@@ -143,10 +136,6 @@ def _read_base_texts(repo_root: str) -> Dict[str, str]:
     return texts
 
 
-def _patch_file_of(key: str) -> str:
-    return 'patches/%s.patch' % key.replace(':', '_')
-
-
 def _add_once_by_key(existing: List[Any], additions: List[Any]) -> None:
     keys = {item.key for item in existing}
     for item in additions:
@@ -155,50 +144,16 @@ def _add_once_by_key(existing: List[Any], additions: List[Any]) -> None:
             existing.append(item)
 
 
-def _current_value_of(pinned: PinnedVersions, change: Mapping[str, Any]) -> Optional[str]:
-    pin = str(change.get('pin') or '')
-    if pin.startswith('env:'):
-        key = pin[len('env:'):]
-        if key == WORKLOAD_SET_KEY:
-            # Not format_workload_set_with_xcode: that raises on a preview pin, and this only compares text.
-            return '%s with Xcode %s' % (pinned.shared_env[WORKLOAD_SET_KEY].value, pinned.shared_env[XCODE_VERSION_KEY].value)
-        value = pinned.shared_env.get(key)
-        return value.value if value is not None else None
-    if pin == android_levels.ANDROID_PIN and pinned.newest_android_entry is not None:
-        return pinned.newest_android_entry.level.text
-    if pin.startswith('apple-label:') and pinned.apple_label is not None:
-        return pinned.apple_label.label
-    runner_label_place = runner_labels.parse_runner_label_pin(pin)
-    if runner_label_place is not None:
-        for occurrence in pinned.ubuntu_and_windows_label_occurrences:
-            if occurrence.is_movable and (occurrence.file, occurrence.job_id) == runner_label_place:
-                return occurrence.label
-    return None
-
-
-@dataclass
-class _FamilyState:
-    state: str = 'planned'
-    reason: str = ''
-
-    @property
-    def is_frozen(self) -> bool:
-        """A frozen family keeps what the open pull request holds; an off one keeps nothing, because CI couldn't judge it."""
-        return self.state not in ('planned', 'off')
-
-
 def _describe_problems(problems: List[SourceProblem]) -> str:
     return 'could not read ' + ', '.join(sorted({problem.source for problem in problems}))
 
 
-def _freeze_state_of(family_plan: FamilyPlan, reason_for_everything: Optional[str]) -> _FamilyState:
+def _read_family_state(family_plan: FamilyPlan) -> Dict[str, str]:
     if family_plan.source_problems:
-        return _FamilyState('problem', _describe_problems(family_plan.source_problems))
+        return {'state': 'problem', 'reason': _describe_problems(family_plan.source_problems)}
     if family_plan.deferred:
-        return _FamilyState('deferred', '; '.join(family_plan.deferred))
-    if reason_for_everything:
-        return _FamilyState('frozen', reason_for_everything)
-    return _FamilyState()
+        return {'state': 'deferred', 'reason': '; '.join(family_plan.deferred)}
+    return {'state': 'planned', 'reason': ''}
 
 
 def _why_ci_cannot_judge(job_id: str, pinned: PinnedVersions) -> str:
@@ -242,117 +197,18 @@ def _report_jobs_that_ci_cannot_judge(pinned: PinnedVersions) -> List[ThingToChe
         for job_id in pinned.not_judged_jobs]
 
 
-def _carry_forward(pinned: PinnedVersions, base_texts: Mapping[str, str], family: str,
-                   open_pull_request: Optional[Mapping[str, Any]], notes: List[str]) -> List[SafeChange]:
-    carried: List[SafeChange] = []
-    if not open_pull_request:
-        return carried
-    rebuilt_entries: List[Tuple[Mapping[str, Any], SafeChange]] = []
-    for entry in open_pull_request.get('change_list') or []:
-        if entry.get('family') != family:
-            continue
-        rebuilt = bump_pull_request.rebuild_change(pinned, entry)
-        if rebuilt is None:
-            notes.append(_dropped_note(pinned, entry, None))
-            continue
-        rebuilt_entries.append((entry, rebuilt))
-    for entry, rebuilt in rebuilt_entries:
-        problem = _validate_safe_changes(base_texts, carried + [rebuilt])
-        if problem is not None:
-            notes.append(_dropped_note(pinned, entry, 'it no longer fits main (%s)' % problem))
-            continue
-        carried.append(rebuilt)
-    return carried
-
-
-def _dropped_note(pinned: PinnedVersions, entry: Mapping[str, Any], reason: Optional[str]) -> str:
-    old, new = entry.get('old'), entry.get('new')
-    change = '(%s to %s)' % (markdown_code(old), markdown_code(new)) if old else '(%s)' % markdown_code(new)
-    if reason is None:
-        current = _current_value_of(pinned, entry)
-        reason = 'main now has %s' % markdown_code(current) if old and current and current != old else 'it no longer applies to main'
-    return 'Dropped %s %s from the open pull request: %s.' % (markdown_code(entry.get('pin')), change, reason)
-
-
-_JOB_NAME_LINE = re.compile(r' {8}name:(.*)', re.ASCII)
-_NAME_CONTINUATION_LINE = re.compile(r' {9,}.*|\s*', re.ASCII)
-
-
-def _does_the_moved_job_name_hold_its_old_label(change: SafeChange, base_texts: Mapping[str, str]) -> bool:
-    """A runs-on move renames a check only through the moved job's own name: other jobs' checks never change with it."""
-    job = runner_labels.parse_runner_label_pin(change.pin)
-    if job is None or change.file not in base_texts:
-        return True
-    file, job_id = job
-    lines = split_into_lines(base_texts[file])
-    try:
-        first, last = find_job_block(lines, job_id)
-    except PinnedVersionsFormatError:
-        return True
-    for number in range(first, last + 1):
-        match = _JOB_NAME_LINE.fullmatch(lines[number - 1])
-        if match is None:
-            continue
-        name_text = match.group(1)
-        for continuation in lines[number:last]:
-            if not _NAME_CONTINUATION_LINE.fullmatch(continuation):
-                break
-            name_text += '\n' + continuation
-        if is_value_standing_alone_in(name_text, change.old or ''):
-            return True
-    return False
-
-
-def _route_required_check_renames(safe_changes: List[SafeChange], required_checks: List[str],
-                                  base_texts: Mapping[str, str]) -> Tuple[List[SafeChange], List[ChangeForAPerson]]:
-    """A change that renames a required check can't merge itself: the rule that requires the old name would wait forever."""
-    staying: List[SafeChange] = []
-    for_a_person: List[ChangeForAPerson] = []
-    for change in safe_changes:
-        is_a_runner_label_move = change.kind == 'replace-runner-label'
-        if is_a_runner_label_move and not _does_the_moved_job_name_hold_its_old_label(change, base_texts):
-            renames = []
-        else:
-            renames = renamed_required_checks(change, required_checks)
-        if not renames:
-            staying.append(change)
-            continue
-        key = 'required-check-rename:%s:%s' % (markers.clean_item_key_part(change.pin), markers.clean_item_key_part(change.new or ''))
-        patch_name = 'required-check-rename.patch'
-        renamed_lines = ['%s becomes %s' % (markdown_code(old), markdown_code(new)) for old, new in renames]
-        for_a_person.append(ChangeForAPerson(
-            key=key,
-            title='Rename the required check%s for %s' % ('s' if len(renames) > 1 else '', markdown_code(change.description)),
-            why='%s would rename a check that the base branch requires: %s. A pull request that renames it can never '
-                'satisfy the old name, so the bot does not open it.' % (markdown_code(change.description),
-                                                                         '; '.join(renamed_lines)),
-            steps=_required_check_rename_steps(renames, patch_name),
-            changes=[change],
-            patch_file=_patch_file_of(key)))
-    return staying, for_a_person
-
-
-def _required_check_rename_steps(renames: List[Tuple[str, str]], patch_name: str) -> List[str]:
-    replacements = ', and '.join('%s with %s' % (markdown_code(old), markdown_code(new)) for old, new in renames)
-    return [
-        'Save the patch below as `%s`. On a new branch from `main`, run `git apply %s` (if `main` moved, '
-        '`git apply -3 %s`), then commit, push and open a pull request.' % (patch_name, patch_name, patch_name),
-        'Right before merging, a repo admin replaces the required check%s in the `main` ruleset: %s. Until the change '
-        'is on `main`, other pull requests report only the old name%s.' % (
-            's' if len(renames) > 1 else '', replacements, 's' if len(renames) > 1 else ''),
-        "Another maintainer approves the pull request (its author can't), and it merges.",
-    ]
-
-
 def _drop_rejected(safe_changes: List[SafeChange], rejected: List[Mapping[str, Any]], reopen_rejected: bool,
                    notes: List[str]) -> List[SafeChange]:
     if reopen_rejected or not rejected:
         return safe_changes
-    rejected_by = {(item['pin'], item['new']): item['pull_request'] for item in rejected}
+    closed_in = {(item['pin'], item['new']): item['pull_request'] for item in rejected}
+    # The Apple label and the pair in shared.env work only together, so they stay or go as one.
+    has_something_new_for_xcode = any(change.family == XCODE_FAMILY and (change.pin, change.new) not in closed_in
+                                      for change in safe_changes)
     staying: List[SafeChange] = []
     for change in safe_changes:
-        number = rejected_by.get((change.pin, change.new))
-        if number is None:
+        number = closed_in.get((change.pin, change.new))
+        if number is None or (change.family == XCODE_FAMILY and has_something_new_for_xcode):
             staying.append(change)
             continue
         notes.append('Left out %s: a person closed #%d without merging it. Run the workflow with `reopen-rejected` to '
@@ -393,10 +249,10 @@ def _validate_safe_changes(base_texts: Mapping[str, str], safe_changes: List[Saf
     return None
 
 
-def _decide_action(plan: Plan, open_pull_request: Optional[Mapping[str, Any]]) -> str:
+def _decide_action(plan: Plan, open_pull_request: Optional[Mapping[str, Any]], reasons_to_wait: List[str]) -> str:
     person_commits = (open_pull_request or {}).get('person_commits') or []
     hit_problem = {problem.key for problem in plan.source_problems}.intersection(PROBLEMS_THAT_LEAVE_THE_PULL_REQUEST_ALONE)
-    if person_commits or hit_problem:
+    if person_commits or hit_problem or (open_pull_request and reasons_to_wait):
         return LEAVE_ALONE
     if plan.safe_changes:
         return OPEN_OR_UPDATE
@@ -424,32 +280,21 @@ def build_plan(latest_versions_dir: str, macos_runner_images_dir: str, repo_root
 
     open_pull_request = bump_state.get('open') if bump_state.get('status') == 'ok' else None
     branch_rules = _read_json_file(latest_versions_dir, 'branch-rules.json')
-    reason_for_everything = _reason_every_change_family_is_frozen(bump_state, branch_rules)
-    family_plans = _run_planners(plan, pinned, latest_versions_dir, macos_runner_images_dir, branch_rules, now)
+    family_plans = _run_planners(pinned, latest_versions_dir, macos_runner_images_dir, now)
     _collect_problems_and_things(plan, bump_state, branch_rules, family_plans)
 
-    states = {family: _freeze_state_of(family_plans[family], reason_for_everything) for family in CHANGE_FAMILIES}
+    plan.families = {family: _read_family_state(family_plans[family]) for family in CHANGE_FAMILIES}
     families_off = _find_families_that_are_off(pinned)
-    states.update({family: _FamilyState('off', reason) for family, reason in families_off.items()})
+    plan.families.update({family: {'state': 'off', 'reason': reason} for family, reason in families_off.items()})
     _note_what_is_off(plan, pinned, families_off)
     _add_once_by_key(plan.things_to_check, _report_jobs_that_ci_cannot_judge(pinned))
-    plan.families = {family: {'state': state.state, 'reason': state.reason} for family, state in states.items()}
 
-    safe_changes: List[SafeChange] = []
-    carried_pins_of_frozen_families: Dict[str, List[str]] = {}
-    for family in CHANGE_FAMILIES:
-        if states[family].is_frozen:
-            carried = _carry_forward(pinned, base_texts, family, open_pull_request, plan.notes)
-            safe_changes.extend(carried)
-            carried_pins_of_frozen_families[family] = [change.pin for change in carried]
-        else:
-            safe_changes.extend(family_plans[family].safe_changes)
+    reasons_to_wait = [reason for family_plan in family_plans.values() for reason in family_plan.deferred]
+    if plan.source_problems:
+        reasons_to_wait.insert(0, _describe_problems(plan.source_problems))
 
-    required_checks = (branch_rules.get('required_checks') or []) if branch_rules.get('status') == 'ok' else []
-    safe_changes, renames_for_a_person = _route_required_check_renames(safe_changes, required_checks, base_texts)
-    _add_once_by_key(plan.changes_for_a_person, renames_for_a_person)
+    safe_changes = [change for family in CHANGE_FAMILIES for change in family_plans[family].safe_changes]
     safe_changes = _drop_rejected(safe_changes, bump_state.get('rejected') or [], reopen_rejected, plan.notes)
-
     if safe_changes:
         validator_problem = _validate_safe_changes(base_texts, safe_changes)
         if validator_problem is not None:
@@ -458,35 +303,23 @@ def build_plan(latest_versions_dir: str, macos_runner_images_dir: str, repo_root
             safe_changes = []
     plan.safe_changes = safe_changes
 
-    pins_kept = {change.pin for change in plan.safe_changes}
-    for family, carried_pins in carried_pins_of_frozen_families.items():
-        kept_count = len([pin for pin in carried_pins if pin in pins_kept])
-        plan.notes.append(_frozen_note(family, states[family], open_pull_request, kept_count))
-
     plan.open_pull_request = open_pull_request['number'] if open_pull_request else None
-    plan.pull_request_action = _decide_action(plan, open_pull_request)
+    plan.pull_request_action = _decide_action(plan, open_pull_request, reasons_to_wait)
+    if open_pull_request and reasons_to_wait:
+        plan.notes.append('The open pull request #%d stays as it is tonight: %s.'
+                          % (plan.open_pull_request, '; '.join(reasons_to_wait)))
     _drop_the_failed_checks_item_when_the_bot_replaces_the_change(plan, open_pull_request)
     changes_that_fix_items = plan.safe_changes
     if plan.pull_request_action == LEAVE_ALONE and plan.safe_changes:
         _note_findings_not_pushed(plan)
-        changes_that_fix_items = _keep_changes_for_pins_the_open_pull_request_holds(
-            plan.safe_changes, open_pull_request, pinned)
+        changes_that_fix_items = _keep_changes_for_pins_the_open_pull_request_holds(plan.safe_changes, open_pull_request)
         plan.safe_changes = []
     plan.things_to_check = runner_labels.drop_items_that_the_planned_moves_fix(plan.things_to_check, changes_that_fix_items, pinned)
     return _finish(plan)
 
 
-def _reason_every_change_family_is_frozen(bump_state: Mapping[str, Any], branch_rules: Mapping[str, Any]) -> Optional[str]:
-    reasons = []
-    if bump_state.get('status') != 'ok':
-        reasons.append('the bot could not read its own pull requests')
-    if branch_rules.get('status') != 'ok':
-        reasons.append('the base branch rules could not be read')
-    return ' and '.join(reasons) if reasons else None
-
-
-def _run_planners(plan: Plan, pinned: PinnedVersions, latest_versions_dir: str, macos_runner_images_dir: str,
-                  branch_rules: Mapping[str, Any], now: datetime) -> Dict[str, FamilyPlan]:
+def _run_planners(pinned: PinnedVersions, latest_versions_dir: str, macos_runner_images_dir: str,
+                  now: datetime) -> Dict[str, FamilyPlan]:
     android_json = _read_json_file(latest_versions_dir, 'android.json')
     required_xcode = _read_json_file(latest_versions_dir, 'required-xcode.json')
     runner_images = _read_json_file(latest_versions_dir, 'runner-images.json')
@@ -495,7 +328,7 @@ def _run_planners(plan: Plan, pinned: PinnedVersions, latest_versions_dir: str, 
 
     family_plans = {
         ANDROID_FAMILY: android_levels.plan_android_changes(pinned, android_json),
-        XCODE_FAMILY: xcode_changes.plan_xcode_changes(pinned, required_xcode, listings, runner_images, branch_rules, now),
+        XCODE_FAMILY: xcode_changes.plan_xcode_changes(pinned, required_xcode, listings, runner_images, now),
     }
     if runner_images.get('status') == 'ok':
         rows = [RunnerImageRow.from_json(row) for row in runner_images.get('rows') or []]
@@ -528,7 +361,6 @@ def _collect_problems_and_things(plan: Plan, bump_state: Mapping[str, Any], bran
 
     things: List[ThingToCheck] = []
     for family_plan in family_plans.values():
-        _add_once_by_key(plan.changes_for_a_person, family_plan.changes_for_a_person)
         things.extend(family_plan.things_to_check)
         for note in family_plan.notes:
             if note not in plan.notes:
@@ -537,24 +369,11 @@ def _collect_problems_and_things(plan: Plan, bump_state: Mapping[str, Any], bran
     _add_once_by_key(plan.things_to_check, things)
 
 
-def _frozen_note(family: str, state: _FamilyState, open_pull_request: Optional[Mapping[str, Any]],
-                 carried_count: int) -> str:
-    if open_pull_request and carried_count:
-        return 'The %s changes are on hold tonight (%s); the open pull request keeps its %d %s change%s.' % (
-            family, state.reason, carried_count, family, '' if carried_count == 1 else 's')
-    if open_pull_request:
-        return 'The %s changes are on hold tonight (%s); the open pull request has no %s changes to keep.' % (
-            family, state.reason, family)
-    return 'The %s changes are on hold tonight (%s), and no pull request is open, so none were made.' % (
-        family, state.reason)
-
-
-def _keep_changes_for_pins_the_open_pull_request_holds(changes: List[SafeChange], open_pull_request: Optional[Mapping[str, Any]],
-                                                       pinned: PinnedVersions) -> List[SafeChange]:
-    # A held move still fixes its item while it applies to main, even when tonight's target is newer.
-    held_pins = {entry.get('pin') for entry in (open_pull_request or {}).get('change_list') or []
-                 if bump_pull_request.rebuild_change(pinned, entry) is not None}
-    return [change for change in changes if change.pin in held_pins]
+def _keep_changes_for_pins_the_open_pull_request_holds(changes: List[SafeChange],
+                                                       open_pull_request: Optional[Mapping[str, Any]]) -> List[SafeChange]:
+    """A held move fixes its item while main still has the value that it moves from, even if tonight's target is newer."""
+    held = {(entry.get('pin'), entry.get('old')) for entry in (open_pull_request or {}).get('change_list') or []}
+    return [change for change in changes if (change.pin, change.old) in held]
 
 
 def _note_findings_not_pushed(plan: Plan) -> None:
@@ -595,8 +414,6 @@ def write_plan_files(plan: Plan, repo_root: str, out_dir: str) -> Dict[str, str]
     _write_text(os.path.join(out_dir, 'title.txt'), plan.title)
     _write_text(os.path.join(out_dir, 'summary.md'),
                 pull_request_text.render_run_summary(plan, changes_patch=changes_patch, pull_request_body=body))
-    for change in plan.changes_for_a_person:
-        _write_text(os.path.join(out_dir, *change.patch_file.split('/')), patch_of(change.changes, base_texts))
     return {
         'has-source-problems': 'true' if plan.has_source_problems else 'false',
         'pull-request-action': plan.pull_request_action,

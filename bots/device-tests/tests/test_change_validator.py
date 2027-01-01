@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import unittest
-from typing import List
+from typing import Dict, List, Optional
 
 from newest_xcode_and_os import change_validator as validator
 from newest_xcode_and_os import line_editor as editor
+from newest_xcode_and_os.data_types import SafeChange
 from newest_xcode_and_os.markers import PIN_FILES
 from newest_xcode_and_os.runner_labels import make_runner_label_pin
 
@@ -149,6 +150,98 @@ class WithoutAnAppleJobThatCiJudgesTests(unittest.TestCase):
                 self.assertIn(reason, problems[-1])
 
 
+class AppleLabelMoveTests(unittest.TestCase):
+    PAIR_FOR_XCODE_28 = '11.0.102 with Xcode 28.0'
+
+    def problems_of_a_move(self, changes: List[SafeChange], base: Optional[Dict[str, str]] = None) -> List[str]:
+        base = base or repo_texts()
+        return validator.validate_changes(base, editor.apply_changes_to_texts(base, changes))
+
+    def texts_on_label(self, label: str) -> Dict[str, str]:
+        texts = repo_texts()
+        texts[DEVICE_TESTS] = texts[DEVICE_TESTS].replace('runs-on: xcode-27', 'runs-on: ' + label)
+        return texts
+
+    def test_both_labels_with_the_pair_of_the_new_xcode(self) -> None:
+        # Act
+        problems = self.problems_of_a_move([pair_change(self.PAIR_FOR_XCODE_28)] + label_changes('xcode-28'))
+
+        # Assert
+        self.assertEqual(problems, [])
+
+    def test_a_macos_label_moves_to_the_xcode_label_with_the_pair(self) -> None:
+        # Arrange
+        moves = [change('replace-runner-label', DEVICE_TESTS, line, 'macos-26', 'xcode-27') for line in (205, 278)]
+
+        # Act
+        problems = self.problems_of_a_move([pair_change()] + moves, self.texts_on_label('macos-26'))
+
+        # Assert
+        self.assertEqual(problems, [])
+
+    def test_the_labels_without_the_pair(self) -> None:
+        # Act
+        problems = self.problems_of_a_move(label_changes('xcode-28'))
+
+        # Assert
+        self.assertEqual(problems, ['.github/workflows/device-tests.yml line 1: the Apple jobs may move to xcode-28 only '
+                                    'together with the workload set and Xcode'])
+
+    def test_the_labels_with_a_pair_of_another_xcode_major(self) -> None:
+        for pair, xcode in (('11.0.101.2 with Xcode 27.3', '27.3'), ('11.0.102 with Xcode 29.0', '29.0')):
+            with self.subTest(xcode):
+                # Act
+                problems = self.problems_of_a_move([pair_change(pair)] + label_changes('xcode-28'))
+
+                # Assert
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn('the Apple jobs may not move to xcode-28 with Xcode ' + xcode, problems[0])
+
+    def test_one_apple_job_without_the_other(self) -> None:
+        for move in label_changes('xcode-28'):
+            with self.subTest(move.line):
+                # Act
+                problems = self.problems_of_a_move([pair_change(self.PAIR_FOR_XCODE_28), move])
+
+                # Assert
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn('all use one label', problems[0])
+
+    def test_a_label_that_is_not_a_newer_xcode_label(self) -> None:
+        for label in ('xcode-26', 'xcode-027', 'macos-28', 'xcode-28-arm64', 'ubuntu-26.04', 'xcode-latest'):
+            with self.subTest(label):
+                # Act
+                problems = self.problems_of_a_move([pair_change(self.PAIR_FOR_XCODE_28)] + label_changes(label))
+
+                # Assert
+                self.assertTrue(any('an Apple label may only move to a newer xcode-NN label' in problem
+                                    for problem in problems), problems)
+
+    def test_anything_else_on_an_apple_runs_on_line(self) -> None:
+        for line in ("        runs-on: 'xcode-28'", '        runs-on: xcode-28 # new', '          runs-on: xcode-28'):
+            with self.subTest(line):
+                # Arrange
+                lines = repo_texts()[DEVICE_TESTS].split('\n')
+                lines[204] = line
+
+                # Act
+                problems = problems_of_edited_text(DEVICE_TESTS, '\n'.join(lines))
+
+                # Assert
+                self.assertTrue(any('may change only its label' in problem for problem in problems), problems)
+
+    def test_the_labels_of_jobs_that_ci_does_not_judge(self) -> None:
+        # Arrange
+        base = repo_texts()
+        base[DEVICE_TESTS] = without_need(base[DEVICE_TESTS], 'device_tests_maccatalyst')
+
+        # Act
+        problems = self.problems_of_a_move(label_changes('xcode-28'), base)
+
+        # Assert
+        self.assertTrue(any('line 205: only the api-level line' in problem for problem in problems), problems)
+
+
 class RejectedEditsTests(unittest.TestCase):
     def assert_rejected(self, problems: List[str], fragment: str = '') -> None:
         self.assertTrue(problems, 'the edit was accepted')
@@ -281,11 +374,6 @@ class RejectedEditsTests(unittest.TestCase):
                                'DeviceTests_Xcode_Version=27')
         self.assert_rejected(problems_of_edited_text(SHARED_ENV, edited), 'Xcode')
 
-    def test_any_label_edit(self) -> None:
-        texts = repo_texts()
-        after = editor.apply_changes_to_texts(texts, label_changes('xcode-28'))
-        self.assert_rejected(validator.validate_file_change(DEVICE_TESTS, texts[DEVICE_TESTS], after[DEVICE_TESTS]))
-
     def test_a_file_outside_the_list(self) -> None:
         self.assert_rejected(validator.validate_file_change('.github/workflows/other.yml', 'a\n', 'b\n'), 'not one of the files')
 
@@ -324,11 +412,6 @@ class RejectedEditsTests(unittest.TestCase):
 
     def test_the_device_tests_aggregators_own_runs_on_cannot_move(self) -> None:
         self.assert_rejected(self.edit_line(419, '        runs-on: ubuntu-26.04'), 'api-level line')
-
-    def test_an_apple_label_cannot_move_through_the_runner_label_path(self) -> None:
-        for number in (205, 278):
-            with self.subTest(number):
-                self.assert_rejected(self.edit_line(number, '        runs-on: xcode-28'), 'api-level line')
 
     def test_a_comment_that_holds_a_label_cannot_move(self) -> None:
         lines = repo_texts()[DEVICE_TESTS].split('\n')

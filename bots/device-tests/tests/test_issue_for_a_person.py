@@ -36,15 +36,8 @@ def thing(key: str, text: str = 'Something to check.') -> Dict[str, str]:
     return {'key': key, 'text': text}
 
 
-def person_change(key: str = 'xcode-label:xcode-27:xcode-28') -> Dict[str, Any]:
-    return {'key': key, 'title': 'Move the Apple jobs from `xcode-27` to `xcode-28`', 'why': 'Needs Xcode 28.0.',
-            'steps': ['Save the patch.', 'Wait for CI.'], 'changes': [],
-            'patch_file': 'patches/%s.patch' % key.replace(':', '_')}
-
-
 def plan_of(**parts: Any) -> Dict[str, Any]:
-    plan = {'safe_changes': [], 'changes_for_a_person': [], 'things_to_check': [], 'source_problems': [],
-            'change_list_key': 'abcdef012345'}
+    plan = {'safe_changes': [], 'things_to_check': [], 'source_problems': [], 'change_list_key': 'abcdef012345'}
     plan.update(parts)
     return plan
 
@@ -57,13 +50,11 @@ def fake(candidates: List[Dict[str, Any]]) -> FakeRepoGitHub:
 
 class CollectItemsTests(unittest.TestCase):
     def test_plan_items_land_in_their_sections(self) -> None:
-        plan = plan_of(changes_for_a_person=[person_change()], things_to_check=[thing('runner-label-deprecated:macos-15')],
+        plan = plan_of(things_to_check=[thing('runner-label-deprecated:macos-15')],
                        source_problems=[{'key': 'source:android-system-images', 'source': 'android-system-images',
                                          'message': 'bad `xml`', 'family': 'android'}])
-        patches = {'patches/xcode-label_xcode-27_xcode-28.patch': 'diff --git a b\n'}
-        items = module.collect_items(plan, None, None, None, None, None, patches)
-        self.assertEqual([i.key for i in items.changes_for_a_person], ['xcode-label:xcode-27:xcode-28'])
-        self.assertEqual(items.changes_for_a_person[0].patch, 'diff --git a b\n')
+        items = module.collect_items(plan, None, None, None, None, None)
+        self.assertEqual(items.changes_for_a_person, [])
         self.assertEqual([item.key for item in items.things_to_check], ['runner-label-deprecated:macos-15'])
         self.assertIn("`bad 'xml'`", items.source_problems[0].text)
         self.assertTrue(items.reports_a_problem_that_turns_the_run_red())
@@ -79,7 +70,7 @@ class CollectItemsTests(unittest.TestCase):
     def test_unusable_token_turns_safe_changes_into_bump_not_opened(self) -> None:
         plan = plan_of(safe_changes=[{'file': '.github/workflows/shared.env', 'description': 'Xcode 27.2 -> 27.3'}])
         decision = {'token': {'usable': False, 'reason': 'missing-scope'}, 'things_to_check': []}
-        items = module.collect_items(plan, decision, None, None, None, None, {'changes.patch': 'PATCH'})
+        items = module.collect_items(plan, decision, None, None, None, None, 'PATCH')
         item = items.changes_for_a_person[0]
         self.assertEqual(item.key, 'bump-not-opened:abcdef012345')
         self.assertIn('lacks the `workflow` or `public_repo` scope', item.text)
@@ -93,7 +84,7 @@ class CollectItemsTests(unittest.TestCase):
     def test_a_malformed_token_turns_safe_changes_into_bump_not_opened_with_its_own_phrase(self) -> None:
         plan = plan_of(safe_changes=[{'file': '.github/workflows/shared.env', 'description': 'Xcode 27.2 -> 27.3'}])
         decision = {'token': {'usable': False, 'reason': 'malformed'}, 'things_to_check': []}
-        items = module.collect_items(plan, decision, None, None, None, None, {'changes.patch': 'PATCH'})
+        items = module.collect_items(plan, decision, None, None, None, None, 'PATCH')
         self.assertIn('has a line break, a space or another character no token has', items.changes_for_a_person[0].text)
 
     def test_usable_token_and_no_safe_changes_gives_no_bump_item(self) -> None:
@@ -179,11 +170,13 @@ class ReadPushErrorTests(unittest.TestCase):
 
 class RenderIssueBodyTests(unittest.TestCase):
     def items(self) -> module.Items:
-        plan = plan_of(changes_for_a_person=[person_change()], things_to_check=[thing('runner-label-deprecated:macos-15')],
+        plan = plan_of(safe_changes=[{'file': 'f', 'description': 'd'}],
+                       things_to_check=[thing('runner-label-deprecated:macos-15')],
                        source_problems=[{'key': 'source:branch-rules', 'source': 'branch-rules', 'message': 'boom',
                                          'family': 'x'}])
-        return module.collect_items(plan, None, None, None, {'plan-changes': {'result': 'failure'}}, None,
-                                    {'patches/xcode-label_xcode-27_xcode-28.patch': 'diff --git a/x b/x\n+line\n'})
+        decision = {'token': {'usable': False, 'reason': 'missing'}}
+        return module.collect_items(plan, decision, None, None, {'plan-changes': {'result': 'failure'}}, None,
+                                    'diff --git a/x b/x\n+line\n')
 
     def test_four_sections_in_order_with_markers_and_header(self) -> None:
         body = module.render_issue_body(self.items(), RUN_URL, NOW)
@@ -192,9 +185,10 @@ class RenderIssueBodyTests(unittest.TestCase):
         positions = [body.index('### %s ###' % name) for name in (
             'Changes a person must make', 'Things to check', 'Problems reading sources', 'Jobs that failed')]
         self.assertEqual(positions, sorted(positions))
-        self.assertEqual(read_item_keys(body), ['xcode-label:xcode-27:xcode-28', 'runner-label-deprecated:macos-15',
+        self.assertEqual(read_item_keys(body), ['bump-not-opened:abcdef012345', 'runner-label-deprecated:macos-15',
                                                 'source:branch-rules', 'failed-job:plan-changes'])
-        self.assertIn('1. Save the patch.\n2. Wait for CI.', body)
+        self.assertIn('1. Renew the token', body)
+        self.assertIn('\n2. Or apply the patch by hand', body)
         self.assertIn('<details><summary>Patch</summary>\n\n```diff\ndiff --git a/x b/x', body)
         self.assertIn('Nothing was changed from this source tonight.', body)
         self.assertIn('[log](%s)' % RUN_URL, body)
@@ -329,23 +323,6 @@ class SyncIssueTests(unittest.TestCase):
         self.assertEqual((result['action'], result['exit_code']), ('created', 1))
         self.assertEqual(read_item_keys(github.write_calls()[0].body['body']), ['token-unusable:malformed'])
 
-    def test_a_closed_issue_does_not_dismiss_a_pending_move_to_a_new_xcode_label_and_the_run_stays_green(self) -> None:
-        key = 'xcode-label:xcode-27:xcode-28'
-        closed = issue_entry(4, body_with(key), state='closed')
-        github = fake([closed])
-        items = module.collect_items(plan_of(changes_for_a_person=[person_change(key)]), None, None, None, None, None, {})
-        result = module.sync_issue(github, items, RUN_URL, NOW)
-        self.assertEqual((result['action'], result['number'], result['exit_code']), ('created', 77, 0))
-        self.assertEqual(read_item_keys(github.write_calls()[0].body['body']), [key])
-
-    def test_a_closed_issue_dismisses_a_label_that_cannot_host_both_because_it_holds_nothing_back(self) -> None:
-        key = 'xcode-label-cannot-host-both:xcode-27:xcode-28'
-        github = fake([issue_entry(4, body_with(key), state='closed')])
-        items = module.Items(things_to_check=[module.IssueItem(key, module.SECTION_THINGS_TO_CHECK, 'Both.')])
-        result = module.sync_issue(github, items, RUN_URL, NOW)
-        self.assertEqual((result['action'], result['exit_code']), ('none', 0))
-        self.assertEqual(github.write_calls(), [])
-
     def test_a_closed_issue_still_dismisses_a_token_that_only_expires_soon(self) -> None:
         closed = issue_entry(4, body_with('token-expires-soon:2026-12-01'), state='closed')
         items = module.Items(things_to_check=[
@@ -365,7 +342,7 @@ class SyncIssueTests(unittest.TestCase):
     def test_the_issue_says_which_items_come_back_while_their_problem_lasts(self) -> None:
         body = module.render_issue_body(module.Items(things_to_check=[
             module.IssueItem('a', module.SECTION_THINGS_TO_CHECK, 'A.')]), RUN_URL, NOW)
-        self.assertIn('a pending move to a new Xcode label come back while they last', body)
+        self.assertIn('Problems reading sources, failed jobs and an unusable token come back while they last.', body)
 
     def test_all_clear_resolves_and_closes_the_open_issue(self) -> None:
         github = fake([issue_entry(5, body_with('a'))])

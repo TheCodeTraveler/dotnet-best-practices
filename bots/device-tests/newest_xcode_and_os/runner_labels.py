@@ -46,7 +46,7 @@ NO_TARGET_REASON = ' The README lists no newer GA %s label that the bot can move
 UNMOVABLE_REASON = (' The bot moves only the runs-on line of a job whose failure always fails the required ' + REQUIRED_CHECK_NAME
                     + ' check; move %s yourself.')
 NOT_IN_TONIGHTS_PULL_REQUEST_REASON = (" The bot isn't moving the jobs to %s tonight: a person closed the bump pull request that held the move "
-                                       "(run the workflow with `reopen-rejected` to bring it back), or another item here holds it back.")
+                                       '(run the workflow with `reopen-rejected` to bring it back), or the open pull request is left alone.')
 
 
 def _table_cells(line: str) -> List[str]:
@@ -230,8 +230,14 @@ def build_runner_label_move(occurrence: RunnerLabelOccurrence, new: str) -> Safe
         description=describe_runner_label_move(occurrence.job_id, occurrence.label, new), source=RUNNER_IMAGES_README_SOURCE)
 
 
-def _is_a_ga_x64_row(row: RunnerImageRow) -> bool:
-    return not row.badges and '`' not in row.name and _ARM_ARCHITECTURE.search(row.arch) is None
+def is_a_ga_image(row: RunnerImageRow) -> bool:
+    """A preview or deprecated badge, or a name like `beta`, means that the image is never a target."""
+    return not row.badges and '`' not in row.name
+
+
+def describe_label_that_is_not_ga(label: str, row: RunnerImageRow, family: str) -> str:
+    words = ', '.join(markdown_code(badge) for badge in row.badges) if row.badges else markdown_code(row.name)
+    return NOT_GA_YET_NOTE % (markdown_code(label), words, family)
 
 
 def _read_label_number(label: str) -> Tuple[int, ...]:
@@ -243,7 +249,7 @@ def find_newest_move_target(rows: List[RunnerImageRow], family: str, duplicate_l
     duplicates = set(duplicate_labels)
     best: Optional[str] = None
     for row in rows:
-        if not _is_a_ga_x64_row(row):
+        if not is_a_ga_image(row) or _ARM_ARCHITECTURE.search(row.arch) is not None:
             continue
         for label in row.labels:
             parsed = parse_ubuntu_or_windows_label(label)
@@ -288,9 +294,8 @@ def _note_newer_labels_that_are_not_targets(plan: FamilyPlan, rows: List[RunnerI
                 newer.setdefault(label, row)
     for label in sorted(newer, key=_read_label_number):
         row = newer[label]
-        if row.badges or '`' in row.name:
-            words = ', '.join(markdown_code(badge) for badge in row.badges) if row.badges else markdown_code(row.name)
-            plan.notes.append(NOT_GA_YET_NOTE % (markdown_code(label), words, family))
+        if not is_a_ga_image(row):
+            plan.notes.append(describe_label_that_is_not_ga(label, row, family))
         elif _ARM_ARCHITECTURE.search(row.arch) is not None:
             plan.notes.append(ARM_IMAGE_NOTE % (markdown_code(label), markdown_code(row.arch), family))
 
@@ -358,8 +363,8 @@ def plan_runner_label_changes(pinned: PinnedVersions, rows: List[RunnerImageRow]
     pinned_xcode = pinned.runner_labels.get('xcode', [])
     for _, label in _readme_labels_above_every_pinned(rows, pinned_xcode, _XCODE_LABEL):
         plan.notes.append('The runner images README lists `%s`, newer than the xcode labels the workflow uses (%s). '
-                          'A person moves the Apple jobs to it; the bot prepares that change when a workload set needs '
-                          'its Xcode.' % (label, ', '.join(pinned_xcode)))
+                          'The bot moves the Apple jobs to it when a workload set needs its Xcode.'
+                          % (label, ', '.join(pinned_xcode)))
     return plan
 
 

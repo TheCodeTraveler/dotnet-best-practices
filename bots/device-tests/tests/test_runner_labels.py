@@ -326,7 +326,7 @@ class RunnerLabelItemTests(unittest.TestCase):
         self.assertEqual(self.texts_of(plan)['runner-label-deprecated:ubuntu-24.04'],
                          'The runner images README marks `ubuntu-24.04` (`Ubuntu 24.04`) as deprecated, and the workflow uses it. '
                          "The bot isn't moving the jobs to `ubuntu-26.04` tonight: a person closed the bump pull request that held the move "
-                         "(run the workflow with `reopen-rejected` to bring it back), or another item here holds it back.")
+                         "(run the workflow with `reopen-rejected` to bring it back), or the open pull request is left alone.")
 
     def test_a_deprecated_label_with_no_newer_ga_label_says_so(self):
         rows = [image_row for image_row in self.deprecated_ubuntu_24_rows() if 'ubuntu-26.04' not in image_row.labels]
@@ -345,7 +345,7 @@ class RunnerLabelItemTests(unittest.TestCase):
         rows = [image_row for image_row in self.rows if 'ubuntu-24.04' not in image_row.labels]
         text = self.texts_of(plan_runner_label_changes(pinned_versions(), rows))['runner-label-missing:ubuntu-24.04']
         self.assertTrue(text.startswith('The runner images README no longer lists `ubuntu-24.04`, which the workflow uses.'))
-        self.assertTrue(text.endswith('or another item here holds it back.'))
+        self.assertTrue(text.endswith('or the open pull request is left alone.'))
 
     def test_the_filter_drops_both_keys_when_every_use_moved(self):
         pinned = pinned_versions()
@@ -429,13 +429,13 @@ class PlanRunnerLabelOtherLabelsTests(unittest.TestCase):
         self.assertEqual(len(plan.notes), 1)
         self.assertIn('macos-27', plan.notes[0])
 
-    def test_a_newer_xcode_is_a_note_that_says_a_person_moves_the_jobs(self):
+    def test_a_newer_xcode_is_a_note_that_says_when_the_bot_moves_the_jobs(self):
         rows = self.rows + [row('Xcode 28', ['xcode-28'])]
         plan = plan_runner_label_changes(pinned_versions(), rows)
         self.assertEqual(keys_of(plan), [])
         self.assertEqual(len(plan.notes), 1)
         self.assertIn('xcode-28', plan.notes[0])
-        self.assertIn('A person moves the Apple jobs', plan.notes[0])
+        self.assertIn('The bot moves the Apple jobs to it when a workload set needs its Xcode.', plan.notes[0])
 
     def test_readme_text_appears_only_inside_code_spans(self):
         hostile_name = 'macOS 26 @everyone <script>x</script>'

@@ -230,6 +230,12 @@ def _read_apple_label(lines: List[str], apple_jobs: List[str]) -> Optional[Apple
     return AppleLabel(label=labels[0], occurrences=occurrences)
 
 
+def read_apple_label(device_tests_text: str) -> Optional[AppleLabel]:
+    """None when the bot leaves the Xcode and the workload set alone."""
+    lines = split_into_lines(device_tests_text)
+    return _read_apple_label(lines, read_device_test_jobs(lines).list_apple_jobs_to_update())
+
+
 def parse_ubuntu_or_windows_label(label: str) -> Optional[UbuntuOrWindowsLabel]:
     for family, pattern in (('ubuntu', _UBUNTU_LABEL), ('windows', _WINDOWS_LABEL)):
         match = pattern.fullmatch(label)
