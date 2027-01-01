@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import difflib
 import os
 import shutil
 import subprocess
@@ -47,15 +46,9 @@ def label_changes(new: str) -> List[SafeChange]:
 
 
 def changed_line_numbers(before: str, after: str) -> List[int]:
-    """An insert reports the line before it, because an insert has no line of its own in the before text."""
-    matcher = difflib.SequenceMatcher(None, before.split('\n'), after.split('\n'), autojunk=False)
-    numbers: List[int] = []
-    for tag, start, end, _, _ in matcher.get_opcodes():
-        if tag == 'insert':
-            numbers.append(start)
-        elif tag != 'equal':
-            numbers.extend(range(start + 1, end + 1))
-    return numbers
+    before_lines, after_lines = before.split('\n'), after.split('\n')
+    assert len(before_lines) == len(after_lines), 'the edit added or deleted a line'
+    return [number for number, (old, new) in enumerate(zip(before_lines, after_lines), start=1) if old != new]
 
 
 def git_is_available() -> bool:
@@ -197,6 +190,12 @@ class EachKindChangesOnlyTheIntendedLinesTests(unittest.TestCase):
         after = editor.apply_changes(texts[DEVICE_TESTS], [api_level_change('36.1', '36.2', 70)])
         self.assertEqual(changed_line_numbers(texts[DEVICE_TESTS], after), [70])
         self.assertEqual(after.split('\n')[69], " " * 20 + "-   api-level: '36.2'")
+
+    def test_a_line_that_holds_the_planned_level_not_at_all_or_twice_is_a_bug(self) -> None:
+        for line in ("-   api-level: '36.1'\n", "-   api-level: '37.2' # was api-level: '37.2'\n"):
+            with self.subTest(line):
+                with self.assertRaisesRegex(ValueError, 'expected the API level 37.2 once'):
+                    editor.apply_changes(line, [api_level_change('37.2', '37.3', 1)])
 
     def test_runner_label_on_both_apple_lines_leaves_windows_alone(self) -> None:
         texts = repo_texts()

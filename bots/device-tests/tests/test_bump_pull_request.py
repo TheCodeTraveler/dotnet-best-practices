@@ -312,6 +312,10 @@ class RebuildChangeTests(unittest.TestCase):
     def test_none_for_another_android_pin(self) -> None:
         self.assertIsNone(module.rebuild_change(self.pinned, change('another-android-pin', '37.3', '37.2')))
 
+    def test_none_for_an_android_level_in_another_file(self) -> None:
+        listed = change(ANDROID_PIN, '37.3', '37.2', file='.github/workflows/shared.env')
+        self.assertIsNone(module.rebuild_change(self.pinned, listed))
+
     def pair_change(self, key: str = 'DeviceTests_WorkloadSet_Version', new: str = '11.0.101.2 with Xcode 27.3',
                     old: str = '11.0.101.1 with Xcode 27.2') -> Dict[str, Any]:
         return change('env:' + key, new, old, 'set-workload-set-and-xcode', 'xcode', '.github/workflows/shared.env')

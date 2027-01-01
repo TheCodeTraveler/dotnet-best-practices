@@ -13,7 +13,7 @@ from .version_numbers import AndroidLevel, parse_android_level
 # The index that cmdline-tools 20.0 reads, which is the version the emulator action installs; -5 is unreadable to 20.0 and
 # -1/-2 stopped at API 34.
 SYSTEM_IMAGES_URL = 'https://dl.google.com/android/repository/sys-img/google_apis/sys-img2-4.xml'
-# The emulator action also installs platforms;android-<level>, so a level without that package can't boot.
+# The emulator action also installs platforms;android-<level>, with the same text as in the image, so 38 doesn't stand for 38.0.
 PLATFORMS_URL = 'https://dl.google.com/android/repository/repository2-3.xml'
 
 FAMILY = 'android'
@@ -80,11 +80,9 @@ def parse_platforms(data: bytes) -> Set[str]:
 
 
 def read_android_index(downloader: Any) -> Dict[str, Any]:
-    released = parse_system_images(downloader.get(SYSTEM_IMAGES_URL, max_bytes=_INDEX_SIZE_LIMIT_IN_BYTES))
-    platforms = {parse_android_level(text) for text in
-                 parse_platforms(downloader.get(PLATFORMS_URL, max_bytes=_INDEX_SIZE_LIMIT_IN_BYTES))}
-    return {'status': 'ok', 'released': sorted(released),
-            'with_platform': sorted(text for text in released if parse_android_level(text) in platforms)}
+    images = parse_system_images(downloader.get(SYSTEM_IMAGES_URL, max_bytes=_INDEX_SIZE_LIMIT_IN_BYTES))
+    platforms = parse_platforms(downloader.get(PLATFORMS_URL, max_bytes=_INDEX_SIZE_LIMIT_IN_BYTES))
+    return {'status': 'ok', 'images': sorted(images), 'platforms': sorted(platforms)}
 
 
 def _newest(level_texts: Iterable[str]) -> Optional[AndroidLevel]:
@@ -110,16 +108,19 @@ def plan_android_changes(pinned: PinnedVersions, android_json: Dict[str, Any]) -
         return plan
     if android_json.get('status') != 'ok':
         return _plan_with_problem(str(android_json.get('error') or 'the Android system image index could not be read'))
-    newest_released = _newest(android_json['released'])
-    if newest_released is None:
+    images, platforms = set(android_json['images']), set(android_json['platforms'])
+    newest_image = _newest(images)
+    if newest_image is None:
         return _plan_with_problem('the index lists no released Android system image')
-    if newest_released < entry.level:
+    if newest_image < entry.level:
         return _plan_with_problem(
             'the index looks truncated or frozen: its newest released image is %s but the device tests already use %s'
-            % (newest_released.text, entry.level.text))
-    target = _newest(android_json['with_platform'])
+            % (newest_image.text, entry.level.text))
+    target = _newest(images & platforms)
+    newest_released = _newest(images | platforms)
     if newest_released > entry.level and (target is None or newest_released > target):
-        plan.notes.append('Android %s waits for its platforms package.' % newest_released.text)
+        missing = 'platforms package' if newest_released.text in images else '`google_apis` image for x86_64'
+        plan.notes.append('Android %s waits for its %s.' % (newest_released.text, missing))
     if target is not None and target > entry.level:
         plan.safe_changes.append(SafeChange(
             family=FAMILY, kind='replace-api-level', file=DEVICE_TESTS_FILE, line=entry.line, old=entry.level.text,

@@ -30,15 +30,15 @@ def pinned_versions(newest: Optional[str], line: int = 79) -> PinnedVersions:
         apple_label=AppleLabel(label='xcode-27', occurrences=[]), runner_labels={})
 
 
-def android_json(released: Iterable[str], with_platform: Optional[Iterable[str]] = None) -> Dict[str, Any]:
-    released = sorted(released)
-    return {'status': 'ok', 'released': released,
-            'with_platform': released if with_platform is None else sorted(with_platform)}
+def android_json(levels: Iterable[str], without_platform: Iterable[str] = (), without_image: Iterable[str] = ()) -> Dict[str, Any]:
+    return {'status': 'ok', 'images': sorted(set(levels) - set(without_image)),
+            'platforms': sorted(set(levels) - set(without_platform))}
 
 
-def plan_with(*new_levels: str, newest: str = '37.2', without_platform: Iterable[str] = ()) -> FamilyPlan:
-    released = TODAY_RELEASED | set(new_levels)
-    return plan_android_changes(pinned_versions(newest), android_json(released, released - set(without_platform)))
+def plan_with(*new_levels: str, newest: str = '37.2', without_platform: Iterable[str] = (),
+              without_image: Iterable[str] = ()) -> FamilyPlan:
+    return plan_android_changes(
+        pinned_versions(newest), android_json(TODAY_RELEASED | set(new_levels), without_platform, without_image))
 
 
 def move(old: str, new: str, line: int = 79) -> SafeChange:
@@ -133,8 +133,9 @@ class ParsingTests(unittest.TestCase):
 
         # Assert
         self.assertEqual(data['status'], 'ok')
-        self.assertEqual(data['released'], sorted(parse_system_images(fixture(SYSTEM_IMAGES_FIXTURE))))
-        self.assertEqual(data['with_platform'], data['released'])
+        self.assertEqual(data['images'], sorted(parse_system_images(fixture(SYSTEM_IMAGES_FIXTURE))))
+        self.assertEqual(data['platforms'], sorted(parse_platforms(fixture(PLATFORMS_FIXTURE))))
+        self.assertLessEqual(set(data['images']), set(data['platforms']))
         self.assertEqual(downloader.urls_requested(), [SYSTEM_IMAGES_URL, PLATFORMS_URL])
         json.dumps(data)
 
@@ -175,15 +176,41 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(plan.safe_changes, [move('37.2', '37.3')])
         self.assertEqual(plan.notes, ['Android 38.0 waits for its platforms package.'])
 
+    def test_a_level_without_its_image_waits_and_says_so(self) -> None:
+        # Act
+        plan = plan_with('37.3', '38.0', without_image=['38.0'])
+
+        # Assert
+        self.assertEqual(plan.safe_changes, [move('37.2', '37.3')])
+        self.assertEqual(plan.notes, ['Android 38.0 waits for its `google_apis` image for x86_64.'])
+        self.assertEqual(plan.source_problems, [])
+
     def test_a_level_below_the_newest_entry_is_never_mentioned(self) -> None:
-        plan = plan_with('37.1', without_platform=['37.1'])
-        self.assertEqual((plan.safe_changes, plan.notes), ([], []))
+        for missing in ({'without_platform': ['37.1']}, {'without_image': ['37.1']}):
+            with self.subTest(missing):
+                plan = plan_with('37.1', **missing)
+                self.assertEqual((plan.safe_changes, plan.notes), ([], []))
+
+    def test_a_missing_platforms_package_of_the_level_in_use_is_not_mentioned(self) -> None:
+        plan = plan_with(without_platform=['37.2'])
+        self.assertEqual((plan.safe_changes, plan.notes, plan.source_problems), ([], [], []))
+
+    def test_a_platform_package_with_another_spelling_of_the_level_is_not_its_package(self) -> None:
+        # Arrange
+        data = {'status': 'ok', 'images': ['37.2', '38'], 'platforms': ['37.2', '38.0']}
+
+        # Act
+        plan = plan_android_changes(pinned_versions('37.2'), data)
+
+        # Assert
+        self.assertEqual(plan.safe_changes, [])
+        self.assertEqual(len(plan.notes), 1)
 
     def test_one_level_spelled_two_ways_gives_the_dotted_text_whatever_the_order(self) -> None:
-        for released in (['37.2', '38', '38.0'], ['38.0', '38', '37.2']):
-            with self.subTest(released):
+        for levels in (['37.2', '38', '38.0'], ['38.0', '38', '37.2']):
+            with self.subTest(levels):
                 # Arrange
-                data = {'status': 'ok', 'released': released, 'with_platform': released}
+                data = {'status': 'ok', 'images': levels, 'platforms': levels}
 
                 # Act
                 plan = plan_android_changes(pinned_versions('37.2'), data)
@@ -255,6 +282,7 @@ class FromTheIndexToTheChangeTests(unittest.TestCase):
 
         # Assert
         self.assertEqual((plan.safe_changes, plan.source_problems), ([], []))
+        self.assertEqual(plan.notes, ['Android 38.0 waits for its `google_apis` image for x86_64.'])
 
     def test_a_level_without_a_platform_package_waits(self) -> None:
         # Arrange

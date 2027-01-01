@@ -330,6 +330,13 @@ class ErrorTests(unittest.TestCase):
             with self.subTest(new):
                 self.assert_unreadable('one api-level', device_tests=replaced_once(repo_texts()[0], old, new))
 
+    def test_a_second_or_an_empty_include_list_is_unreadable(self) -> None:
+        for extra, fragment in (('                include:\n                    -   api-level: \'39\'\n', 'found 2'),
+                                ('                other:\n', 'no entries')):
+            with self.subTest(fragment):
+                device_tests = replaced_once(repo_texts()[0], '                include:\n', '                include:\n' + extra)
+                self.assert_unreadable(fragment, device_tests=device_tests)
+
     def test_a_dash_alone_on_its_line_is_unreadable(self) -> None:
         device_tests = replaced_once(repo_texts()[0], "-   api-level: '29'\n", "-\n                        api-level: '39'\n")
         self.assert_unreadable('must start with', device_tests=device_tests)
