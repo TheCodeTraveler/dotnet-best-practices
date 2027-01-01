@@ -6,6 +6,8 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+    # The device test runner and its tool, from the device-tests layer. An update of the layer moves their versions.
+    exclude-paths: [ "tests/DeviceTests/DeviceTests.*/**", "tests/DeviceTests/.config/**" ]
     # One pull request, because the versions are on neighboring lines, and separate pull requests conflict there.
     groups:
       minor-and-patch:

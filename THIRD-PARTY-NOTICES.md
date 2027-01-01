@@ -13,10 +13,13 @@ Adapted files:
 * The MSBuild files under `layers/library/eng/` and `layers/maui/eng/`, and the 16 KB page check in `layers/maui/eng/`
 * The templates and workflows under `layers/github/.github/`
 * The rule files: `AGENTS.md`, `CONTRIBUTING.md` and the instruction files under `layers/`
+* The device tests in `layers/device-tests/`: the test runner and helpers, the scripts in `eng/devices/` and the workflow
+
+Much of the device test runner, its helpers and scripts comes from [.NET MAUI](https://github.com/dotnet/maui), by way of the .NET MAUI Community Toolkit. The copied files say where they come from, and the folders that hold them have a copy of its license, `LICENSE-dotnet-maui.txt`.
 
 Thank you to everyone who has contributed to those projects.
 
-Both are under this license:
+All three are under this license:
 
 ```text
 The MIT License (MIT)
