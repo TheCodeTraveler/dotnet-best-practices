@@ -94,7 +94,7 @@ function Test-Run {
     # Not "if ($ExitCodes)": PowerShell takes an array that holds only 0 for false.
     $wrongCode = $null -eq $ExitCodes ? ($exitCode -in 0, 1) : ($exitCode -notin $ExitCodes)
     if ($wrongCode) { $problems += "exit code $exitCode, expected $($null -eq $ExitCodes ? 'not 0 or 1' : ($ExitCodes -join ' or '))" }
-    # Good runs include a build, which has no time limit of its own.
+    # Only broken runs are timed, because the others may build first.
     if ($isBroken -and $clock.Elapsed.TotalMinutes -ge 10) { $problems += 'took 10 minutes or more' }
 
     $output = Get-Content $log -Raw
