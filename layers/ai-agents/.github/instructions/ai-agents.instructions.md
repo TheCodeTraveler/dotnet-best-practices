@@ -59,6 +59,36 @@ Before you trust or push a commit that a note names, check that it exists and is
 
 Why: reviewed commits were lost to a new clone while the note still said "ready".
 
+## Models and cost
+
+### Name the model and the effort for every agent you start
+<!-- since 2026-12-31 -->
+
+When you start a subagent or a workflow agent, name its model and its effort level. Pick the cheapest model that does the step well:
+
+| Model | Use it for | Effort |
+|---|---|---|
+| The most capable | The main session, when the user picks it. As an agent: only the hardest step, when the next one fell short or a wrong answer is costly and hard to undo | high |
+| The next one | Planning, design, judgment, and the review of all work by cheaper models | high |
+| A mid-size one | Writing code and research, always followed by a review | high for code, medium for research and for applying written findings |
+| The smallest | Commands that need no thought | low |
+
+Why: in Claude Code, an agent without a model [runs on the main session's model](https://code.claude.com/docs/en/sub-agents), which can be the most expensive one. An agent on another model doesn't get the session's effort level, and that model's [default](https://code.claude.com/docs/en/model-config) is too low for a review. Other tools have their own defaults, so check them.
+
+### Keep bulk work out of an expensive main session
+<!-- since 2026-12-31 -->
+
+When the main session runs on the most capable model, it plans, decides, judges the raw evidence and reports. Reading in bulk, digging through logs, long edits and drafts go to agents on cheaper models, started with a brief and file paths. Raw output stays on disk. Don't fork the session for such work.
+
+Why: what that session writes and everything new it reads is billed at [its model's price](https://platform.claude.com/docs/en/about-claude/pricing), and a fork runs on the same model.
+
+### Don't change the model in the middle of a task
+<!-- since 2026-12-31 -->
+
+Change a long session's model right after it was compacted, or start a new session. Changing the effort level is fine at any time. Never spend paid extra usage without the user's agreement.
+
+Why: each model has [its own cache](https://code.claude.com/docs/en/prompt-caching), so the first turn after a change reads the whole conversation again at full price. The effort level keeps the cache.
+
 ## Waiting and CI
 
 ### Let a script wait
@@ -66,7 +96,7 @@ Why: reviewed commits were lost to a new clone while the note still said "ready"
 
 When a script can do the waiting, let it. Don't wake an agent only to look whether something has finished.
 
-Why: an agent that waits does nothing useful.
+Why: an agent that waits does nothing useful, and a wake-up after its cache has expired reads its whole conversation again at full price. In Claude Code that is after [5 minutes for an agent and 1 hour for the main session](https://code.claude.com/docs/en/prompt-caching).
 
 ### Use each CI job as it finishes
 <!-- since 2026-12-05 -->
