@@ -24,7 +24,7 @@ PULL_REQUEST_JOB_NAME = 'Open or update the bump pull request, then turn on auto
 _ITEM_KEY = re.compile(r'[a-z0-9][a-z0-9._:+_-]*', re.ASCII)
 _ITEM_MARKER_IN_BODY = re.compile(re.escape('<!-- ' + MARKER_PREFIX + ':item=') + r'(\S+?) -->')
 _CHANGES_MARKER_IN_BODY = re.compile(re.escape('<!-- ' + MARKER_PREFIX + ':changes=') + r'(.*?) -->', re.DOTALL)
-_CHANGE_LIST_FIELDS = ('family', 'kind', 'file', 'pin', 'old', 'new', 'inserted_lines')
+_CHANGE_LIST_FIELDS = ('family', 'kind', 'file', 'pin', 'old', 'new')
 
 
 _KEY_CHARACTERS_TO_REPLACE = re.compile(r'[^a-z0-9._:+-]+')
@@ -62,16 +62,10 @@ def _change_as_dict(change: Any) -> Dict[str, Any]:
     entry: Dict[str, Any] = {}
     for name in _CHANGE_LIST_FIELDS:
         value = source.get(name)
-        if name == 'inserted_lines':
-            lines = [] if value is None else list(value)
-            if not all(isinstance(line, str) for line in lines):
-                raise ValueError('inserted_lines must be strings')
-            entry[name] = lines
-        else:
-            value = '' if value is None else value
-            if not isinstance(value, str):
-                raise ValueError('%s must be a string, got %r' % (name, value))
-            entry[name] = value
+        value = '' if value is None else value
+        if not isinstance(value, str):
+            raise ValueError('%s must be a string, got %r' % (name, value))
+        entry[name] = value
     return entry
 
 
@@ -95,8 +89,6 @@ def read_change_list(body: Optional[str]) -> Optional[List[Dict[str, Any]]]:
     except ValueError:
         return None
     if not isinstance(parsed, list) or not all(isinstance(entry, dict) for entry in parsed):
-        return None
-    if not all(isinstance(entry.get('inserted_lines') or [], list) for entry in parsed):
         return None
     try:
         return [_change_as_dict(entry) for entry in parsed]

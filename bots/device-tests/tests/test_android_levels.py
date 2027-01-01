@@ -1,575 +1,280 @@
 from __future__ import annotations
 
+import json
 import unittest
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, Optional
 
 from newest_xcode_and_os import android_levels
 from newest_xcode_and_os.android_levels import (
-    PLATFORMS_URL, SYSTEM_IMAGES_URL, parse_platforms, parse_system_images, plan_android_changes, read_android_index,
-    stable_levels)
-from newest_xcode_and_os.data_types import (
-    AndroidLeg, AppleLabel, FamilyPlan, PinnedVersions, SafeChange)
+    ANDROID_PIN, PLATFORMS_URL, SYSTEM_IMAGES_URL, parse_platforms, parse_system_images, plan_android_changes,
+    read_android_index)
+from newest_xcode_and_os.data_types import AndroidEntry, AppleLabel, FamilyPlan, PinnedVersions, SafeChange
 from newest_xcode_and_os.errors import AndroidIndexFormatError
-from newest_xcode_and_os.version_numbers import AndroidLevel, parse_android_level
+from newest_xcode_and_os.pinned_versions import read_pinned_versions_from_texts
+from newest_xcode_and_os.version_numbers import parse_android_level
 
-from .helpers import FakeDownloader, fixture, system_image_entry
+from .helpers import (FakeDownloader, fixture, platform_entry, platforms_index, system_image_entry, system_images_index)
 
 DEVICE_TESTS = '.github/workflows/device-tests.yml'
-FOUR_KB = 'google_apis'
-SIXTEEN_KB = 'google_apis_ps16k'
-DASH_PREFIX = ' ' * 20 + '-   '
-CONTINUATION_PREFIX = ' ' * 24
+SYSTEM_IMAGES_FIXTURE = 'android/google_apis-sys-img2-4-2026-12-18.xml'
+PLATFORMS_FIXTURE = 'android/repository2-3-2026-12-18.xml'
 
-# Levels of Google's index on 2026-11-21, as the worked cases of DESIGN 4.2 list them.
-TODAY_RELEASED_FOUR_KB = {'21', '22', '23', '24', '25', '26', '28', '29', '30', '31', '32', '33', '34', '35', '36',
-                          '36.1', '37.0'}
-TODAY_RELEASED_SIXTEEN_KB = {'35', '36', '36.1', '37.0', '37.1', '37.2'}
+# Levels of Google's index on 2026-12-18. 37.1 is missing: Google has only a 16 KB image of it.
+TODAY_RELEASED = {'35', '36', '36.1', '37.0', '37.2'}
 
 
-def level(text: str) -> AndroidLevel:
-    return parse_android_level(text)
-
-
-def leg(text: str, target: str, api_level_line: int, entry_end: Optional[int] = None) -> AndroidLeg:
-    return AndroidLeg(level=level(text), target=target, api_level_line=api_level_line,
-                      entry_start=api_level_line, entry_end=entry_end or api_level_line,
-                      leading_comment_start=api_level_line)
-
-
-LEGS_TODAY_AT_FIXTURE_LINES = [
-    leg('27', 'default', 51, 52), leg('28', FOUR_KB, 60, 61), leg('29', FOUR_KB, 62), leg('30', FOUR_KB, 63),
-    leg('32', FOUR_KB, 65), leg('33', FOUR_KB, 66), leg('34', FOUR_KB, 67), leg('35', FOUR_KB, 68),
-    leg('36.1', FOUR_KB, 70), leg('37.0', FOUR_KB, 75, 76), leg('37.2', SIXTEEN_KB, 79, 81),
-]
-AFTER_38_0_FOUR_KB_MERGED = LEGS_TODAY_AT_FIXTURE_LINES + [leg('38.0', FOUR_KB, 82)]
-AFTER_38_1_SIXTEEN_KB_MERGED = AFTER_38_0_FOUR_KB_MERGED + [leg('38.1', SIXTEEN_KB, 83, 84)]
-AFTER_38_0_SIXTEEN_KB_MERGED = LEGS_TODAY_AT_FIXTURE_LINES + [leg('38.0', SIXTEEN_KB, 82, 83)]
-
-
-def pinned_versions(legs: List[AndroidLeg]) -> PinnedVersions:
+def pinned_versions(newest: Optional[str], line: int = 79) -> PinnedVersions:
+    entry = None if newest is None else AndroidEntry(parse_android_level(newest), line)
     return PinnedVersions(
-        shared_env={}, missing_jobs=[], not_judged_jobs={}, android_legs=list(legs),
-        apple_label=AppleLabel(label='xcode-27', occurrences=[]), runner_labels={}, android_include_line=49,
-        android_dash_prefix=DASH_PREFIX)
+        shared_env={}, missing_jobs=[], not_judged_jobs={}, newest_android_entry=entry,
+        apple_label=AppleLabel(label='xcode-27', occurrences=[]), runner_labels={})
 
 
-def android_json(released_four_kb: Iterable[str], released_sixteen_kb: Iterable[str],
-                 four_kb_with_platform: Optional[Iterable[str]] = None,
-                 sixteen_kb_with_platform: Optional[Iterable[str]] = None) -> Dict[str, Any]:
-    released_four_kb, released_sixteen_kb = sorted(released_four_kb), sorted(released_sixteen_kb)
-    return {
-        'status': 'ok',
-        'stable': {FOUR_KB: released_four_kb, SIXTEEN_KB: released_sixteen_kb},
-        'with_platform': {
-            FOUR_KB: sorted(four_kb_with_platform) if four_kb_with_platform is not None else released_four_kb,
-            SIXTEEN_KB: sorted(sixteen_kb_with_platform) if sixteen_kb_with_platform is not None
-            else released_sixteen_kb},
-    }
+def android_json(released: Iterable[str], with_platform: Optional[Iterable[str]] = None) -> Dict[str, Any]:
+    released = sorted(released)
+    return {'status': 'ok', 'released': released,
+            'with_platform': released if with_platform is None else sorted(with_platform)}
 
 
-def plan_with(legs: List[AndroidLeg], extra_four_kb: Iterable[str] = (), extra_sixteen_kb: Iterable[str] = (),
-              removed_four_kb: Iterable[str] = ()) -> FamilyPlan:
-    four_kb = (TODAY_RELEASED_FOUR_KB - set(removed_four_kb)) | set(extra_four_kb)
-    sixteen_kb = TODAY_RELEASED_SIXTEEN_KB | set(extra_sixteen_kb)
-    return plan_android_changes(pinned_versions(legs), android_json(four_kb, sixteen_kb))
+def plan_with(*new_levels: str, newest: str = '37.2', without_platform: Iterable[str] = ()) -> FamilyPlan:
+    released = TODAY_RELEASED | set(new_levels)
+    return plan_android_changes(pinned_versions(newest), android_json(released, released - set(without_platform)))
 
 
-def replacement(old: str, new: str, line: int, target: str) -> SafeChange:
-    page_size = '4 KB' if target == FOUR_KB else '16 KB'
-    major = level(old).major
-    return SafeChange(
-        family='android', kind='replace-api-level', file=DEVICE_TESTS, line=line, old=old, new=new, inserted_lines=[],
-        pin='android-leg:%s:%d' % (target, major),
-        description='Move the %s Android leg from API %s to %s' % (page_size, old, new),
-        source='android-system-images')
+def move(old: str, new: str, line: int = 79) -> SafeChange:
+    return SafeChange(family='android', kind='replace-api-level', file=DEVICE_TESTS, line=line, old=old, new=new,
+                      pin=ANDROID_PIN, description='Move the newest Android from API %s to %s' % (old, new),
+                      source='android-system-images')
 
 
-def insertion(new: str, after_line: int, target: str) -> SafeChange:
-    page_size = '4 KB' if target == FOUR_KB else '16 KB'
-    lines = [DASH_PREFIX + "api-level: '%s'" % new]
-    if target == SIXTEEN_KB:
-        lines.append(CONTINUATION_PREFIX + 'target: google_apis_ps16k')
-    return SafeChange(
-        family='android', kind='insert-android-leg', file=DEVICE_TESTS, line=after_line, old=None, new=new,
-        inserted_lines=lines, pin='android-leg:%s:%d' % (target, level(new).major),
-        description='Add a %s Android leg for API %s' % (page_size, new), source='android-system-images')
-
-
-def removal(old: str, line: int, four_kb_level: str) -> SafeChange:
-    return SafeChange(
-        family='android', kind='remove-android-leg', file=DEVICE_TESTS, line=line, old=old, new='removed',
-        inserted_lines=[], pin='android-leg:%s:%d' % (SIXTEEN_KB, level(old).major),
-        description='Remove the 16 KB Android %s leg: Android %s now ships a 4 KB image, which the 4 KB leg runs'
-                    % (old, four_kb_level),
-        source='android-system-images')
-
-
-def item_keys(plan: FamilyPlan) -> List[str]:
-    return [thing.key for thing in plan.things_to_check]
+def read_index(system_images: bytes, platforms: bytes) -> Dict[str, Any]:
+    return read_android_index(FakeDownloader({SYSTEM_IMAGES_URL: system_images, PLATFORMS_URL: platforms}))
 
 
 class ParsingTests(unittest.TestCase):
-    def test_todays_index_gives_the_newest_released_levels(self) -> None:
-        images = parse_system_images(fixture('android/google_apis-sys-img2-4.xml'))
-        four_kb, sixteen_kb = stable_levels(images, FOUR_KB), stable_levels(images, SIXTEEN_KB)
-        self.assertEqual(max(level(text) for text in four_kb).text, '37.0')
-        self.assertEqual(max(level(text) for text in sixteen_kb).text, '37.2')
-        self.assertEqual(four_kb, TODAY_RELEASED_FOUR_KB)
-        self.assertEqual(sixteen_kb, TODAY_RELEASED_SIXTEEN_KB)
-
-    def test_ext_canary_and_beta_images_are_left_out(self) -> None:
-        images = parse_system_images(fixture('android/google_apis-sys-img2-4.xml'))
-        paths = {image.path for image in images}
-        for path in paths:
-            self.assertNotIn('ext', path)
-            self.assertNotIn('canary', path.lower())
-            self.assertNotIn('beta', path)
-        self.assertNotIn('37.2-beta3', ' '.join(image.level_text for image in images))
-        self.assertTrue(all(image.abi == 'x86_64' for image in images))
-
-    def test_the_older_03_index_root_parses_too(self) -> None:
-        images = parse_system_images(fixture('android/google_apis-sys-img2-3.xml'))
-        self.assertIn('37.0', stable_levels(images, FOUR_KB))
-
-    def test_the_2025_01_03_capture_parses(self) -> None:
-        images = parse_system_images(fixture('android/google_apis-sys-img2-3-2025-01-03.xml'))
-        four_kb = stable_levels(images, FOUR_KB)
-        self.assertTrue(four_kb)
-        self.assertNotIn('37.0', four_kb)
-        self.assertEqual(max(level(text) for text in four_kb).major, 35)
-
-    def test_duplicate_paths_collapse_in_the_level_set(self) -> None:
-        entry = system_image_entry('system-images;android-38.0;google_apis;x86_64', '38.0')
-        data = self._index_with(entry + entry)
-        images = parse_system_images(data)
-        self.assertEqual(len([image for image in images if image.level_text == '38.0']), 2)
-        self.assertEqual(len({text for text in stable_levels(images, FOUR_KB) if text == '38.0'}), 1)
-
-    def test_blank_and_missing_codenames_are_released_but_canary_is_not(self) -> None:
-        released_blank = system_image_entry('system-images;android-38.0;google_apis;x86_64', '38.0', codename='')
-        released_spaces = system_image_entry('system-images;android-38.1;google_apis;x86_64', '38.1', codename='  ')
-        released_absent = system_image_entry('system-images;android-38.2;google_apis;x86_64', '38.2')
-        preview = system_image_entry('system-images;android-38.3;google_apis;x86_64', '38.3', codename='CANARY')
-        images = parse_system_images(self._index_with(released_blank + released_spaces + released_absent + preview))
-        four_kb = stable_levels(images, FOUR_KB)
-        self.assertTrue({'38.0', '38.1', '38.2'} <= four_kb)
-        self.assertNotIn('38.3', four_kb)
-
-    def test_obsolete_images_are_skipped(self) -> None:
-        entry = system_image_entry('system-images;android-38.0;google_apis;x86_64', '38.0', obsolete=True)
-        images = parse_system_images(self._index_with(entry))
-        self.assertNotIn('38.0', stable_levels(images, FOUR_KB))
-
-    def test_the_level_comes_from_the_path_not_the_api_level_element(self) -> None:
-        entry = system_image_entry('system-images;android-38;google_apis;x86_64', '99.9')
-        images = parse_system_images(self._index_with(entry))
-        self.assertIn('38', stable_levels(images, FOUR_KB))
-        self.assertNotIn('99.9', stable_levels(images, FOUR_KB))
-
-    def test_a_wrong_root_is_a_format_error(self) -> None:
-        with self.assertRaises(AndroidIndexFormatError):
-            parse_system_images(fixture('android/repository2-3.xml'))
-        with self.assertRaises(AndroidIndexFormatError):
-            parse_platforms(fixture('android/google_apis-sys-img2-4.xml'))
-
-    def test_an_index_without_packages_is_a_format_error(self) -> None:
-        with self.assertRaises(AndroidIndexFormatError):
-            parse_system_images(b'<?xml version="1.0"?><sys-img:sdk-sys-img xmlns:sys-img="urn:x"/>')
-        with self.assertRaises(AndroidIndexFormatError):
-            parse_platforms(b'<sdk-repository/>')
-
-    def test_bad_xml_is_a_format_error(self) -> None:
-        with self.assertRaises(AndroidIndexFormatError):
-            parse_system_images(b'<sdk-sys-img><remotePackage')
-
-    def test_platforms_accept_an_empty_codename_and_reject_previews_and_obsolete_packages(self) -> None:
-        data = (
-            b'<?xml version="1.0"?><sdk:sdk-repository xmlns:sdk="http://schemas.android.com/repository/android/common/02">'
-            b'<remotePackage path="platforms;android-37.0"><type-details><codename></codename></type-details></remotePackage>'
-            b'<remotePackage path="platforms;android-37.1"><type-details><api-level>37</api-level></type-details></remotePackage>'
-            b'<remotePackage path="platforms;android-34"><type-details><codename>UpsideDownCake</codename></type-details></remotePackage>'
-            b'<remotePackage obsolete="true" path="platforms;android-33"><type-details></type-details></remotePackage>'
-            b'<remotePackage path="platform-tools"><type-details></type-details></remotePackage>'
-            b'</sdk:sdk-repository>')
-        self.assertEqual(parse_platforms(data), {'37.0', '37.1'})
-
-    def test_todays_platforms_cover_every_released_level_the_planner_could_pick(self) -> None:
-        platforms = {level(text) for text in parse_platforms(fixture('android/repository2-3.xml'))}
-        for text in ('36.1', '37.0', '37.1', '37.2'):
-            self.assertIn(level(text), platforms)
-
-    def test_read_android_index_gives_the_json_the_planner_reads(self) -> None:
-        downloader = FakeDownloader({SYSTEM_IMAGES_URL: fixture('android/google_apis-sys-img2-4.xml'),
-                                     PLATFORMS_URL: fixture('android/repository2-3.xml')})
-        result = read_android_index(downloader)
-        self.assertEqual(result['status'], 'ok')
-        self.assertEqual(result['stable'][FOUR_KB][-1], '37.0')
-        self.assertEqual(result['stable'][SIXTEEN_KB][-1], '37.2')
-        self.assertEqual(set(result['with_platform'][FOUR_KB]), TODAY_RELEASED_FOUR_KB)
-        self.assertEqual(downloader.urls_requested(), [SYSTEM_IMAGES_URL, PLATFORMS_URL])
-        self.assertTrue(all(call['max_bytes'] == 20_000_000 for call in downloader.calls))
-
-    def test_read_android_index_keeps_a_level_without_a_platform_out_of_with_platform(self) -> None:
-        index = fixture('android/google_apis-sys-img2-4.xml').decode('utf-8').replace(
-            '</sys-img:sdk-sys-img>',
-            system_image_entry('system-images;android-37.3;google_apis_ps16k;x86_64', '37.3')
-            + '</sys-img:sdk-sys-img>')
-        downloader = FakeDownloader({SYSTEM_IMAGES_URL: index, PLATFORMS_URL: fixture('android/repository2-3.xml')})
-        result = read_android_index(downloader)
-        self.assertIn('37.3', result['stable'][SIXTEEN_KB])
-        self.assertNotIn('37.3', result['with_platform'][SIXTEEN_KB])
-
-    @staticmethod
-    def _index_with(entries: str) -> bytes:
-        text = fixture('android/google_apis-sys-img2-4.xml').decode('utf-8')
-        return text.replace('</sys-img:sdk-sys-img>', entries + '</sys-img:sdk-sys-img>').encode('utf-8')
-
-
-class WorkedCaseTests(unittest.TestCase):
-    def assert_plan(self, plan: FamilyPlan, changes: List[SafeChange], keys: List[str]) -> None:
-        self.assertEqual(plan.safe_changes, changes)
-        self.assertEqual(item_keys(plan), keys)
-        self.assertEqual(plan.source_problems, [])
-
-    def test_a01_today_changes_nothing_and_reports_nothing(self) -> None:
-        plan = plan_with(LEGS_TODAY_AT_FIXTURE_LINES)
-        self.assert_plan(plan, [], [])
-        self.assertEqual(plan.notes, [])
-        self.assertEqual(plan.family, 'android')
-
-    def test_a01_todays_fixtures_end_to_end_give_no_change_and_no_item(self) -> None:
-        downloader = FakeDownloader({SYSTEM_IMAGES_URL: fixture('android/google_apis-sys-img2-4.xml'),
-                                     PLATFORMS_URL: fixture('android/repository2-3.xml')})
-        plan = plan_android_changes(pinned_versions(LEGS_TODAY_AT_FIXTURE_LINES), read_android_index(downloader))
-        self.assert_plan(plan, [], [])
-        self.assertEqual(plan.notes, [])
-
-    def test_a02_a_newer_four_kb_minor_moves_the_four_kb_leg_and_leaves_the_sixteen_kb_leg(self) -> None:
-        plan = plan_with(LEGS_TODAY_AT_FIXTURE_LINES, extra_four_kb=['37.1'])
-        self.assert_plan(plan, [replacement('37.0', '37.1', 75, FOUR_KB)], [])
-
-    def test_a03_a_four_kb_image_at_the_sixteen_kb_level_takes_the_leg_over_and_retires_the_sixteen_kb_leg(self) -> None:
-        plan = plan_with(LEGS_TODAY_AT_FIXTURE_LINES, extra_four_kb=['37.2'])
-        self.assert_plan(plan, [replacement('37.0', '37.2', 75, FOUR_KB), removal('37.2', 79, '37.2')], [])
-
-    def test_a04_a_four_kb_image_above_the_sixteen_kb_level_takes_the_leg_over_and_retires_the_sixteen_kb_leg(self) -> None:
-        plan = plan_with(LEGS_TODAY_AT_FIXTURE_LINES, extra_four_kb=['37.1', '37.3'])
-        self.assert_plan(plan, [replacement('37.0', '37.3', 75, FOUR_KB), removal('37.2', 79, '37.3')], [])
-
-    def test_a04_the_four_kb_leg_falls_back_to_the_highest_free_level_and_the_sixteen_kb_leg_stays(self) -> None:
-        # Arrange
-        legs = LEGS_TODAY_AT_FIXTURE_LINES + [leg('37.3', 'default', 82)]
-
+    def test_the_captured_index_gives_the_released_google_apis_levels(self) -> None:
         # Act
-        plan = plan_with(legs, extra_four_kb=['37.1', '37.3'])
+        levels = parse_system_images(fixture(SYSTEM_IMAGES_FIXTURE))
 
         # Assert
-        self.assert_plan(plan, [replacement('37.0', '37.1', 75, FOUR_KB)], ['android-level-collision:37.3'])
+        self.assertEqual(levels, {'28', '29', '30', '31', '32', '33', '34', '35', '36', '36.1', '37.0', '37.2'})
 
-    def test_a05_a_newer_sixteen_kb_only_release_moves_the_sixteen_kb_leg(self) -> None:
-        plan = plan_with(LEGS_TODAY_AT_FIXTURE_LINES, extra_sixteen_kb=['37.3'])
-        self.assert_plan(plan, [replacement('37.2', '37.3', 79, SIXTEEN_KB)], [])
-
-    def test_a06_a_release_in_both_kinds_moves_the_four_kb_leg_and_retires_the_sixteen_kb_leg(self) -> None:
-        plan = plan_with(LEGS_TODAY_AT_FIXTURE_LINES, extra_four_kb=['37.3'], extra_sixteen_kb=['37.3'])
-        self.assert_plan(plan, [replacement('37.0', '37.3', 75, FOUR_KB), removal('37.2', 79, '37.3')], [])
-
-    def test_a06_a_newer_sixteen_kb_only_release_moves_both_legs_up_and_keeps_the_sixteen_kb_leg(self) -> None:
-        plan = plan_with(LEGS_TODAY_AT_FIXTURE_LINES, extra_four_kb=['37.3'], extra_sixteen_kb=['37.4'])
-        self.assert_plan(plan, [replacement('37.0', '37.3', 75, FOUR_KB), replacement('37.2', '37.4', 79, SIXTEEN_KB)], [])
-
-    def test_a06_a_four_kb_image_at_the_level_a_moving_sixteen_kb_leg_leaves_waits_for_the_next_night(self) -> None:
+    def test_blank_and_missing_codenames_are_released_and_any_other_codename_is_a_preview(self) -> None:
         # Arrange
-        legs_with_a_four_kb_image_at_the_sixteen_kb_level = LEGS_TODAY_AT_FIXTURE_LINES
+        index = system_images_index(
+            system_image_entry('system-images;android-38.0;google_apis;x86_64', '38.0', codename=''),
+            system_image_entry('system-images;android-38.1;google_apis;x86_64', '38.1', codename='  '),
+            system_image_entry('system-images;android-38.2;google_apis;x86_64', '38.2'),
+            system_image_entry('system-images;android-38.3;google_apis;x86_64', '38.3', codename='CANARY'))
 
         # Act
-        plan = plan_with(legs_with_a_four_kb_image_at_the_sixteen_kb_level, extra_four_kb=['37.2'], extra_sixteen_kb=['37.3'])
+        levels = parse_system_images(index)
 
         # Assert
-        self.assert_plan(plan, [replacement('37.2', '37.3', 79, SIXTEEN_KB)], [])
-        self.assertEqual(plan.notes, ['Android 37.2 has a 4 KB image now: the 4 KB leg moves there the night after the 16 KB leg leaves it.'])
+        self.assertEqual({level for level in levels if level.startswith('38')}, {'38.0', '38.1', '38.2'})
 
-    def test_a06_the_night_after_the_sixteen_kb_leg_moved_up_the_four_kb_leg_takes_its_old_level(self) -> None:
-        # Arrange
-        legs_after_the_sixteen_kb_leg_moved = [
-            leg('27', 'default', 51, 52), leg('37.0', FOUR_KB, 75, 76), leg('37.3', SIXTEEN_KB, 79, 81)]
-
-        # Act
-        plan = plan_android_changes(
-            pinned_versions(legs_after_the_sixteen_kb_leg_moved),
-            android_json(TODAY_RELEASED_FOUR_KB | {'37.2'}, TODAY_RELEASED_SIXTEEN_KB | {'37.3'}))
-
-        # Assert
-        self.assert_plan(plan, [replacement('37.0', '37.2', 75, FOUR_KB)], [])
-        self.assertEqual(plan.notes, [])
-
-    def test_a06_a_four_kb_image_without_its_platforms_package_changes_nothing_and_says_so(self) -> None:
-        plan = plan_android_changes(
-            pinned_versions(LEGS_TODAY_AT_FIXTURE_LINES),
-            android_json(TODAY_RELEASED_FOUR_KB | {'37.2'}, TODAY_RELEASED_SIXTEEN_KB,
-                         four_kb_with_platform=TODAY_RELEASED_FOUR_KB))
-        self.assert_plan(plan, [], [])
-        self.assertEqual(plan.notes, ['Android 37.2 (google_apis) waits for its platforms package.'])
-
-    def test_a06_a_four_kb_leg_already_on_the_newest_four_kb_image_only_retires_the_sixteen_kb_leg(self) -> None:
-        plan = plan_android_changes(
-            pinned_versions([leg('27', 'default', 51, 52), leg('37.2', FOUR_KB, 75, 76), leg('37.0', SIXTEEN_KB, 79, 81)]),
-            android_json(TODAY_RELEASED_FOUR_KB | {'37.2'}, TODAY_RELEASED_SIXTEEN_KB))
-        self.assert_plan(plan, [removal('37.0', 79, '37.2')], [])
-
-    def test_a07_a_new_major_in_both_kinds_adds_only_the_four_kb_leg(self) -> None:
-        plan = plan_with(LEGS_TODAY_AT_FIXTURE_LINES, extra_four_kb=['38.0'], extra_sixteen_kb=['38.0'])
-        self.assert_plan(plan, [insertion('38.0', 81, FOUR_KB)], [])
-        self.assertEqual(plan.notes, [])
-
-    def test_a08_a_sixteen_kb_only_minor_of_the_new_major_goes_after_the_new_major(self) -> None:
-        plan = plan_android_changes(
-            pinned_versions(AFTER_38_0_FOUR_KB_MERGED),
-            android_json(TODAY_RELEASED_FOUR_KB | {'38.0'}, TODAY_RELEASED_SIXTEEN_KB | {'38.0', '38.1'}))
-        self.assert_plan(plan, [insertion('38.1', 82, SIXTEEN_KB)], [])
-        self.assertEqual(plan.notes, [])
-
-    def test_a09_an_older_major_still_gets_its_late_sixteen_kb_release(self) -> None:
-        plan = plan_android_changes(
-            pinned_versions(AFTER_38_1_SIXTEEN_KB_MERGED),
-            android_json(TODAY_RELEASED_FOUR_KB | {'38.0'}, TODAY_RELEASED_SIXTEEN_KB | {'38.0', '38.1', '37.3'}))
-        self.assert_plan(plan, [replacement('37.2', '37.3', 79, SIXTEEN_KB)], [])
-
-    def test_a10_an_older_major_still_gets_its_late_four_kb_minor(self) -> None:
-        plan = plan_android_changes(
-            pinned_versions(AFTER_38_0_FOUR_KB_MERGED),
-            android_json(TODAY_RELEASED_FOUR_KB | {'38.0', '37.1'}, TODAY_RELEASED_SIXTEEN_KB | {'38.0'}))
-        self.assert_plan(plan, [replacement('37.0', '37.1', 75, FOUR_KB)], [])
-
-    def test_a11_an_undotted_level_is_inserted_as_written(self) -> None:
-        plan = plan_with(LEGS_TODAY_AT_FIXTURE_LINES, extra_four_kb=['38'], extra_sixteen_kb=['38'])
-        self.assert_plan(plan, [insertion('38', 81, FOUR_KB)], [])
-
-    def test_a12_a_sixteen_kb_only_new_major_gets_a_sixteen_kb_leg(self) -> None:
-        plan = plan_with(LEGS_TODAY_AT_FIXTURE_LINES, extra_sixteen_kb=['38.0'])
-        self.assert_plan(plan, [insertion('38.0', 81, SIXTEEN_KB)], [])
-        self.assertEqual(plan.notes, [])
-
-    def test_a13_a_level_without_its_platforms_package_waits(self) -> None:
-        plan = plan_android_changes(
-            pinned_versions(LEGS_TODAY_AT_FIXTURE_LINES),
-            android_json(TODAY_RELEASED_FOUR_KB, TODAY_RELEASED_SIXTEEN_KB | {'37.3'},
-                         sixteen_kb_with_platform=TODAY_RELEASED_SIXTEEN_KB))
-        self.assert_plan(plan, [], [])
-        self.assertEqual(plan.notes, ['Android 37.3 (google_apis_ps16k) waits for its platforms package.'])
-
-    def test_a_four_kb_level_of_a_major_that_has_only_a_sixteen_kb_leg_waits_with_a_note(self) -> None:
-        plan = plan_android_changes(
-            pinned_versions(AFTER_38_0_SIXTEEN_KB_MERGED),
-            android_json(TODAY_RELEASED_FOUR_KB | {'38.1'}, TODAY_RELEASED_SIXTEEN_KB | {'38.0'},
-                         four_kb_with_platform=TODAY_RELEASED_FOUR_KB))
-        self.assertEqual(plan.safe_changes, [])
-        self.assertIn('Android 38.1 (google_apis) waits for its platforms package.', plan.notes)
-
-    def test_a_sixteen_kb_only_level_of_an_existing_major_without_a_sixteen_kb_leg_waits_with_a_note(self) -> None:
-        plan = plan_android_changes(
-            pinned_versions(LEGS_TODAY_AT_FIXTURE_LINES),
-            android_json(TODAY_RELEASED_FOUR_KB, TODAY_RELEASED_SIXTEEN_KB | {'36.2'},
-                         sixteen_kb_with_platform=TODAY_RELEASED_SIXTEEN_KB))
-        self.assertEqual(plan.safe_changes, [])
-        self.assertIn('Android 36.2 (google_apis_ps16k) waits for its platforms package.', plan.notes)
-
-    def test_a_level_below_what_the_planner_would_use_gets_no_waiting_note(self) -> None:
-        plan = plan_android_changes(
-            pinned_versions(LEGS_TODAY_AT_FIXTURE_LINES),
-            android_json(TODAY_RELEASED_FOUR_KB | {'36.0'}, TODAY_RELEASED_SIXTEEN_KB,
-                         four_kb_with_platform=TODAY_RELEASED_FOUR_KB))
-        self.assertEqual(plan.notes, [])
-
-    def test_one_level_spelled_two_ways_gives_the_same_text_whatever_the_order(self) -> None:
-        for spellings in (['38', '38.0'], ['38.0', '38']):
-            with self.subTest(spellings=spellings):
-                self.assertEqual(android_levels._sorted_texts(spellings), ['38.0'])
-                self.assertEqual(android_levels._sorted_texts(iter(spellings)), ['38.0'])
-
-    def test_a14_a_leg_whose_image_left_the_index_is_reported(self) -> None:
-        plan = plan_with(LEGS_TODAY_AT_FIXTURE_LINES, removed_four_kb=['36.1'])
-        self.assert_plan(plan, [], ['android-leg-missing:google_apis:36.1'])
-
-    def test_a14_an_obsolete_platform_package_does_not_raise_the_missing_leg_item(self) -> None:
-        plan = plan_android_changes(
-            pinned_versions(LEGS_TODAY_AT_FIXTURE_LINES),
-            android_json(TODAY_RELEASED_FOUR_KB, TODAY_RELEASED_SIXTEEN_KB,
-                         four_kb_with_platform=TODAY_RELEASED_FOUR_KB - {'36.1'}))
-        self.assert_plan(plan, [], [])
-
-    def test_a15_a_truncated_index_is_a_source_problem_and_changes_nothing(self) -> None:
-        truncated = {text for text in TODAY_RELEASED_FOUR_KB if level(text).major <= 34}
-        plan = plan_android_changes(pinned_versions(LEGS_TODAY_AT_FIXTURE_LINES), android_json(truncated, TODAY_RELEASED_SIXTEEN_KB))
-        self.assertEqual(plan.safe_changes, [])
-        self.assertEqual(plan.things_to_check, [])
-        self.assertEqual([problem.key for problem in plan.source_problems], ['source:android-system-images'])
-        self.assertEqual(plan.source_problems[0].family, 'android')
-        self.assertEqual(plan.source_problems[0].source, 'android-system-images')
-
-    def test_a15_an_index_without_four_kb_images_is_a_source_problem(self) -> None:
-        plan = plan_android_changes(pinned_versions(LEGS_TODAY_AT_FIXTURE_LINES), android_json([], TODAY_RELEASED_SIXTEEN_KB))
-        self.assertEqual([problem.key for problem in plan.source_problems], ['source:android-system-images'])
-
-    def test_a15_a_frozen_sixteen_kb_list_is_a_source_problem(self) -> None:
-        plan = plan_android_changes(pinned_versions(LEGS_TODAY_AT_FIXTURE_LINES),
-                                    android_json(TODAY_RELEASED_FOUR_KB, TODAY_RELEASED_SIXTEEN_KB - {'37.2'}))
-        self.assertEqual([problem.key for problem in plan.source_problems], ['source:android-system-images'])
-        self.assertEqual(plan.safe_changes, [])
-
-    def test_an_index_that_could_not_be_read_is_a_source_problem_with_its_message(self) -> None:
-        plan = plan_android_changes(pinned_versions(LEGS_TODAY_AT_FIXTURE_LINES), {'status': 'error', 'error': 'no network'})
-        self.assertEqual([problem.key for problem in plan.source_problems], ['source:android-system-images'])
-        self.assertEqual(plan.source_problems[0].message, 'no network')
-
-    def test_a17_two_new_majors_are_inserted_in_one_run_after_the_same_line(self) -> None:
-        plan = plan_with(LEGS_TODAY_AT_FIXTURE_LINES, extra_four_kb=['38.0', '39.0'])
-        self.assert_plan(plan, [insertion('38.0', 81, FOUR_KB), insertion('39.0', 81, FOUR_KB)], [])
-        self.assertEqual(plan.notes, [])
-
-    def test_a18_a_new_major_at_a_level_of_another_target_is_a_collision_not_a_duplicate(self) -> None:
-        # Arrange
-        legs = LEGS_TODAY_AT_FIXTURE_LINES + [leg('38.0', 'default', 82)]
-
-        # Act
-        plan = plan_with(legs, extra_four_kb=['38.0'])
-
-        # Assert
-        self.assert_plan(plan, [], ['android-level-collision:38.0'])
-
-    def test_without_android_entries_nothing_is_planned_and_a_broken_index_is_no_problem(self) -> None:
-        for android in (android_json(TODAY_RELEASED_FOUR_KB | {'38.0'}, TODAY_RELEASED_SIXTEEN_KB), {'status': 'error'}):
-            with self.subTest(android['status']):
+    def test_paths_that_name_more_than_a_level_other_architectures_and_obsolete_images_are_left_out(self) -> None:
+        for path, obsolete in (('system-images;android-38.0-beta1;google_apis;x86_64', False),
+                               ('system-images;android-38-ext19;google_apis;x86_64', False),
+                               ('system-images;android-CANARY;google_apis;x86_64', False),
+                               ('system-images;android-38.0;google_apis;arm64-v8a', False),
+                               ('system-images;android-38.0;google_apis_playstore;x86_64', False),
+                               ('system-images;android-38.0;google_apis;x86_64', True)):
+            with self.subTest(path, obsolete=obsolete):
                 # Act
-                plan = plan_android_changes(pinned_versions([]), android)
+                levels = parse_system_images(system_images_index(system_image_entry(path, '38.0', obsolete=obsolete)))
 
                 # Assert
-                self.assertEqual(plan, FamilyPlan(family='android'))
+                self.assertEqual(levels, parse_system_images(fixture(SYSTEM_IMAGES_FIXTURE)))
 
-    def test_a19_a_four_kb_image_arriving_for_a_sixteen_kb_only_major_adds_the_four_kb_leg(self) -> None:
-        plan = plan_android_changes(
-            pinned_versions(AFTER_38_0_SIXTEEN_KB_MERGED),
-            android_json(TODAY_RELEASED_FOUR_KB | {'38.1'}, TODAY_RELEASED_SIXTEEN_KB | {'38.0'}))
-        self.assert_plan(plan, [insertion('38.1', 83, FOUR_KB), removal('38.0', 82, '38.1')], [])
-        self.assertEqual(plan.notes, [])
-
-    def test_a20_a_four_kb_image_at_the_sixteen_kb_leg_level_takes_that_level_when_the_major_has_no_four_kb_leg(self) -> None:
-        plan = plan_android_changes(
-            pinned_versions(AFTER_38_0_SIXTEEN_KB_MERGED),
-            android_json(TODAY_RELEASED_FOUR_KB | {'38.0'}, TODAY_RELEASED_SIXTEEN_KB | {'38.0'}))
-        self.assert_plan(plan, [insertion('38.0', 81, FOUR_KB), removal('38.0', 82, '38.0')], [])
-
-    def test_a_four_kb_image_at_the_level_of_a_moving_sixteen_kb_only_major_leg_waits_for_the_next_night(self) -> None:
+    def test_the_level_comes_from_the_path_not_the_api_level_element(self) -> None:
         # Arrange
-        legs_of_a_major_that_arrived_with_a_sixteen_kb_image_only = AFTER_38_0_SIXTEEN_KB_MERGED
+        index = system_images_index(system_image_entry('system-images;android-38;google_apis;x86_64', '99.9'))
 
         # Act
-        plan = plan_android_changes(
-            pinned_versions(legs_of_a_major_that_arrived_with_a_sixteen_kb_image_only),
-            android_json(TODAY_RELEASED_FOUR_KB | {'38.0'}, TODAY_RELEASED_SIXTEEN_KB | {'38.0', '38.1'}))
+        levels = parse_system_images(index)
 
         # Assert
-        self.assert_plan(plan, [replacement('38.0', '38.1', 82, SIXTEEN_KB)], [])
-        self.assertEqual(plan.notes, ['Android 38.0 has a 4 KB image now: the 4 KB leg moves there the night after the 16 KB leg leaves it.'])
+        self.assertIn('38', levels)
+        self.assertNotIn('99.9', levels)
 
-    def test_both_new_levels_in_one_night_keep_the_order_the_editor_needs(self) -> None:
-        plan = plan_with(LEGS_TODAY_AT_FIXTURE_LINES, extra_four_kb=['38.0'], extra_sixteen_kb=['38.0', '38.1'])
-        self.assert_plan(plan, [insertion('38.0', 81, FOUR_KB), insertion('38.1', 81, SIXTEEN_KB)], [])
+    def test_a_wrong_root_is_a_format_error(self) -> None:
+        with self.assertRaisesRegex(AndroidIndexFormatError, 'starts with'):
+            parse_system_images(fixture(PLATFORMS_FIXTURE))
+        with self.assertRaisesRegex(AndroidIndexFormatError, 'starts with'):
+            parse_platforms(fixture(SYSTEM_IMAGES_FIXTURE))
 
-    def test_a_sixteen_kb_only_level_with_no_four_kb_image_in_that_major_at_all(self) -> None:
-        plan = plan_with(LEGS_TODAY_AT_FIXTURE_LINES, extra_sixteen_kb=['38.1'])
-        self.assert_plan(plan, [insertion('38.1', 81, SIXTEEN_KB)], [])
+    def test_an_index_without_packages_is_a_format_error(self) -> None:
+        with self.assertRaisesRegex(AndroidIndexFormatError, 'no remotePackage'):
+            parse_system_images(b'<sdk-sys-img></sdk-sys-img>')
 
-    def test_a_late_sixteen_kb_level_after_a_merged_new_major(self) -> None:
-        plan = plan_android_changes(
-            pinned_versions(AFTER_38_0_FOUR_KB_MERGED),
-            android_json(TODAY_RELEASED_FOUR_KB | {'38.0'}, TODAY_RELEASED_SIXTEEN_KB | {'38.0', '37.3'}))
-        self.assert_plan(plan, [replacement('37.2', '37.3', 79, SIXTEEN_KB)], [])
+    def test_bad_xml_is_a_format_error(self) -> None:
+        with self.assertRaisesRegex(AndroidIndexFormatError, 'not valid XML'):
+            parse_system_images(b'<sdk-sys-img>')
 
-    def test_the_plan_is_deterministic(self) -> None:
-        first = plan_with(LEGS_TODAY_AT_FIXTURE_LINES, extra_four_kb=['38.0', '39.0'], extra_sixteen_kb=['38.1'])
-        second = plan_with(LEGS_TODAY_AT_FIXTURE_LINES, extra_four_kb=['38.0', '39.0'], extra_sixteen_kb=['38.1'])
-        self.assertEqual(first.to_json(), second.to_json())
+    def test_platforms_accept_an_empty_codename_and_reject_previews_and_obsolete_packages(self) -> None:
+        # Arrange
+        xml = (b'<sdk-repository>'
+               b'<remotePackage path="platforms;android-37.0"><type-details><codename></codename></type-details></remotePackage>'
+               b'<remotePackage path="platforms;android-38.0"><type-details><codename>Baklava</codename></type-details></remotePackage>'
+               b'<remotePackage obsolete="true" path="platforms;android-36"><type-details/></remotePackage>'
+               b'<remotePackage path="platforms;android-36-ext19"><type-details/></remotePackage>'
+               b'</sdk-repository>')
 
-    def test_the_plan_survives_a_json_round_trip(self) -> None:
-        plan = plan_with(LEGS_TODAY_AT_FIXTURE_LINES, extra_four_kb=['38.0'], extra_sixteen_kb=['38.0'])
-        self.assertEqual(FamilyPlan.from_json(plan.to_json()), plan)
+        # Act & Assert
+        self.assertEqual(parse_platforms(xml), {'37.0'})
 
+    def test_read_android_index_gives_the_json_the_planner_reads(self) -> None:
+        # Arrange
+        downloader = FakeDownloader({SYSTEM_IMAGES_URL: fixture(SYSTEM_IMAGES_FIXTURE), PLATFORMS_URL: fixture(PLATFORMS_FIXTURE)})
 
-class EndToEndTests(unittest.TestCase):
-    def test_a_synthetic_sixteen_kb_release_flows_from_the_xml_to_a_safe_change(self) -> None:
-        index = fixture('android/google_apis-sys-img2-4.xml').decode('utf-8').replace(
-            '</sys-img:sdk-sys-img>',
-            system_image_entry('system-images;android-37.3;google_apis_ps16k;x86_64', '37.3')
-            + '</sys-img:sdk-sys-img>')
-        platforms = fixture('android/repository2-3.xml').decode('utf-8').replace(
-            '</sdk:sdk-repository>',
-            '<remotePackage path="platforms;android-37.3"><type-details><codename></codename></type-details>'
-            '</remotePackage></sdk:sdk-repository>')
-        downloader = FakeDownloader({SYSTEM_IMAGES_URL: index, PLATFORMS_URL: platforms})
-        plan = plan_android_changes(pinned_versions(LEGS_TODAY_AT_FIXTURE_LINES), read_android_index(downloader))
-        self.assertEqual(plan.safe_changes, [replacement('37.2', '37.3', 79, SIXTEEN_KB)])
-
-
-class RealReaderTests(unittest.TestCase):
-    def test_the_legs_written_here_match_what_the_pinned_versions_reader_finds(self) -> None:
-        from newest_xcode_and_os.pinned_versions import read_pinned_versions_from_texts
-        pinned = read_pinned_versions_from_texts(
-            fixture('repo/device-tests.yml').decode('utf-8'), fixture('repo/shared.env').decode('utf-8'))
-        for expected, actual in zip(LEGS_TODAY_AT_FIXTURE_LINES, pinned.android_legs):
-            self.assertEqual((expected.level.text, expected.target, expected.api_level_line, expected.entry_end),
-                             (actual.level.text, actual.target, actual.api_level_line, actual.entry_end))
-        self.assertEqual(len(LEGS_TODAY_AT_FIXTURE_LINES), len(pinned.android_legs))
-        self.assertEqual(pinned.android_dash_prefix, DASH_PREFIX)
-        plan = plan_android_changes(pinned, android_json(TODAY_RELEASED_FOUR_KB | {'38.0'}, TODAY_RELEASED_SIXTEEN_KB))
-        self.assertEqual(plan.safe_changes, [insertion('38.0', 81, FOUR_KB)])
-
-
-class TheDayGoogleAddedTheFourKbAndroid372ImageTests(unittest.TestCase):
-    """The index of 2026-12-18 lists android-37.2;google_apis while the 16 KB leg already runs 37.2."""
-
-    def plan_and_edit(self) -> tuple:
-        from newest_xcode_and_os import change_validator, line_editor
-        from newest_xcode_and_os.markers import PIN_FILES
-        from newest_xcode_and_os.pinned_versions import read_pinned_versions_from_texts
-        texts = {path: fixture('repo/' + path.rsplit('/', 1)[1]).decode('utf-8') for path in PIN_FILES}
-        pinned = read_pinned_versions_from_texts(texts[PIN_FILES[1]], texts[PIN_FILES[0]])
-        downloader = FakeDownloader({SYSTEM_IMAGES_URL: fixture('android/google_apis-sys-img2-4-2026-12-18.xml'),
-                                     PLATFORMS_URL: fixture('android/repository2-3-2026-12-18.xml')})
-        plan = plan_android_changes(pinned, read_android_index(downloader))
-        edited = line_editor.apply_changes_to_texts(texts, plan.safe_changes)
-        return plan, texts, edited, change_validator.validate_changes(texts, edited)
-
-    def test_the_four_kb_leg_moves_to_37_2_and_the_sixteen_kb_leg_goes_with_nothing_left_to_check(self) -> None:
         # Act
-        plan, _, _, _ = self.plan_and_edit()
+        data = read_android_index(downloader)
 
         # Assert
-        self.assert_plan_is(plan)
-        self.assertEqual(plan.notes, [])
+        self.assertEqual(data['status'], 'ok')
+        self.assertEqual(data['released'], sorted(parse_system_images(fixture(SYSTEM_IMAGES_FIXTURE))))
+        self.assertEqual(data['with_platform'], data['released'])
+        self.assertEqual(downloader.urls_requested(), [SYSTEM_IMAGES_URL, PLATFORMS_URL])
+        json.dumps(data)
 
-    def assert_plan_is(self, plan: FamilyPlan) -> None:
-        self.assertEqual(plan.safe_changes, [replacement('37.0', '37.2', 75, FOUR_KB), removal('37.2', 79, '37.2')])
-        self.assertEqual(plan.things_to_check, [])
+
+class PlanTests(unittest.TestCase):
+    def test_nothing_newer_changes_nothing_and_reports_nothing(self) -> None:
+        plan = plan_with()
+        self.assertEqual((plan.safe_changes, plan.things_to_check, plan.source_problems, plan.notes), ([], [], [], []))
+
+    def test_a_new_minor_moves_the_newest_entry(self) -> None:
+        # Act
+        plan = plan_with('37.3')
+
+        # Assert
+        self.assertEqual(plan.safe_changes, [move('37.2', '37.3')])
+        self.assertEqual((plan.things_to_check, plan.source_problems, plan.notes), ([], [], []))
+
+    def test_a_new_major_moves_the_newest_entry(self) -> None:
+        self.assertEqual(plan_with('38.0').safe_changes, [move('37.2', '38.0')])
+
+    def test_the_newest_of_several_new_levels_is_taken(self) -> None:
+        self.assertEqual(plan_with('37.3', '39', '38.0').safe_changes, [move('37.2', '39')])
+
+    def test_a_level_without_its_platforms_package_waits_and_says_so(self) -> None:
+        # Act
+        plan = plan_with('38.0', without_platform=['38.0'])
+
+        # Assert
+        self.assertEqual(plan.safe_changes, [])
+        self.assertEqual(plan.notes, ['Android 38.0 waits for its platforms package.'])
         self.assertEqual(plan.source_problems, [])
 
-    def test_the_edited_file_runs_android_17_on_the_four_kb_image_only_and_passes_the_validator(self) -> None:
+    def test_the_newest_level_that_can_boot_is_taken_while_a_newer_one_waits(self) -> None:
         # Act
-        _, texts, edited, problems = self.plan_and_edit()
+        plan = plan_with('37.3', '38.0', without_platform=['38.0'])
 
         # Assert
-        self.assertEqual(problems, [])
-        expected = texts[DEVICE_TESTS].split('\n')
-        expected[74] = " " * 20 + "-   api-level: '37.2'"
-        del expected[76:81]
-        self.assertEqual(edited[DEVICE_TESTS].split('\n'), expected)
+        self.assertEqual(plan.safe_changes, [move('37.2', '37.3')])
+        self.assertEqual(plan.notes, ['Android 38.0 waits for its platforms package.'])
+
+    def test_a_level_below_the_newest_entry_is_never_mentioned(self) -> None:
+        plan = plan_with('37.1', without_platform=['37.1'])
+        self.assertEqual((plan.safe_changes, plan.notes), ([], []))
+
+    def test_one_level_spelled_two_ways_gives_the_dotted_text_whatever_the_order(self) -> None:
+        for released in (['37.2', '38', '38.0'], ['38.0', '38', '37.2']):
+            with self.subTest(released):
+                # Arrange
+                data = {'status': 'ok', 'released': released, 'with_platform': released}
+
+                # Act
+                plan = plan_android_changes(pinned_versions('37.2'), data)
+
+                # Assert
+                self.assertEqual([change.new for change in plan.safe_changes], ['38.0'])
+
+    def test_an_entry_written_without_a_minor_is_not_moved_to_the_same_level(self) -> None:
+        self.assertEqual(plan_with('38.0', newest='38').safe_changes, [])
+
+    def test_a_truncated_index_is_a_source_problem_and_changes_nothing(self) -> None:
+        # Act
+        plan = plan_with(newest='38.0')
+
+        # Assert
+        self.assertEqual(plan.safe_changes, [])
+        self.assertEqual([problem.key for problem in plan.source_problems], ['source:android-system-images'])
+        self.assertIn('truncated or frozen', plan.source_problems[0].message)
+        self.assertIn('37.2', plan.source_problems[0].message)
+
+    def test_an_index_without_released_images_is_a_source_problem(self) -> None:
+        plan = plan_android_changes(pinned_versions('37.2'), android_json([]))
+        self.assertIn('no released', plan.source_problems[0].message)
+
+    def test_an_index_that_could_not_be_read_is_a_source_problem_with_its_message(self) -> None:
+        plan = plan_android_changes(pinned_versions('37.2'), {'status': 'error', 'error': 'HTTP 503'})
+        self.assertEqual(plan.source_problems[0].message, 'HTTP 503')
+
+    def test_without_an_android_entry_nothing_is_planned_and_a_broken_index_is_no_problem(self) -> None:
+        plan = plan_android_changes(pinned_versions(None), {'status': 'error', 'error': 'HTTP 503'})
+        self.assertEqual((plan.safe_changes, plan.source_problems), ([], []))
+
+
+class FromTheIndexToTheChangeTests(unittest.TestCase):
+    """The layer's emulator step boots google_apis only, and the bot moves only the entry with the newest level."""
+
+    def plan_of(self, system_images: bytes, platforms: bytes) -> FamilyPlan:
+        texts = [fixture('repo/' + name).decode('utf-8') for name in ('device-tests.yml', 'shared.env')]
+        return plan_android_changes(read_pinned_versions_from_texts(*texts), read_index(system_images, platforms))
+
+    def test_the_older_entries_of_a_repo_are_left_alone(self) -> None:
+        # Arrange
+        system_images = system_images_index(system_image_entry('system-images;android-37.3;google_apis;x86_64', '37.3'))
+
+        # Act
+        plan = self.plan_of(system_images, platforms_index(platform_entry('37.3')))
+
+        # Assert
+        self.assertEqual(plan.safe_changes, [move('37.2', '37.3')])
+
+    def test_a_preview_is_not_taken(self) -> None:
+        for path, codename in (('system-images;android-38.0;google_apis;x86_64', 'Baklava'),
+                               ('system-images;android-38.0-beta1;google_apis;x86_64', None)):
+            with self.subTest(path):
+                # Act
+                plan = self.plan_of(system_images_index(system_image_entry(path, '38.0', codename=codename)),
+                                    platforms_index(platform_entry('38.0')))
+
+                # Assert
+                self.assertEqual((plan.safe_changes, plan.source_problems), ([], []))
+
+    def test_a_level_that_has_only_a_16_kb_image_waits(self) -> None:
+        # Arrange
+        system_images = system_images_index(
+            system_image_entry('system-images;android-38.0;google_apis_ps16k;x86_64', '38.0'))
+
+        # Act
+        plan = self.plan_of(system_images, platforms_index(platform_entry('38.0')))
+
+        # Assert
+        self.assertEqual((plan.safe_changes, plan.source_problems), ([], []))
+
+    def test_a_level_without_a_platform_package_waits(self) -> None:
+        # Arrange
+        system_images = system_images_index(system_image_entry('system-images;android-38.0;google_apis;x86_64', '38.0'))
+
+        # Act
+        plan = self.plan_of(system_images, platforms_index())
+
+        # Assert
+        self.assertEqual(plan.safe_changes, [])
+        self.assertEqual(plan.notes, ['Android 38.0 waits for its platforms package.'])
 
 
 class SourceStaysAsciiTests(unittest.TestCase):
     def test_module_has_no_locale_dependence(self) -> None:
-        with open(android_levels.__file__, encoding='utf-8') as source:
-            text = source.read()
-        self.assertNotIn('import locale', text)
+        with open(android_levels.__file__, encoding='utf-8') as file:
+            source = file.read()
+        self.assertTrue(source.isascii())
+        for forbidden in ('.upper()', 'casefold', 'locale.'):
+            self.assertNotIn(forbidden, source)
 
 
 if __name__ == '__main__':

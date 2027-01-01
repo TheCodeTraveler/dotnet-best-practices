@@ -4,6 +4,7 @@ import unittest
 from typing import Any, List, Optional
 
 from newest_xcode_and_os import markers
+from newest_xcode_and_os.android_levels import ANDROID_PIN
 from newest_xcode_and_os.change_plan import Plan
 from newest_xcode_and_os.data_types import (
     ChangeForAPerson, SafeChange, SourceProblem, ThingToCheck)
@@ -17,29 +18,22 @@ RUN_URL = 'https://github.com/octo-org/my-app/actions/runs/42'
 BANNED_JARGON_WORD = 'fl' + 'ag'
 
 
-def sixteen_kb_change(old: str = '37.2', new: str = '37.3') -> SafeChange:
-    return SafeChange(family='android', kind='replace-api-level', file=DEVICE_TESTS, line=415, old=old, new=new,
-                      inserted_lines=[], pin='android-leg:google_apis_ps16k:37',
-                      description='Move the 16 KB Android leg from API %s to %s' % (old, new), source='android-system-images')
+def android_change(old: str = '37.2', new: str = '37.3') -> SafeChange:
+    return SafeChange(family='android', kind='replace-api-level', file=DEVICE_TESTS, line=415, old=old, new=new, pin=ANDROID_PIN,
+                      description='Move the newest Android from API %s to %s' % (old, new), source='android-system-images')
 
 
 def pair_change(new: str = '11.0.101.2 with Xcode 27.3') -> SafeChange:
     return SafeChange(family='xcode', kind='set-workload-set-and-xcode', file=SHARED_ENV, line=6,
-                      old='11.0.101.1 with Xcode 27.2', new=new, inserted_lines=[],
+                      old='11.0.101.1 with Xcode 27.2', new=new,
                       pin='env:DeviceTests_WorkloadSet_Version',
                       description='Use workload set %s' % new,
                       source='workload-sets:11.0.101.2+macos-runner-image:xcode-27@20261204.0400')
 
 
-def new_four_kb_leg() -> SafeChange:
-    return SafeChange(family='android', kind='insert-android-leg', file=DEVICE_TESTS, line=412, old=None, new='38.0',
-                      inserted_lines=["                    -   api-level: '38.0'"], pin='android-leg:google_apis:38',
-                      description='Add a 4 KB Android leg for API 38.0', source='android-system-images')
-
-
 def runner_move(job: str = 'device_tests_android_runtime', old: str = 'ubuntu-24.04', new: str = 'ubuntu-26.04') -> SafeChange:
     return SafeChange(family='runner-labels', kind='replace-runner-label', file=DEVICE_TESTS, line=73, old=old, new=new,
-                      inserted_lines=[], pin='runner-label:%s:%s' % (DEVICE_TESTS, job),
+                      pin='runner-label:%s:%s' % (DEVICE_TESTS, job),
                       description='Move the job %s from %s to %s' % (job, old, new), source='runner-images-readme')
 
 
@@ -71,7 +65,7 @@ class RunnerLabelTextTests(unittest.TestCase):
 
     def test_a_title_with_both_ubuntu_and_windows_moves_drops_whole_parts_to_fit(self) -> None:
         # Arrange
-        plan = plan_with([sixteen_kb_change(), new_four_kb_leg(), pair_change(), runner_move(),
+        plan = plan_with([android_change(), pair_change(), runner_move(),
                           runner_move('device_tests_windows', 'windows-2025', 'windows-2028')])
 
         # Act
@@ -80,27 +74,6 @@ class RunnerLabelTextTests(unittest.TestCase):
         # Assert
         self.assertLessEqual(len(title), MAX_TITLE)
         self.assertTrue(title.endswith(', ...'))
-
-    def test_a_leg_removal_with_its_replacement_names_both_in_the_title_commit_line_and_table(self) -> None:
-        # Arrange
-        move = SafeChange(family='android', kind='replace-api-level', file=DEVICE_TESTS, line=411, old='37.0', new='37.2',
-                          inserted_lines=[], pin='android-leg:google_apis:37', description='Move the 4 KB Android leg from API 37.0 to 37.2',
-                          source='android-system-images')
-        removal = SafeChange(family='android', kind='remove-android-leg', file=DEVICE_TESTS, line=415, old='37.2', new='removed',
-                             inserted_lines=[], pin='android-leg:google_apis_ps16k:37',
-                             description='Remove the 16 KB Android 37.2 leg: Android 37.2 now ships a 4 KB image, which the 4 KB leg runs',
-                             source='android-system-images')
-        plan = plan_with([move, removal])
-
-        # Act
-        title = render_title(plan)
-        commit_message = render_commit_message(plan)
-        body = render_pull_request_body(plan)
-
-        # Assert
-        self.assertEqual(title, OPERATING_SYSTEMS_TITLE_START + ': Android API 37.2, remove the 16 KB Android API 37.2 leg')
-        self.assertIn('- Android API 37, 16 KB leg (device-tests.yml): 37.2 -> removed', commit_message)
-        self.assertIn('| `Android API 37, 16 KB leg` | `device-tests.yml` | `37.2` | `removed` |', body)
 
     def test_the_commit_line_names_the_job_the_file_and_both_labels(self) -> None:
         self.assertIn('- Runner of job device_tests_android_runtime (device-tests.yml): ubuntu-24.04 -> ubuntu-26.04',
@@ -125,36 +98,31 @@ class TitleTests(unittest.TestCase):
 
     def test_a_pair_change_and_an_android_change_make_a_title_that_is_not_cut(self) -> None:
         # Arrange
-        plan = plan_with([pair_change(), sixteen_kb_change()])
+        plan = plan_with([pair_change(), android_change()])
 
         # Act
         title = render_title(plan)
 
         # Assert
-        self.assertEqual(title, TITLE_START + ': workload set 11.0.101.2 with Xcode 27.3, Android API 37.3 (16 KB)')
+        self.assertEqual(title, TITLE_START + ': workload set 11.0.101.2 with Xcode 27.3, Android API 37.3')
         self.assertLessEqual(len(title), MAX_TITLE)
         self.assertFalse(title.endswith('...'))
 
     def test_the_title_lists_each_change_once(self) -> None:
         # Arrange
-        plan = plan_with([sixteen_kb_change(), pair_change(), pair_change()])
+        plan = plan_with([android_change(), pair_change(), pair_change()])
 
         # Act
         title = render_title(plan)
 
         # Assert
-        self.assertEqual(title, TITLE_START + ': Android API 37.3 (16 KB), workload set 11.0.101.2 with Xcode 27.3')
-
-    def test_a_new_leg_and_a_four_kb_change_read_plainly(self) -> None:
-        self.assertEqual(render_title(plan_with([new_four_kb_leg()])), OPERATING_SYSTEMS_TITLE_START + ': Android API 38.0')
+        self.assertEqual(title, TITLE_START + ': Android API 37.3, workload set 11.0.101.2 with Xcode 27.3')
 
     def test_a_title_that_is_too_long_drops_whole_trailing_parts_and_ends_with_dots(self) -> None:
         # Arrange
         changes = []
         for index in range(20):
-            change = sixteen_kb_change(new='37.%d' % (index + 3))
-            change.pin = 'android-leg:google_apis_ps16k:%d' % (37 + index)
-            changes.append(change)
+            changes.append(android_change(new='37.%d' % (index + 3)))
 
         # Act
         title = render_title(plan_with(changes))
@@ -162,8 +130,8 @@ class TitleTests(unittest.TestCase):
         # Assert
         self.assertLessEqual(len(title), MAX_TITLE)
         self.assertTrue(title.endswith(', ...'))
-        self.assertTrue(title.startswith(OPERATING_SYSTEMS_TITLE_START + ': Android API 37.3 (16 KB), Android API 37.4 (16 KB)'))
-        self.assertRegex(title, r'\(16 KB\), \.\.\.$')
+        self.assertTrue(title.startswith(OPERATING_SYSTEMS_TITLE_START + ': Android API 37.3, Android API 37.4'))
+        self.assertRegex(title, r'Android API 37\.\d+, \.\.\.$')
 
     def test_without_changes_the_title_has_no_list(self) -> None:
         self.assertEqual(render_title(plan_with([])), TITLE_START)
@@ -171,33 +139,32 @@ class TitleTests(unittest.TestCase):
 
 class CommitMessageTests(unittest.TestCase):
     def test_the_message_names_each_pin_and_ends_with_the_trailer(self) -> None:
-        message = render_commit_message(plan_with([sixteen_kb_change(), pair_change(), new_four_kb_leg()]))
+        message = render_commit_message(plan_with([android_change(), pair_change()]))
         self.assertEqual(message, '\n'.join([
             TITLE_START,
             '',
-            '- Android API 37, 16 KB leg (device-tests.yml): 37.2 -> 37.3',
+            '- Android API level (device-tests.yml): 37.2 -> 37.3',
             '- Workload set and Xcode (shared.env): 11.0.101.1 with Xcode 27.2 -> 11.0.101.2 with Xcode 27.3',
-            '- Android API 38, 4 KB leg (device-tests.yml): added 38.0',
             '',
             markers.COMMIT_TRAILER]))
 
     def test_describe_pin_covers_every_kind_of_pin(self) -> None:
         self.assertEqual(describe_pin(pair_change()), 'Workload set and Xcode')
         label = SafeChange(family='xcode', kind='replace-runner-label', file=DEVICE_TESTS, line=1, old='a', new='b',
-                           inserted_lines=[], pin='apple-label:%s:device_tests_ios' % DEVICE_TESTS, description='',
+                           pin='apple-label:%s:device_tests_ios' % DEVICE_TESTS, description='',
                            source='')
         self.assertEqual(describe_pin(label), 'Apple job device_tests_ios')
 
 class BodyTests(unittest.TestCase):
     def test_the_change_list_round_trips_through_the_body(self) -> None:
-        changes = [sixteen_kb_change(), new_four_kb_leg(), pair_change()]
+        changes = [android_change(), pair_change()]
         body = render_pull_request_body(plan_with(changes))
         listed = markers.read_change_list(body)
-        self.assertEqual([(entry['pin'], entry['old'], entry['new'], entry['inserted_lines']) for entry in listed],
-                         [(change.pin, change.old or '', change.new, change.inserted_lines) for change in changes])
+        self.assertEqual([(entry['pin'], entry['old'], entry['new']) for entry in listed],
+                         [(change.pin, change.old, change.new) for change in changes])
 
     def test_the_body_follows_the_pull_request_template(self) -> None:
-        body = render_pull_request_body(plan_with([sixteen_kb_change()], notes=['A note.']))
+        body = render_pull_request_body(plan_with([android_change()], notes=['A note.']))
         lines = body.split('\n')
         self.assertEqual(lines[0], markers.PULL_REQUEST_MARKER)
         for heading in ('### Description of Change ###', '### Linked Issues ###', '### Additional information ###'):
@@ -208,19 +175,19 @@ class BodyTests(unittest.TestCase):
         self.assertIn('- A note.', body)
         self.assertIn('[run](%s)' % RUN_URL, body)
         self.assertIn('(https://github.com/octo-org/my-app/blob/main/.github/workflows/%s)' % markers.WORKFLOW_FILE, body)
-        self.assertIn('| `Android API 37, 16 KB leg` | `device-tests.yml` | `37.2` | `37.3` | [sys-img2-4.xml](', body)
+        self.assertIn('| `Android API level` | `device-tests.yml` | `37.2` | `37.3` | [sys-img2-4.xml](', body)
         self.assertNotIn('Fixes #', body)
 
     def test_table_cells_go_through_markdown_code(self) -> None:
-        change = sixteen_kb_change(old='37.2')
+        change = android_change(old='37.2')
         change.new = '3|`7`\n@someone <b>'
         body = render_pull_request_body(plan_with([change]))
-        row = [line for line in body.split('\n') if line.startswith('| `Android API 37')][0]
+        row = [line for line in body.split('\n') if line.startswith('| `Android API level`')][0]
         self.assertIn("`3\\|'7' @someone <b>`", row)
         self.assertEqual(row.count('|') - row.count('\\|'), 6)
 
     def test_an_unknown_source_is_shown_as_code(self) -> None:
-        change = sixteen_kb_change()
+        change = android_change()
         change.source = 'x|y'
         self.assertIn('`x\\|y`', render_pull_request_body(plan_with([change])))
 
@@ -238,37 +205,37 @@ class BodyTests(unittest.TestCase):
         self.assertIn('workload set `11.0.101.2`; Xcode 27.3 GA on `xcode-27` `20261204.0400`', row)
 
     def test_a_carried_change_says_where_it_came_from(self) -> None:
-        change = sixteen_kb_change()
+        change = android_change()
         change.source = 'carried-forward-from-the-open-pull-request'
         self.assertIn('carried forward from the open pull request', render_pull_request_body(plan_with([change])))
 
     def test_a_body_over_the_limit_is_cut_with_a_note_and_keeps_its_markers(self) -> None:
         notes = ['A long note %d: %s' % (index, 'x' * 500) for index in range(200)]
-        body = render_pull_request_body(plan_with([sixteen_kb_change()], notes=notes))
+        body = render_pull_request_body(plan_with([android_change()], notes=notes))
         self.assertLessEqual(len(body), MAX_BODY)
         self.assertIn('was cut to fit', body)
         self.assertTrue(body.startswith(markers.PULL_REQUEST_MARKER))
         self.assertEqual(len(markers.read_change_list(body)), 1)
 
     def test_a_body_under_the_limit_is_not_cut(self) -> None:
-        self.assertNotIn('was cut', render_pull_request_body(plan_with([sixteen_kb_change()])))
+        self.assertNotIn('was cut', render_pull_request_body(plan_with([android_change()])))
 
     def test_a_run_url_without_the_actions_path_gives_a_plain_workflow_name(self) -> None:
-        plan = plan_with([sixteen_kb_change()])
+        plan = plan_with([android_change()])
         plan.run_url = 'not a url'
         self.assertIn('nightly ' + markers.WORKFLOW_FILE + ' found', render_pull_request_body(plan))
 
     def test_the_body_mentions_that_the_merge_starts_no_workflow_run_on_main(self) -> None:
-        body = render_pull_request_body(plan_with([sixteen_kb_change()]))
+        body = render_pull_request_body(plan_with([android_change()]))
         self.assertIn('starts no workflow run on `main`', body)
 
     def test_the_body_never_uses_the_banned_jargon_word(self) -> None:
-        self.assertNotIn(BANNED_JARGON_WORD, render_pull_request_body(plan_with([sixteen_kb_change()])).lower())
+        self.assertNotIn(BANNED_JARGON_WORD, render_pull_request_body(plan_with([android_change()])).lower())
 
 
 class RunSummaryTests(unittest.TestCase):
     def test_the_summary_lists_each_group_with_its_keys(self) -> None:
-        plan = plan_with([sixteen_kb_change()], notes=['A note.'], pull_request_action='open-or-update',
+        plan = plan_with([android_change()], notes=['A note.'], pull_request_action='open-or-update',
                          open_pull_request=5,
                          families={'android': {'state': 'planned', 'reason': ''},
                                    'xcode': {'state': 'deferred', 'reason': 'rollout in progress'}},

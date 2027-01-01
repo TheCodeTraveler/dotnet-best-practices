@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 from unittest import mock
 
 from newest_xcode_and_os import change_plan, markers, pull_request_text, runner_labels
+from newest_xcode_and_os.android_levels import ANDROID_PIN
 from newest_xcode_and_os.change_plan import (
     CLOSE, LEAVE_ALONE, NOTHING, OPEN_OR_UPDATE, Plan, build_plan, compute_change_list_key, write_plan_files)
 from newest_xcode_and_os.change_validator import validate_changes
@@ -18,7 +19,7 @@ from newest_xcode_and_os.line_editor import apply_changes_to_texts
 from newest_xcode_and_os.pinned_versions import find_job_block, split_into_lines
 
 from .helpers import fixture
-from .test_android_levels import TODAY_RELEASED_FOUR_KB, TODAY_RELEASED_SIXTEEN_KB, android_json
+from .test_android_levels import TODAY_RELEASED, android_json
 from .test_xcode_changes import (NOW, XCODE_KEY, branch_rules, listing, listings, required_xcode,
                                  required_xcode_with_a_set_for_xcode_28, runner_images, with_ga_xcode, xcode_28_listing)
 
@@ -29,8 +30,6 @@ RUN_URL = 'https://github.com/octo-org/my-app/actions/runs/42'
 BANNED_JARGON_WORD = 'fl' + 'ag'
 RUNNER_PIN_PREFIX = 'runner-label:.github/workflows/device-tests.yml:'
 UBUNTU_JOBS = ('device_tests_android_runtime', 'device_tests_android_build')
-SIXTEEN_KB_PIN = 'android-leg:google_apis_ps16k:37'
-FOUR_KB_PIN = 'android-leg:google_apis:37'
 GIT_IS_MISSING = shutil.which('git') is None and not os.environ.get('CI')
 NO_PULL_REQUEST: Dict[str, Any] = {'status': 'ok', 'open': None, 'rejected': [], 'things_to_check': []}
 
@@ -44,22 +43,20 @@ def open_pull_request(change_list: List[Dict[str, Any]], number: int = 5, person
     return state
 
 
-def listed_change(family: str, kind: str, file: str, pin: str, old: Optional[str], new: str,
-                  inserted_lines: Optional[List[str]] = None) -> Dict[str, Any]:
-    return {'family': family, 'kind': kind, 'file': file, 'pin': pin, 'old': old or '', 'new': new,
-            'inserted_lines': inserted_lines or []}
+def listed_change(family: str, kind: str, file: str, pin: str, old: Optional[str], new: str) -> Dict[str, Any]:
+    return {'family': family, 'kind': kind, 'file': file, 'pin': pin, 'old': old or '', 'new': new}
 
 
-SIXTEEN_KB_37_3_IN_THE_PULL_REQUEST = listed_change(
-    'android', 'replace-api-level', '.github/workflows/device-tests.yml', SIXTEEN_KB_PIN, '37.2', '37.3')
+ANDROID_37_3_IN_THE_PULL_REQUEST = listed_change(
+    'android', 'replace-api-level', '.github/workflows/device-tests.yml', ANDROID_PIN, '37.2', '37.3')
 SET_PIN = 'env:DeviceTests_WorkloadSet_Version'
 PAIR_BEFORE = '11.0.101.1 with Xcode 27.2'
 PAIR_AFTER = '11.0.101.2 with Xcode 27.3'
 XCODE_27_3_IN_THE_PULL_REQUEST = listed_change(
     'xcode', 'set-workload-set-and-xcode', '.github/workflows/shared.env', SET_PIN, PAIR_BEFORE, PAIR_AFTER)
 
-def android_with_sixteen_kb_37_3() -> Dict[str, Any]:
-    return android_json(TODAY_RELEASED_FOUR_KB, TODAY_RELEASED_SIXTEEN_KB | {'37.3'})
+def android_with_37_3() -> Dict[str, Any]:
+    return android_json(TODAY_RELEASED | {'37.3'})
 
 
 def readme_rows_with_xcode_28() -> List[Dict[str, Any]]:
@@ -108,7 +105,7 @@ class Night:
         self.software = os.path.join(self.folder, 'macos-runner-images')
         self.repo = os.path.join(self.folder, 'repo')
         self.out = os.path.join(self.folder, 'plan')
-        write_json(self.latest, 'android.json', android or android_json(TODAY_RELEASED_FOUR_KB, TODAY_RELEASED_SIXTEEN_KB))
+        write_json(self.latest, 'android.json', android or android_json(TODAY_RELEASED))
         write_json(self.latest, 'required-xcode.json', required or required_xcode())
         write_json(self.latest, 'runner-images.json', images or todays_runner_images(with_ubuntu_26_04=False))
         write_json(self.latest, 'branch-rules.json', rules or branch_rules())
@@ -213,17 +210,17 @@ class TodayTests(unittest.TestCase):
             markers.item_marker(key)
 
     def test_the_plan_round_trips_through_json(self) -> None:
-        night = Night(self, android=android_with_sixteen_kb_37_3())
-        plan = night.plan(open_pull_request([SIXTEEN_KB_37_3_IN_THE_PULL_REQUEST]))
+        night = Night(self, android=android_with_37_3())
+        plan = night.plan(open_pull_request([ANDROID_37_3_IN_THE_PULL_REQUEST]))
         self.assertEqual(Plan.from_json(json.loads(json.dumps(plan.to_json()))), plan)
 
 
 class AndroidChangeTests(unittest.TestCase):
-    def test_a_newer_sixteen_kb_level_becomes_a_patch_that_applies_and_validates(self) -> None:
-        night = Night(self, android=android_with_sixteen_kb_37_3())
+    def test_a_newer_level_becomes_a_patch_that_applies_and_validates(self) -> None:
+        night = Night(self, android=android_with_37_3())
         plan = night.plan()
         self.assertEqual(plan.pull_request_action, OPEN_OR_UPDATE)
-        self.assertEqual(pairs(plan), [(SIXTEEN_KB_PIN, '37.2', '37.3')])
+        self.assertEqual(pairs(plan), [(ANDROID_PIN, '37.2', '37.3')])
         self.assertEqual(plan.source_problems, [])
 
         outputs = write_plan_files(plan, night.repo, night.out)
@@ -239,42 +236,41 @@ class AndroidChangeTests(unittest.TestCase):
         self.assertEqual(validate_changes(night.base_texts(), head_texts), [])
 
     def test_the_pull_request_files_carry_the_change_list_title_and_trailer(self) -> None:
-        night = Night(self, android=android_with_sixteen_kb_37_3())
+        night = Night(self, android=android_with_37_3())
         plan = night.plan()
         write_plan_files(plan, night.repo, night.out)
         body = read_file(os.path.join(night.out, 'pull-request-body.md'))
         self.assertTrue(body.startswith(markers.PULL_REQUEST_MARKER + '\n'))
         self.assertEqual([(entry['pin'], entry['old'], entry['new']) for entry in markers.read_change_list(body)],
-                         [(SIXTEEN_KB_PIN, '37.2', '37.3')])
+                         [(ANDROID_PIN, '37.2', '37.3')])
         self.assertEqual(read_file(os.path.join(night.out, 'title.txt')),
-                         'Update CI to the latest operating systems: Android API 37.3 (16 KB)')
+                         'Update CI to the latest operating systems: Android API 37.3')
         commit_message = read_file(os.path.join(night.out, 'commit-message.txt'))
         self.assertTrue(commit_message.endswith('\n\n' + markers.COMMIT_TRAILER))
         self.assertTrue(commit_message.startswith(pull_request_text.OPERATING_SYSTEMS_TITLE_START + '\n\n'))
-        self.assertIn('- Android API 37, 16 KB leg (device-tests.yml): 37.2 -> 37.3', commit_message)
-        self.assertIn('Android API 37, 16 KB leg', read_file(os.path.join(night.out, 'summary.md')))
+        self.assertIn('- Android API level (device-tests.yml): 37.2 -> 37.3', commit_message)
+        self.assertIn('Android API level', read_file(os.path.join(night.out, 'summary.md')))
 
     def test_the_change_list_key_is_stable_across_two_runs_and_follows_the_changes(self) -> None:
-        first = Night(self, android=android_with_sixteen_kb_37_3()).plan()
-        second = Night(self, android=android_with_sixteen_kb_37_3()).plan()
-        other = Night(self, android=android_json(TODAY_RELEASED_FOUR_KB | {'37.1'}, TODAY_RELEASED_SIXTEEN_KB)).plan()
+        first = Night(self, android=android_with_37_3()).plan()
+        second = Night(self, android=android_with_37_3()).plan()
+        other = Night(self, android=android_json(TODAY_RELEASED | {'38.0'})).plan()
         self.assertRegex(first.change_list_key, r'^[0-9a-f]{12}$')
         self.assertEqual(first.change_list_key, second.change_list_key)
         self.assertNotEqual(first.change_list_key, other.change_list_key)
         self.assertEqual(compute_change_list_key([]), '')
 
     def test_the_change_list_key_does_not_depend_on_the_order_of_the_changes(self) -> None:
-        plan = Night(self, android=android_json(TODAY_RELEASED_FOUR_KB | {'37.1'},
-                                                TODAY_RELEASED_SIXTEEN_KB | {'37.3'})).plan()
-        self.assertEqual(len(plan.safe_changes), 2)
+        plan = Night(self, android=android_with_37_3(), images=todays_runner_images()).plan()
+        self.assertEqual(len(plan.safe_changes), 3)
         self.assertEqual(compute_change_list_key(plan.safe_changes), compute_change_list_key(plan.safe_changes[::-1]))
 
 
 class FamilyIsolationTests(unittest.TestCase):
     def test_an_android_source_problem_carries_the_open_pull_requests_android_change_forward(self) -> None:
         night = Night(self, android={'status': 'error', 'error': 'the index is gone'})
-        plan = night.plan(open_pull_request([SIXTEEN_KB_37_3_IN_THE_PULL_REQUEST]))
-        self.assertEqual(pairs(plan), [(SIXTEEN_KB_PIN, '37.2', '37.3')])
+        plan = night.plan(open_pull_request([ANDROID_37_3_IN_THE_PULL_REQUEST]))
+        self.assertEqual(pairs(plan), [(ANDROID_PIN, '37.2', '37.3')])
         self.assertEqual(plan.safe_changes[0].source, 'carried-forward-from-the-open-pull-request')
         self.assertEqual(keys(plan.source_problems), ['source:android-system-images'])
         self.assertEqual(plan.families['android']['state'], 'problem')
@@ -289,11 +285,11 @@ class FamilyIsolationTests(unittest.TestCase):
 
     def test_an_xcode_deferral_does_not_stop_a_new_android_change(self) -> None:
         deploying_build = with_ga_xcode(listing('xcode-27-20261119'), '27.3')
-        night = Night(self, android=android_with_sixteen_kb_37_3(),
+        night = Night(self, android=android_with_37_3(),
                       software_lists=listings(**{'xcode-27': deploying_build}))
         plan = night.plan(open_pull_request([XCODE_27_3_IN_THE_PULL_REQUEST]))
         self.assertEqual(plan.families['xcode']['state'], 'deferred')
-        self.assertEqual(pairs(plan), [(SIXTEEN_KB_PIN, '37.2', '37.3'), (SET_PIN, PAIR_BEFORE, PAIR_AFTER)])
+        self.assertEqual(pairs(plan), [(ANDROID_PIN, '37.2', '37.3'), (SET_PIN, PAIR_BEFORE, PAIR_AFTER)])
         self.assertEqual(plan.pull_request_action, OPEN_OR_UPDATE)
 
     def night_with_a_set_only_move(self) -> Night:
@@ -312,22 +308,22 @@ class FamilyIsolationTests(unittest.TestCase):
         self.assertEqual(pairs(plan), [(SET_PIN, '11.0.101 with Xcode 27.2', '11.0.101.1 with Xcode 27.2')])
 
     def test_a_readme_problem_does_not_stop_an_android_change(self) -> None:
-        night = Night(self, android=android_with_sixteen_kb_37_3(),
+        night = Night(self, android=android_with_37_3(),
                       images={'status': 'error', 'error': 'the table moved', 'rows': [], 'rollout_states': {},
                               'rollout_states_error': None})
         plan = night.plan()
-        self.assertEqual(pairs(plan), [(SIXTEEN_KB_PIN, '37.2', '37.3')])
+        self.assertEqual(pairs(plan), [(ANDROID_PIN, '37.2', '37.3')])
         self.assertEqual(plan.pull_request_action, OPEN_OR_UPDATE)
         self.assertIn('source:runner-images-readme', keys(plan.source_problems))
         self.assertEqual(plan.families['runner-labels']['state'], 'problem')
         self.assertEqual(plan.families['android']['state'], 'planned')
 
     def test_a_branch_rules_problem_carries_both_families_forward(self) -> None:
-        night = Night(self, android=android_json(TODAY_RELEASED_FOUR_KB | {'37.1'}, TODAY_RELEASED_SIXTEEN_KB | {'37.3'}),
+        night = Night(self, android=android_json(TODAY_RELEASED | {'38.0'}),
                       rules={'status': 'error', 'error': 'no access', 'required_checks': []})
-        carried = [SIXTEEN_KB_37_3_IN_THE_PULL_REQUEST, XCODE_27_3_IN_THE_PULL_REQUEST]
+        carried = [ANDROID_37_3_IN_THE_PULL_REQUEST, XCODE_27_3_IN_THE_PULL_REQUEST]
         plan = night.plan(open_pull_request(carried))
-        self.assertEqual(pairs(plan), [(SIXTEEN_KB_PIN, '37.2', '37.3'), (SET_PIN, PAIR_BEFORE, PAIR_AFTER)])
+        self.assertEqual(pairs(plan), [(ANDROID_PIN, '37.2', '37.3'), (SET_PIN, PAIR_BEFORE, PAIR_AFTER)])
         self.assertEqual({plan.families['android']['state'], plan.families['xcode']['state']}, {'frozen'})
         self.assertEqual(keys(plan.source_problems), ['source:branch-rules'])
         self.assertEqual(plan.pull_request_action, OPEN_OR_UPDATE)
@@ -335,14 +331,14 @@ class FamilyIsolationTests(unittest.TestCase):
         self.assertTrue(any('keeps its 1 xcode change.' in note for note in plan.notes), plan.notes)
 
     def test_a_branch_rules_problem_without_an_open_pull_request_makes_no_change(self) -> None:
-        night = Night(self, android=android_with_sixteen_kb_37_3(),
+        night = Night(self, android=android_with_37_3(),
                       rules={'status': 'error', 'error': 'no access', 'required_checks': []})
         plan = night.plan()
         self.assertEqual(plan.safe_changes, [])
         self.assertEqual(plan.pull_request_action, NOTHING)
 
     def test_a_pull_request_read_problem_leaves_the_pull_request_alone_and_freezes_both_families(self) -> None:
-        night = Night(self, android=android_with_sixteen_kb_37_3())
+        night = Night(self, android=android_with_37_3())
         state = {'status': 'error', 'error': 'two open bump PRs: #3 and #4; close one', 'open': None, 'rejected': [],
                  'things_to_check': []}
         plan = night.plan(state)
@@ -351,42 +347,16 @@ class FamilyIsolationTests(unittest.TestCase):
         self.assertEqual(plan.safe_changes, [])
         self.assertEqual(plan.families['android']['state'], 'frozen')
 
-    def test_a_carried_insert_that_main_now_has_a_leg_for_is_dropped_and_the_bot_does_not_blame_itself(self) -> None:
-        insert = listed_change('android', 'insert-android-leg', '.github/workflows/device-tests.yml',
-                               'android-leg:google_apis:37', '', '37.1')
-        insert['inserted_lines'] = ['x']
+    def test_a_carried_change_of_a_kind_that_the_bot_does_not_make_is_dropped_and_the_bot_does_not_blame_itself(self) -> None:
+        insert = listed_change('android', 'insert-android-entry', '.github/workflows/device-tests.yml', ANDROID_PIN, '', '38.0')
         plan = Night(self, android={'status': 'error', 'error': 'gone'}).plan(open_pull_request([insert]))
         self.assertNotIn('source:change-validator', keys(plan.source_problems))
         self.assertNotEqual(plan.pull_request_action, LEAVE_ALONE)
         self.assertEqual(plan.safe_changes, [])
         self.assertTrue(any('Dropped' in note for note in plan.notes), plan.notes)
 
-    def test_a_carried_leg_removal_stays_with_the_move_that_goes_with_it(self) -> None:
-        # Arrange
-        move = listed_change('android', 'replace-api-level', '.github/workflows/device-tests.yml', FOUR_KB_PIN, '37.0', '37.2')
-        removal = listed_change('android', 'remove-android-leg', '.github/workflows/device-tests.yml', SIXTEEN_KB_PIN, '37.2', 'removed')
-
-        # Act
-        plan = Night(self, android={'status': 'error', 'error': 'gone'}).plan(open_pull_request([move, removal]))
-
-        # Assert
-        self.assertEqual([(change.kind, change.old, change.new) for change in plan.safe_changes],
-                         [('replace-api-level', '37.0', '37.2'), ('remove-android-leg', '37.2', 'removed')])
-        self.assertNotIn('source:change-validator', keys(plan.source_problems))
-
-    def test_a_carried_leg_removal_without_the_move_that_goes_with_it_is_dropped(self) -> None:
-        # Arrange
-        removal = listed_change('android', 'remove-android-leg', '.github/workflows/device-tests.yml', SIXTEEN_KB_PIN, '37.2', 'removed')
-
-        # Act
-        plan = Night(self, android={'status': 'error', 'error': 'gone'}).plan(open_pull_request([removal]))
-
-        # Assert
-        self.assertEqual(plan.safe_changes, [])
-        self.assertTrue(any('Dropped' in note for note in plan.notes), plan.notes)
-
     def test_a_carried_change_whose_old_value_moved_on_main_is_dropped_with_a_note(self) -> None:
-        moved = listed_change('android', 'replace-api-level', '.github/workflows/device-tests.yml', SIXTEEN_KB_PIN,
+        moved = listed_change('android', 'replace-api-level', '.github/workflows/device-tests.yml', ANDROID_PIN,
                               '37.1', '37.3')
         night = Night(self, android={'status': 'error', 'error': 'gone'})
         plan = night.plan(open_pull_request([moved]))
@@ -396,37 +366,23 @@ class FamilyIsolationTests(unittest.TestCase):
         self.assertTrue(any('has no android changes to keep' in note for note in plan.notes), plan.notes)
         self.assertEqual(plan.pull_request_action, CLOSE)
 
-    def test_a_carried_level_change_that_collides_with_a_leg_on_main_is_dropped_and_the_bot_does_not_blame_itself(self) -> None:
-        collides = listed_change('android', 'replace-api-level', '.github/workflows/device-tests.yml', SIXTEEN_KB_PIN,
-                                 '37.2', '37.0')
-        plan = Night(self, android={'status': 'error', 'error': 'gone'}).plan(open_pull_request([collides]))
-        self.assertNotIn('source:change-validator', keys(plan.source_problems))
-        self.assertEqual(plan.safe_changes, [])
-        self.assertTrue(any('Dropped' in note for note in plan.notes), plan.notes)
-        self.assertFalse(any('keeps its' in note for note in plan.notes), plan.notes)
-
     def test_a_carried_change_that_only_fails_the_validator_is_dropped_alone(self) -> None:
-        fits = SIXTEEN_KB_37_3_IN_THE_PULL_REQUEST
-        edited_beyond_the_validator = listed_change(
-            'android', 'replace-api-level', '.github/workflows/device-tests.yml', FOUR_KB_PIN, '37.0', '36.0')
+        lowering = listed_change('android', 'replace-api-level', '.github/workflows/device-tests.yml', ANDROID_PIN, '37.2', '36.0')
         plan = Night(self, android={'status': 'error', 'error': 'gone'}).plan(
-            open_pull_request([fits, edited_beyond_the_validator]))
+            open_pull_request([lowering, ANDROID_37_3_IN_THE_PULL_REQUEST]))
         self.assertNotIn('source:change-validator', keys(plan.source_problems))
-        self.assertEqual(pairs(plan), [(SIXTEEN_KB_PIN, '37.2', '37.3')])
+        self.assertEqual(pairs(plan), [(ANDROID_PIN, '37.2', '37.3')])
         self.assertTrue(any('it no longer fits main (' in note for note in plan.notes), plan.notes)
         self.assertTrue(any('keeps its 1 android change.' in note for note in plan.notes), plan.notes)
 
     def test_the_dropped_note_does_not_blame_main_for_a_value_it_did_not_change(self) -> None:
-        malformed = listed_change('android', 'replace-api-level', '.github/workflows/device-tests.yml', SIXTEEN_KB_PIN,
+        malformed = listed_change('android', 'replace-api-level', '.github/workflows/device-tests.yml', ANDROID_PIN,
                                   '37.2', '37.x')
-        insert = listed_change('android', 'insert-android-leg', '.github/workflows/device-tests.yml',
-                               'android-leg:google_apis:37', '', '37.0', ['x'])
-        plan = Night(self, android={'status': 'error', 'error': 'gone'}).plan(open_pull_request([malformed, insert]))
+        plan = Night(self, android={'status': 'error', 'error': 'gone'}).plan(open_pull_request([malformed]))
         dropped = [note for note in plan.notes if note.startswith('Dropped')]
-        self.assertEqual(len(dropped), 2, plan.notes)
+        self.assertEqual(len(dropped), 1, plan.notes)
         self.assertIn('it no longer applies to main', dropped[0])
         self.assertNotIn('main now has', dropped[0])
-        self.assertIn('(new leg `37.0`)', dropped[1])
 
     def test_the_dropped_note_for_a_pin_main_no_longer_has_does_not_invent_a_value(self) -> None:
         unknown_pin = listed_change('android', 'set-workload-set-and-xcode', '.github/workflows/shared.env', 'env:NoSuchKey', '27.2', '27.3')
@@ -467,21 +423,20 @@ class FamilyIsolationTests(unittest.TestCase):
         self.assertEqual(len(dropped), 1, plan.notes)
         self.assertIn('main now has `11.0.101.1 with Xcode 27.2`', dropped[0])
 
-    def test_the_dropped_note_for_an_entry_without_an_old_value_says_new_leg(self) -> None:
-        insert = listed_change('android', 'insert-android-leg', '.github/workflows/device-tests.yml',
-                               'android-leg:google_apis:37', '', '37.3', ['x'])
-        plan = Night(self, android={'status': 'error', 'error': 'gone'}).plan(open_pull_request([insert]))
+    def test_the_dropped_note_for_an_entry_without_an_old_value_says_only_the_new_one(self) -> None:
+        without_old = listed_change('android', 'replace-api-level', '.github/workflows/device-tests.yml', ANDROID_PIN, '', '37.3')
+        plan = Night(self, android={'status': 'error', 'error': 'gone'}).plan(open_pull_request([without_old]))
         dropped = [note for note in plan.notes if note.startswith('Dropped')]
         self.assertEqual(len(dropped), 1, plan.notes)
-        self.assertIn('(new leg `37.3`)', dropped[0])
+        self.assertIn('Dropped `android-api-level` (`37.3`)', dropped[0])
 
     def test_two_carried_changes_that_only_collide_with_each_other_keep_the_first_and_drop_the_second(self) -> None:
         collides_with_the_first = listed_change(
-            'android', 'replace-api-level', '.github/workflows/device-tests.yml', FOUR_KB_PIN, '37.0', '37.3')
+            'android', 'replace-api-level', '.github/workflows/device-tests.yml', ANDROID_PIN, '37.2', '38.0')
         plan = Night(self, android={'status': 'error', 'error': 'gone'}).plan(
-            open_pull_request([SIXTEEN_KB_37_3_IN_THE_PULL_REQUEST, collides_with_the_first]))
+            open_pull_request([ANDROID_37_3_IN_THE_PULL_REQUEST, collides_with_the_first]))
         self.assertNotIn('source:change-validator', keys(plan.source_problems))
-        self.assertEqual(pairs(plan), [(SIXTEEN_KB_PIN, '37.2', '37.3')])
+        self.assertEqual(pairs(plan), [(ANDROID_PIN, '37.2', '37.3')])
         self.assertTrue(any('it no longer fits main (' in note for note in plan.notes), plan.notes)
 
     def test_the_body_of_a_real_xcode_bump_names_the_set_the_xcode_version_and_the_image_build(self) -> None:
@@ -509,16 +464,16 @@ class FamilyIsolationTests(unittest.TestCase):
         self.assertEqual(pairs(plan), [(SET_PIN, PAIR_BEFORE, PAIR_AFTER)])
 
     def test_unreadable_pinned_versions_leave_the_pull_request_alone_and_run_no_planner(self) -> None:
-        night = Night(self, android=android_with_sixteen_kb_37_3())
+        night = Night(self, android=android_with_37_3())
         night.write_repo_file('device-tests.yml', b'name: nothing here\n')
-        plan = night.plan(open_pull_request([SIXTEEN_KB_37_3_IN_THE_PULL_REQUEST]))
+        plan = night.plan(open_pull_request([ANDROID_37_3_IN_THE_PULL_REQUEST]))
         self.assertEqual(keys(plan.source_problems), ['source:pinned-versions'])
         self.assertEqual(plan.pull_request_action, LEAVE_ALONE)
         self.assertEqual(plan.safe_changes, [])
         self.assertEqual(plan.things_to_check, [])
 
     def test_a_validator_failure_on_the_bots_own_change_drops_every_change_and_leaves_the_pull_request_alone(self) -> None:
-        night = Night(self, android=android_with_sixteen_kb_37_3())
+        night = Night(self, android=android_with_37_3())
         with mock.patch.object(change_plan, 'validate_changes', return_value=['a line it should not have touched']):
             plan = night.plan(open_pull_request([]))
         self.assertEqual(keys(plan.source_problems), ['source:change-validator'])
@@ -527,7 +482,7 @@ class FamilyIsolationTests(unittest.TestCase):
         self.assertEqual(plan.pull_request_action, LEAVE_ALONE)
 
     def test_a_change_that_does_not_apply_is_a_validator_problem_not_a_crash(self) -> None:
-        night = Night(self, android=android_with_sixteen_kb_37_3())
+        night = Night(self, android=android_with_37_3())
         with mock.patch.object(change_plan, 'apply_changes_to_texts', side_effect=ValueError('line 9 changed')):
             plan = night.plan()
         self.assertEqual(keys(plan.source_problems), ['source:change-validator'])
@@ -677,7 +632,7 @@ class RunnerLabelMoveTests(unittest.TestCase):
         xcode_pin = SET_PIN
         entries = [
             ('xcode', 'set-workload-set-and-xcode', '.github/workflows/shared.env', xcode_pin, PAIR_BEFORE, PAIR_AFTER),
-            ('android', 'replace-api-level', '.github/workflows/device-tests.yml', SIXTEEN_KB_PIN, '37.2', '37.3'),
+            ('android', 'replace-api-level', '.github/workflows/device-tests.yml', ANDROID_PIN, '37.2', '37.3'),
         ]
         for correct_family, kind, file, pin, old, new in entries:
             with self.subTest(kind=kind):
@@ -722,9 +677,9 @@ class RunnerLabelMoveTests(unittest.TestCase):
         self.assertEqual(len(carried.safe_changes), 2)
 
     def test_the_moves_and_an_android_rise_share_one_pull_request_and_one_title(self) -> None:
-        plan = Night(self, android=android_with_sixteen_kb_37_3(), images=todays_runner_images()).plan()
+        plan = Night(self, android=android_with_37_3(), images=todays_runner_images()).plan()
         self.assertEqual(len(plan.safe_changes), 3)
-        self.assertEqual(plan.title, '%s: Android API 37.3 (16 KB), ubuntu-26.04 runners' % pull_request_text.OPERATING_SYSTEMS_TITLE_START)
+        self.assertEqual(plan.title, '%s: Android API 37.3, ubuntu-26.04 runners' % pull_request_text.OPERATING_SYSTEMS_TITLE_START)
         self.assertEqual(plan.pull_request_action, OPEN_OR_UPDATE)
 
     def test_a_pull_request_with_a_person_commit_lists_the_moves_as_not_pushed_and_keeps_the_deprecated_item(self) -> None:
@@ -781,120 +736,6 @@ class RunnerLabelMoveTests(unittest.TestCase):
         self.assertTrue(any('`ubuntu-28.04` (`beta`)' in note for note in plan.notes), plan.notes)
 
 
-class RetirementRejectionTests(unittest.TestCase):
-    """A person closing one 16 KB leg removal must not decide the removal of the same major's next 16 KB leg."""
-
-    def night_with_the_sixteen_kb_leg_on_37_3(self) -> Night:
-        night = Night(self, android=android_json(TODAY_RELEASED_FOUR_KB | {'37.3'}, TODAY_RELEASED_SIXTEEN_KB | {'37.3'}))
-        path = os.path.join(night.repo, '.github', 'workflows', 'device-tests.yml')
-        text = read_file(path)
-        night.write_repo_file('device-tests.yml', text.replace(
-            "api-level: '37.2'\n                        target: google_apis_ps16k",
-            "api-level: '37.3'\n                        target: google_apis_ps16k").encode('utf-8'))
-        return night
-
-    def state_rejecting(self, removed_level: str, four_kb_level: str) -> Dict[str, Any]:
-        state = copy.deepcopy(NO_PULL_REQUEST)
-        state['rejected'] = [{'pin': SIXTEEN_KB_PIN, 'new': 'removed-from-' + removed_level, 'pull_request': 100},
-                             {'pin': FOUR_KB_PIN, 'new': four_kb_level, 'pull_request': 100}]
-        return state
-
-    def test_the_rejection_of_an_earlier_removal_does_not_reject_the_removal_of_the_next_leg(self) -> None:
-        # Arrange
-        night = self.night_with_the_sixteen_kb_leg_on_37_3()
-
-        # Act
-        plan = night.plan(self.state_rejecting('37.2', '37.2'))
-
-        # Assert
-        self.assertEqual(pairs(plan), [(FOUR_KB_PIN, '37.0', '37.3'), (SIXTEEN_KB_PIN, '37.3', 'removed')])
-        self.assertNotIn('source:change-validator', keys(plan.source_problems))
-
-    def test_a_rejected_removal_takes_the_four_kb_move_that_goes_with_it_along(self) -> None:
-        # Arrange
-        night = self.night_with_the_sixteen_kb_leg_on_37_3()
-
-        # Act
-        plan = night.plan(self.state_rejecting('37.3', '37.2'))
-
-        # Assert
-        self.assertEqual(plan.safe_changes, [])
-        self.assertNotIn('source:change-validator', keys(plan.source_problems))
-
-    def test_a_rejected_four_kb_move_takes_the_removal_that_goes_with_it_along(self) -> None:
-        # Arrange
-        night = self.night_with_the_sixteen_kb_leg_on_37_3()
-        state = self.state_rejecting('37.2', '37.3')
-
-        # Act
-        plan = night.plan(state)
-
-        # Assert
-        self.assertEqual(plan.safe_changes, [])
-        self.assertNotIn('source:change-validator', keys(plan.source_problems))
-
-    def test_a_rejected_four_kb_move_past_the_removed_level_takes_the_removal_along(self) -> None:
-        # Arrange
-        night = Night(self, android=android_json(TODAY_RELEASED_FOUR_KB | {'37.3'}, TODAY_RELEASED_SIXTEEN_KB | {'37.3'}))
-        state = copy.deepcopy(NO_PULL_REQUEST)
-        state['rejected'] = [{'pin': FOUR_KB_PIN, 'new': '37.3', 'pull_request': 100}]
-
-        # Act
-        plan = night.plan(state)
-
-        # Assert
-        self.assertEqual(plan.safe_changes, [])
-        self.assertNotIn('source:change-validator', keys(plan.source_problems))
-
-
-class SixteenKbMoveUpWithAFourKbImageAtItsLevelTests(unittest.TestCase):
-    """The 4 KB leg waits a night for the 16 KB leg to leave its level, so no two changes depend on each other."""
-
-    FOUR_KB_IMAGES = TODAY_RELEASED_FOUR_KB | {'37.2', '36.2'}
-    SIXTEEN_KB_IMAGES = TODAY_RELEASED_SIXTEEN_KB | {'37.3'}
-
-    def test_a_rejected_sixteen_kb_move_leaves_no_validator_problem_and_keeps_the_other_safe_changes(self) -> None:
-        # Arrange
-        night = Night(self, android=android_json(self.FOUR_KB_IMAGES, self.SIXTEEN_KB_IMAGES))
-        state = copy.deepcopy(NO_PULL_REQUEST)
-        state['rejected'] = [{'pin': SIXTEEN_KB_PIN, 'new': '37.3', 'pull_request': 102}]
-
-        # Act
-        plan = night.plan(state)
-
-        # Assert
-        self.assertNotIn('source:change-validator', keys(plan.source_problems))
-        self.assertEqual(pairs(plan), [('android-leg:google_apis:36', '36.1', '36.2')])
-
-    def test_a_required_check_on_the_level_the_sixteen_kb_leg_leaves_leaves_no_validator_problem(self) -> None:
-        # Arrange
-        rules = branch_rules()
-        rules['required_checks'] = rules['required_checks'] + ['Device Tests / Device Tests (Android API 37.2)']
-        night = Night(self, android=android_json(self.FOUR_KB_IMAGES, self.SIXTEEN_KB_IMAGES), rules=rules)
-
-        # Act
-        plan = night.plan()
-
-        # Assert
-        self.assertNotIn('source:change-validator', keys(plan.source_problems))
-        self.assertEqual(pairs(plan), [('android-leg:google_apis:36', '36.1', '36.2')])
-        self.assertEqual(keys(plan.changes_for_a_person), ['required-check-rename:android-leg:google_apis_ps16k:37:37.3'])
-
-    def test_a_required_check_on_the_level_the_four_kb_leg_stays_on_leaves_no_validator_problem(self) -> None:
-        # Arrange
-        rules = branch_rules()
-        rules['required_checks'] = rules['required_checks'] + ['Device Tests / Device Tests (Android API 37.0)']
-        night = Night(self, android=android_json(self.FOUR_KB_IMAGES, self.SIXTEEN_KB_IMAGES), rules=rules)
-
-        # Act
-        plan = night.plan()
-
-        # Assert
-        self.assertNotIn('source:change-validator', keys(plan.source_problems))
-        self.assertEqual(pairs(plan), [('android-leg:google_apis:36', '36.1', '36.2'),
-                                       (SIXTEEN_KB_PIN, '37.2', '37.3')])
-
-
 class RequiredCheckRoutingTests(unittest.TestCase):
     def rules_requiring_android_37_2(self) -> Dict[str, Any]:
         rules = branch_rules()
@@ -902,16 +743,16 @@ class RequiredCheckRoutingTests(unittest.TestCase):
         return rules
 
     def test_a_change_that_renames_a_required_check_goes_to_a_person_as_a_patch(self) -> None:
-        night = Night(self, android=android_with_sixteen_kb_37_3(), rules=self.rules_requiring_android_37_2())
+        night = Night(self, android=android_with_37_3(), rules=self.rules_requiring_android_37_2())
         plan = night.plan()
         self.assertEqual(plan.safe_changes, [])
         self.assertEqual(plan.pull_request_action, NOTHING)
-        self.assertEqual(keys(plan.changes_for_a_person), ['required-check-rename:android-leg:google_apis_ps16k:37:37.3'])
+        self.assertEqual(keys(plan.changes_for_a_person), ['required-check-rename:android-api-level:37.3'])
         markers.item_marker(plan.changes_for_a_person[0].key)
         change = plan.changes_for_a_person[0]
         self.assertIn('Device Tests / Device Tests (Android API 37.2)', change.why)
         self.assertIn('Device Tests / Device Tests (Android API 37.3)', change.why)
-        self.assertEqual(change.patch_file, 'patches/required-check-rename_android-leg_google_apis_ps16k_37_37.3.patch')
+        self.assertEqual(change.patch_file, 'patches/required-check-rename_android-api-level_37.3.patch')
 
         write_plan_files(plan, night.repo, night.out)
         patch_path = os.path.join(night.out, *change.patch_file.split('/'))
@@ -920,27 +761,8 @@ class RequiredCheckRoutingTests(unittest.TestCase):
             result = night.git_apply_check(patch_path)
             self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_a_retirement_goes_to_a_person_as_one_patch_when_the_four_kb_leg_level_it_leaves_is_a_required_check(self) -> None:
-        # Arrange
-        rules = branch_rules()
-        rules['required_checks'] = rules['required_checks'] + ['Device Tests / Device Tests (Android API 37.0)']
-        night = Night(self, android=android_json(TODAY_RELEASED_FOUR_KB | {'37.3'}, TODAY_RELEASED_SIXTEEN_KB | {'37.3'}), rules=rules)
-        path = os.path.join(night.repo, '.github', 'workflows', 'device-tests.yml')
-        night.write_repo_file('device-tests.yml', read_file(path).replace(
-            "api-level: '37.2'\n                        target: google_apis_ps16k",
-            "api-level: '37.3'\n                        target: google_apis_ps16k").encode('utf-8'))
-
-        # Act
-        plan = night.plan()
-
-        # Assert
-        self.assertEqual(plan.safe_changes, [])
-        self.assertNotIn('source:change-validator', keys(plan.source_problems))
-        self.assertEqual([[change.kind for change in item.changes] for item in plan.changes_for_a_person],
-                         [['replace-api-level', 'remove-android-leg']])
-
     def test_the_steps_apply_then_replace_the_check_right_before_merging_then_another_maintainer_approves(self) -> None:
-        plan = Night(self, android=android_with_sixteen_kb_37_3(), rules=self.rules_requiring_android_37_2()).plan()
+        plan = Night(self, android=android_with_37_3(), rules=self.rules_requiring_android_37_2()).plan()
         apply_step, replace_step, approve_step = plan.changes_for_a_person[0].steps
         self.assertIn('git apply required-check-rename.patch', apply_step)
         self.assertIn('git apply -3 required-check-rename.patch', apply_step)
@@ -952,15 +774,14 @@ class RequiredCheckRoutingTests(unittest.TestCase):
         self.assertIn("its author can't", approve_step)
 
     def test_other_changes_of_the_night_still_go_to_the_pull_request(self) -> None:
-        night = Night(self, android=android_json(TODAY_RELEASED_FOUR_KB | {'37.1'}, TODAY_RELEASED_SIXTEEN_KB | {'37.3'}),
-                      rules=self.rules_requiring_android_37_2())
+        night = Night(self, android=android_with_37_3(), images=todays_runner_images(), rules=self.rules_requiring_android_37_2())
         plan = night.plan()
-        self.assertEqual(pairs(plan), [(FOUR_KB_PIN, '37.0', '37.1')])
+        self.assertEqual([change.pin for change in plan.safe_changes], [RUNNER_PIN_PREFIX + job for job in UBUNTU_JOBS])
         self.assertEqual(len(plan.changes_for_a_person), 1)
         self.assertEqual(plan.pull_request_action, OPEN_OR_UPDATE)
 
-    def test_todays_required_checks_do_not_catch_a_new_sixteen_kb_level(self) -> None:
-        plan = Night(self, android=android_with_sixteen_kb_37_3()).plan()
+    def test_todays_required_checks_do_not_catch_a_new_android_level(self) -> None:
+        plan = Night(self, android=android_with_37_3()).plan()
         self.assertEqual(plan.changes_for_a_person, [])
 
     def test_a_label_switch_stays_one_change_for_a_person_with_a_patch_that_applies(self) -> None:
@@ -979,7 +800,7 @@ class RequiredCheckRoutingTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
 
 class RejectionTests(unittest.TestCase):
-    REJECTED = [{'pin': SIXTEEN_KB_PIN, 'new': '37.3', 'pull_request': 7}]
+    REJECTED = [{'pin': ANDROID_PIN, 'new': '37.3', 'pull_request': 7}]
 
     def state(self) -> Dict[str, Any]:
         state = copy.deepcopy(NO_PULL_REQUEST)
@@ -987,25 +808,25 @@ class RejectionTests(unittest.TestCase):
         return state
 
     def test_a_change_a_person_closed_is_left_out_with_a_note_naming_the_pull_request(self) -> None:
-        plan = Night(self, android=android_with_sixteen_kb_37_3()).plan(self.state())
+        plan = Night(self, android=android_with_37_3()).plan(self.state())
         self.assertEqual(plan.safe_changes, [])
         self.assertEqual(plan.pull_request_action, NOTHING)
         self.assertTrue(any('#7' in note and 'reopen-rejected' in note for note in plan.notes), plan.notes)
 
     def test_reopen_rejected_brings_the_change_back(self) -> None:
-        plan = Night(self, android=android_with_sixteen_kb_37_3()).plan(self.state(), reopen_rejected=True)
-        self.assertEqual(pairs(plan), [(SIXTEEN_KB_PIN, '37.2', '37.3')])
+        plan = Night(self, android=android_with_37_3()).plan(self.state(), reopen_rejected=True)
+        self.assertEqual(pairs(plan), [(ANDROID_PIN, '37.2', '37.3')])
         self.assertEqual(plan.pull_request_action, OPEN_OR_UPDATE)
 
     def test_a_rejection_of_another_value_does_not_hide_the_change(self) -> None:
         state = self.state()
         state['rejected'][0]['new'] = '37.2'
-        plan = Night(self, android=android_with_sixteen_kb_37_3()).plan(state)
-        self.assertEqual(pairs(plan), [(SIXTEEN_KB_PIN, '37.2', '37.3')])
+        plan = Night(self, android=android_with_37_3()).plan(state)
+        self.assertEqual(pairs(plan), [(ANDROID_PIN, '37.2', '37.3')])
 
     def test_a_rejected_change_is_not_carried_forward_either(self) -> None:
         night = Night(self, android={'status': 'error', 'error': 'gone'})
-        state = open_pull_request([SIXTEEN_KB_37_3_IN_THE_PULL_REQUEST], rejected=copy.deepcopy(self.REJECTED))
+        state = open_pull_request([ANDROID_37_3_IN_THE_PULL_REQUEST], rejected=copy.deepcopy(self.REJECTED))
         plan = night.plan(state)
         self.assertEqual(plan.safe_changes, [])
         self.assertEqual(plan.pull_request_action, CLOSE)
@@ -1013,12 +834,12 @@ class RejectionTests(unittest.TestCase):
 
 class ActionTests(unittest.TestCase):
     def test_open_or_update_when_safe_changes_remain(self) -> None:
-        plan = Night(self, android=android_with_sixteen_kb_37_3()).plan(open_pull_request([]))
+        plan = Night(self, android=android_with_37_3()).plan(open_pull_request([]))
         self.assertEqual(plan.pull_request_action, OPEN_OR_UPDATE)
         self.assertEqual(plan.open_pull_request, 5)
 
     def test_close_when_no_safe_changes_remain_and_a_pull_request_is_open(self) -> None:
-        plan = Night(self).plan(open_pull_request([SIXTEEN_KB_37_3_IN_THE_PULL_REQUEST]))
+        plan = Night(self).plan(open_pull_request([ANDROID_37_3_IN_THE_PULL_REQUEST]))
         self.assertEqual(plan.pull_request_action, CLOSE)
         self.assertEqual(plan.open_pull_request, 5)
 
@@ -1029,7 +850,7 @@ class ActionTests(unittest.TestCase):
         person_commit = {'sha': 'a' * 40, 'login': 'someone', 'subject': 'fix typo'}
         thing = {'key': 'pull-request-has-a-person-commit:5', 'text': 'the bot no longer updates #5'}
         state = open_pull_request([], person_commits=[person_commit], things_to_check=[thing])
-        plan = Night(self, android=android_with_sixteen_kb_37_3()).plan(state)
+        plan = Night(self, android=android_with_37_3()).plan(state)
         self.assertEqual(plan.pull_request_action, LEAVE_ALONE)
         self.assertEqual(plan.safe_changes, [])
         self.assertIn('pull-request-has-a-person-commit:5', keys(plan.things_to_check))
@@ -1050,19 +871,19 @@ class FailedChecksItemTests(unittest.TestCase):
 
     def test_the_item_is_dropped_when_tonights_changes_replace_those_of_the_failing_pull_request(self) -> None:
         # Arrange
-        night = Night(self, android=android_with_sixteen_kb_37_3())
+        night = Night(self, android=android_with_37_3())
 
         # Act
         plan = night.plan(self.failing_pull_request([XCODE_27_3_IN_THE_PULL_REQUEST]))
 
         # Assert
         self.assertEqual(plan.pull_request_action, OPEN_OR_UPDATE)
-        self.assertEqual(pairs(plan), [(SIXTEEN_KB_PIN, '37.2', '37.3')])
+        self.assertEqual(pairs(plan), [(ANDROID_PIN, '37.2', '37.3')])
         self.assertEqual(keys(plan.things_to_check), [])
 
     def test_the_item_is_dropped_when_the_bot_closes_the_failing_pull_request_because_nothing_is_left_to_change(self) -> None:
         # Act
-        plan = Night(self).plan(self.failing_pull_request([SIXTEEN_KB_37_3_IN_THE_PULL_REQUEST]))
+        plan = Night(self).plan(self.failing_pull_request([ANDROID_37_3_IN_THE_PULL_REQUEST]))
 
         # Assert
         self.assertEqual(plan.pull_request_action, CLOSE)
@@ -1070,10 +891,10 @@ class FailedChecksItemTests(unittest.TestCase):
 
     def test_the_item_comes_back_the_next_night_when_the_new_changes_fail_too(self) -> None:
         # Arrange
-        night = Night(self, android=android_with_sixteen_kb_37_3())
+        night = Night(self, android=android_with_37_3())
 
         # Act
-        plan = night.plan(self.failing_pull_request([SIXTEEN_KB_37_3_IN_THE_PULL_REQUEST]))
+        plan = night.plan(self.failing_pull_request([ANDROID_37_3_IN_THE_PULL_REQUEST]))
 
         # Assert
         self.assertEqual(plan.pull_request_action, OPEN_OR_UPDATE)
@@ -1082,7 +903,7 @@ class FailedChecksItemTests(unittest.TestCase):
     def test_the_item_stays_when_a_person_commit_stops_the_bot_from_replacing_the_pull_request(self) -> None:
         # Arrange
         person_commit = {'sha': 'a' * 40, 'login': 'someone', 'subject': 'fix typo'}
-        night = Night(self, android=android_with_sixteen_kb_37_3())
+        night = Night(self, android=android_with_37_3())
 
         # Act
         plan = night.plan(self.failing_pull_request([XCODE_27_3_IN_THE_PULL_REQUEST], person_commits=[person_commit]))
@@ -1100,7 +921,7 @@ class PartsThatAreOffTests(unittest.TestCase):
 
     def test_an_android_job_that_device_tests_does_not_need_turns_android_off_and_the_issue_says_why(self) -> None:
         # Arrange
-        night = Night(self, android=android_with_sixteen_kb_37_3())
+        night = Night(self, android=android_with_37_3())
         night.edit_device_tests(*self.ANDROID_NEED)
 
         # Act
@@ -1117,7 +938,7 @@ class PartsThatAreOffTests(unittest.TestCase):
                          'Until you change that, the bot makes no Android updates.')
 
     def test_an_off_family_does_not_carry_what_the_open_pull_request_holds(self) -> None:
-        for need, change in ((self.ANDROID_NEED, SIXTEEN_KB_37_3_IN_THE_PULL_REQUEST),
+        for need, change in ((self.ANDROID_NEED, ANDROID_37_3_IN_THE_PULL_REQUEST),
                              (self.MAC_CATALYST_NEED, XCODE_27_3_IN_THE_PULL_REQUEST)):
             with self.subTest(change['family']):
                 # Arrange
@@ -1246,7 +1067,7 @@ class WritePlanFilesTests(unittest.TestCase):
         self.assertEqual(Plan.from_json(written), plan)
 
     def test_the_run_summary_lists_every_part_of_the_plan(self) -> None:
-        night = Night(self, android=android_with_sixteen_kb_37_3(), images=todays_runner_images())
+        night = Night(self, android=android_with_37_3(), images=todays_runner_images())
         plan = night.plan()
         write_plan_files(plan, night.repo, night.out)
         summary = read_file(os.path.join(night.out, 'summary.md'))
@@ -1256,7 +1077,7 @@ class WritePlanFilesTests(unittest.TestCase):
             self.assertIn(text, summary)
 
     def test_no_text_uses_the_banned_jargon_word(self) -> None:
-        night = Night(self, android=android_with_sixteen_kb_37_3())
+        night = Night(self, android=android_with_37_3())
         write_plan_files(night.plan(), night.repo, night.out)
         for name in os.listdir(night.out):
             path = os.path.join(night.out, name)

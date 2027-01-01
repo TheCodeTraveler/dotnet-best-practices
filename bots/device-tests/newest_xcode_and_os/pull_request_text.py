@@ -5,7 +5,7 @@ import re
 from typing import Any, List, Optional
 
 from . import markers, runner_labels
-from .android_levels import SIXTEEN_KB_TARGET, SYSTEM_IMAGES_URL
+from .android_levels import ANDROID_PIN, SYSTEM_IMAGES_URL
 from .markdown_text import markdown_code
 from .pinned_versions import WORKLOAD_SET_KEY
 from .version_numbers import parse_workload_set_with_xcode
@@ -19,22 +19,12 @@ _CUT_NOTE = '\n\n_The rest of this text was cut to fit GitHub\'s size limit; the
 _BACKTICK_RUN = re.compile(r'`+')
 
 
-def _android_pin_parts(pin: str) -> Optional[List[str]]:
-    parts = pin.split(':')
-    if pin.startswith('android-leg:') and len(parts) == 3:
-        return parts[1:]
-    return None
-
-
 def describe_pin(change: Any) -> str:
     pin = change.pin
     if pin == 'env:' + WORKLOAD_SET_KEY:
         return 'Workload set and Xcode'
-    android = _android_pin_parts(pin)
-    if android is not None:
-        target, major = android
-        leg = {'google_apis': '4 KB leg', SIXTEEN_KB_TARGET: '16 KB leg'}.get(target, 'default image leg')
-        return 'Android API %s, %s' % (major, leg)
+    if pin == ANDROID_PIN:
+        return 'Android API level'
     if pin.startswith('apple-label:'):
         return 'Apple job %s' % pin.rsplit(':', 1)[-1]
     runner_label_place = runner_labels.parse_runner_label_pin(pin)
@@ -47,12 +37,8 @@ def _title_part(change: Any, is_the_only_kind: bool) -> str:
     if change.kind == 'set-workload-set-and-xcode':
         pair = parse_workload_set_with_xcode(change.new)
         return ('%s with Xcode %s' if is_the_only_kind else 'workload set %s with Xcode %s') % pair
-    if change.kind == 'remove-android-leg':
-        return 'remove the 16 KB Android API %s leg' % change.old
-    if change.kind in ('replace-api-level', 'insert-android-leg'):
-        android = _android_pin_parts(change.pin)
-        page_size = ' (16 KB)' if android is not None and android[0] == SIXTEEN_KB_TARGET else ''
-        return 'Android API %s%s' % (change.new, page_size)
+    if change.kind == 'replace-api-level':
+        return 'Android API %s' % change.new
     return '%s runners' % change.new
 
 
@@ -86,10 +72,7 @@ def _fit_title(title_start: str, parts: List[str]) -> str:
 
 
 def _commit_line(change: Any) -> str:
-    where = '%s (%s)' % (describe_pin(change), markers.read_file_name(change.file))
-    if change.old is None:
-        return '- %s: added %s' % (where, change.new)
-    return '- %s: %s -> %s' % (where, change.old, change.new)
+    return '- %s (%s): %s -> %s' % (describe_pin(change), markers.read_file_name(change.file), change.old, change.new)
 
 
 def render_commit_message(plan: Any) -> str:
@@ -137,10 +120,9 @@ def _source_cell(change: Any) -> str:
 def _change_table(plan: Any) -> List[str]:
     rows = ['| Pin | File | Was | Now | Source |', '|---|---|---|---|---|']
     for change in plan.safe_changes:
-        was = 'new' if change.old is None else markdown_code(change.old, in_table=True)
         rows.append('| %s | %s | %s | %s | %s |' % (
             markdown_code(describe_pin(change), in_table=True), markdown_code(markers.read_file_name(change.file), in_table=True),
-            was, markdown_code(change.new, in_table=True), _source_cell(change)))
+            markdown_code(change.old, in_table=True), markdown_code(change.new, in_table=True), _source_cell(change)))
     return rows
 
 

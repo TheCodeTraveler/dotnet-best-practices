@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
@@ -17,9 +16,8 @@ from .data_types import SafeChange, ThingToCheck
 from .errors import GitHubApiError
 from .line_editor import apply_changes_to_texts
 from .markers import COMMIT_TRAILER, PIN_FILES, WORKFLOW_FILE
-from .pinned_versions import DEFAULT_ANDROID_TARGET, DEVICE_TESTS_FILE, SIXTEEN_KB_TARGET, read_android_legs
 from .required_checks import read_branch_rules
-from .version_numbers import AndroidLevel, parse_android_level, parse_utc
+from .version_numbers import parse_utc
 
 APPROVER_LOGIN = 'github-actions[bot]'
 HEAD_READ_ATTEMPTS = 3
@@ -40,15 +38,11 @@ REFUSAL_REASONS: Dict[str, str] = {
     'files': 'the pull request changes a file that is not one of the two version files',
     'exact-changes': 'the files differ from the planned version changes',
     'validator': 'an edit is not one the bot is allowed to make on its own',
-    'levels-rise': 'an Android API level does not rise above the existing ones, or a removed leg is not a 16 KB leg',
     'threads': 'a review conversation is not resolved',
     'conflicts': 'the pull request has merge conflicts',
     'last-push-rule': 'the base branch no longer requires approval of the most recent push',
     'hold': 'a person turned auto-merge off',
 }
-
-_API_LEVEL_IN_INSERTED_LINE = re.compile(r"api-level: '(\d+(?:\.\d+)?)'", re.ASCII)
-_TARGET_IN_INSERTED_LINE = re.compile(r'^\s*(?:-\s+)?target: (\S+)$', re.ASCII)
 
 _READ_PULL_REQUEST_FACTS = """
 query ReadPullRequestFacts($owner: String!, $name: String!, $number: Int!, $after: String) {
@@ -166,43 +160,6 @@ def _planned_changes(plan: Any) -> List[SafeChange]:
             for change in plan_fields.get('safe_changes', [])]
 
 
-def _inserted_leg_level_and_target(change: SafeChange) -> Tuple[Optional[AndroidLevel], str]:
-    level: Optional[AndroidLevel] = None
-    target = DEFAULT_ANDROID_TARGET
-    for line in change.inserted_lines:
-        level_match = _API_LEVEL_IN_INSERTED_LINE.search(line)
-        if level_match is not None:
-            level = parse_android_level(level_match.group(1))
-        target_match = _TARGET_IN_INSERTED_LINE.match(line)
-        if target_match is not None:
-            target = target_match.group(1)
-    return level, target
-
-
-def _level_problems(changes: List[SafeChange], base_device_tests: str) -> List[str]:
-    problems: List[str] = []
-    legs, _, _ = read_android_legs(base_device_tests)
-    for change in changes:
-        if change.kind == 'replace-api-level':
-            if parse_android_level(change.new or '') <= parse_android_level(change.old or ''):
-                problems.append('API %s does not rise above %s' % (change.new, change.old))
-        elif change.kind == 'remove-android-leg':
-            matching_legs = [leg for leg in legs if leg.api_level_line == change.line]
-            if (len(matching_legs) != 1 or matching_legs[0].target != SIXTEEN_KB_TARGET
-                    or matching_legs[0].level.text != change.old):
-                problems.append('a removed Android leg is not the 16 KB leg %s' % change.old)
-        elif change.kind == 'insert-android-leg':
-            level, target = _inserted_leg_level_and_target(change)
-            if level is None:
-                problems.append('an inserted Android leg has no api-level line')
-                continue
-            for leg in legs:
-                if leg.level.major == level.major and leg.target == target and level <= leg.level:
-                    problems.append('API %s is not above the existing API %s of Android %d (%s)'
-                                    % (level.text, leg.level.text, level.major, target))
-    return problems
-
-
 class CommitProblems(NamedTuple):
     about_the_commit: List[str]
     about_its_base: List[str]
@@ -292,13 +249,6 @@ def check_before_approving(github: Any, plan: Any, decision: Any, pull_request: 
     if validator_problems:
         refuse('validator', *validator_problems)
 
-    try:
-        level_problems = _level_problems(changes, base_texts[DEVICE_TESTS_FILE])
-    except ValueError as error:
-        level_problems = ['the Android levels can not be read: %s' % error]
-    if level_problems:
-        refuse('levels-rise', *level_problems)
-
     if graphql_facts['unresolved_threads']:
         refuse('threads', '%d review conversation(s) are not resolved' % graphql_facts['unresolved_threads'])
     if graphql_facts['mergeable'] in (False, 'CONFLICTING'):
@@ -376,7 +326,6 @@ _REFUSAL_ACTIONS: Dict[str, str] = {
     'files': 'Review the extra file changes on #%(n)d, then merge it yourself or close it.',
     'exact-changes': 'Review the changes in #%(n)d, then merge it yourself, or ' + _CLOSE_FOR_A_FRESH_ONE + '.',
     'validator': 'Review the changes in #%(n)d, then merge it yourself, or ' + _CLOSE_FOR_A_FRESH_ONE + '.',
-    'levels-rise': 'Review the Android levels in #%(n)d, then merge it yourself, or ' + _CLOSE_FOR_A_FRESH_ONE + '.',
     'threads': 'Resolve the open review conversations on #%(n)d (%(k)d left).',
     'conflicts': "Wait for the bot's next run, which rebuilds #%(n)d on the newest base; resolving the conflicts by hand makes the bot stop updating it.",
     'last-push-rule': "Check that the main branch rules can be read and still require approval of the most recent push.",

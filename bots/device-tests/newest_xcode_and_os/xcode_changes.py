@@ -122,7 +122,7 @@ def _apple_label_changes(pinned: PinnedVersions, old_label: str, new_label: str,
     for file, line, job_id in pinned.apple_label.occurrences:
         changes.append(SafeChange(
             family=FAMILY, kind='replace-runner-label', file=file, line=line, old=old_label, new=new_label,
-            inserted_lines=[], pin='apple-label:%s:%s' % (file, job_id),
+            pin='apple-label:%s:%s' % (file, job_id),
             description='Run the Apple job `%s` of %s on `%s`' % (job_id, file, new_label), source=source))
     return changes
 
@@ -181,7 +181,7 @@ def _create_pair_change(pinned: PinnedVersions, target: WorkloadSet, source_labe
     return SafeChange(
         family=FAMILY, kind='set-workload-set-and-xcode', file=SHARED_ENV_FILE, line=set_value.line,
         old=format_workload_set_with_xcode(set_value.value, xcode_value.value),
-        new=format_workload_set_with_xcode(target.version, target.xcode), inserted_lines=[],
+        new=format_workload_set_with_xcode(target.version, target.xcode),
         pin='env:%s' % WORKLOAD_SET_KEY,
         description='Use workload set %s with Xcode %s' % (target.version, target.xcode),
         source='workload-sets:%s+macos-runner-image:%s@%s' % (

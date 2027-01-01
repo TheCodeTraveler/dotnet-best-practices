@@ -39,15 +39,19 @@ def nupkg(members: Mapping[str, Union[bytes, str]]) -> bytes:
     return buffer.getvalue()
 
 
-def system_image_entry(path: str, api_level: str, codename: Optional[str] = None, obsolete: bool = False) -> str:
-    """Clones the real android-37.2 16 KB entry, so a synthetic level has every element the parser sees in production."""
-    text = fixture('android/google_apis-sys-img2-4.xml').decode('utf-8')
-    original = re.search(
-        r'  <remotePackage path="system-images;android-37\.2;google_apis_ps16k;x86_64">.*?</remotePackage>\n', text, re.S)
+def _entry_of_the_37_2_package(fixture_name: str, path: str) -> str:
+    text = fixture(fixture_name).decode('utf-8')
+    original = re.search(r'  <remotePackage path="%s">.*?</remotePackage>\n' % re.escape(path), text, re.S)
     if original is None:
-        raise AssertionError('the fixture has no android-37.2 16 KB x86_64 entry')
-    entry = original.group(0)
-    entry = entry.replace('path="system-images;android-37.2;google_apis_ps16k;x86_64"', 'path="%s"' % path, 1)
+        raise AssertionError('%s has no package %s' % (fixture_name, path))
+    return original.group(0)
+
+
+def system_image_entry(path: str, api_level: str, codename: Optional[str] = None, obsolete: bool = False) -> str:
+    """Clones the real android-37.2 entry, so a synthetic level has every element the parser sees in production."""
+    original_path = 'system-images;android-37.2;google_apis;x86_64'
+    entry = _entry_of_the_37_2_package('android/google_apis-sys-img2-4-2026-12-18.xml', original_path)
+    entry = entry.replace('path="%s"' % original_path, 'path="%s"' % path, 1)
     entry = entry.replace('<api-level>37.2</api-level>', '<api-level>%s</api-level>' % api_level, 1)
     if codename is not None:
         entry = entry.replace('<api-level>%s</api-level>\n' % api_level,
@@ -55,6 +59,23 @@ def system_image_entry(path: str, api_level: str, codename: Optional[str] = None
     if obsolete:
         entry = entry.replace('<remotePackage path=', '<remotePackage obsolete="true" path=', 1)
     return entry
+
+
+def platform_entry(level: str) -> str:
+    entry = _entry_of_the_37_2_package('android/repository2-3-2026-12-18.xml', 'platforms;android-37.2')
+    entry = entry.replace('path="platforms;android-37.2"', 'path="platforms;android-%s"' % level, 1)
+    return entry.replace('<api-level>37.2</api-level>', '<api-level>%s</api-level>' % level, 1)
+
+
+def system_images_index(*extra_entries: str) -> bytes:
+    """The captured index of 2026-12-18, with more packages in it."""
+    text = fixture('android/google_apis-sys-img2-4-2026-12-18.xml').decode('utf-8')
+    return text.replace('</sys-img:sdk-sys-img>', ''.join(extra_entries) + '</sys-img:sdk-sys-img>').encode('utf-8')
+
+
+def platforms_index(*extra_entries: str) -> bytes:
+    text = fixture('android/repository2-3-2026-12-18.xml').decode('utf-8')
+    return text.replace('</sdk:sdk-repository>', ''.join(extra_entries) + '</sdk:sdk-repository>').encode('utf-8')
 
 
 class FakeDownloader:

@@ -31,24 +31,18 @@ class EnvValue:
 
 
 @dataclass
-class AndroidLeg:
+class AndroidEntry:
+    """The entry of the Android job's include list that has the newest level."""
+
     level: AndroidLevel
-    target: str
-    api_level_line: int
-    entry_start: int
-    entry_end: int
-    leading_comment_start: int  # the first comment line right above the entry, which describes this leg and goes with it
+    line: int  # of its api-level
 
     def to_json(self) -> Dict[str, Any]:
-        return {'level': _level_to_json(self.level), 'target': self.target, 'api_level_line': self.api_level_line,
-                'entry_start': self.entry_start, 'entry_end': self.entry_end,
-                'leading_comment_start': self.leading_comment_start}
+        return {'level': _level_to_json(self.level), 'line': self.line}
 
     @classmethod
-    def from_json(cls, data: Dict[str, Any]) -> 'AndroidLeg':
-        return cls(level=_level_from_json(data['level']), target=data['target'],
-                   api_level_line=data['api_level_line'], entry_start=data['entry_start'], entry_end=data['entry_end'],
-                   leading_comment_start=data['leading_comment_start'])
+    def from_json(cls, data: Dict[str, Any]) -> 'AndroidEntry':
+        return cls(level=_level_from_json(data['level']), line=data['line'])
 
 
 class LabelOccurrence(NamedTuple):
@@ -83,11 +77,9 @@ class PinnedVersions:
     shared_env: Dict[str, EnvValue]
     missing_jobs: List[str]
     not_judged_jobs: Dict[str, str]  # with the reason
-    android_legs: List[AndroidLeg]  # empty when the bot leaves Android alone
+    newest_android_entry: Optional[AndroidEntry]  # None when the bot leaves Android alone
     apple_label: Optional[AppleLabel]  # None when the bot leaves the Xcode and the workload set alone
     runner_labels: Dict[str, List[str]]
-    android_include_line: int
-    android_dash_prefix: str
     ubuntu_and_windows_label_occurrences: List[RunnerLabelOccurrence] = field(default_factory=list)
 
     def to_json(self) -> Dict[str, Any]:
@@ -95,49 +87,27 @@ class PinnedVersions:
             'shared_env': {key: value.to_json() for key, value in self.shared_env.items()},
             'missing_jobs': list(self.missing_jobs),
             'not_judged_jobs': dict(self.not_judged_jobs),
-            'android_legs': [leg.to_json() for leg in self.android_legs],
+            'newest_android_entry': None if self.newest_android_entry is None else self.newest_android_entry.to_json(),
             'apple_label': None if self.apple_label is None else self.apple_label.to_json(),
             'runner_labels': {family: list(labels) for family, labels in self.runner_labels.items()},
-            'android_include_line': self.android_include_line,
-            'android_dash_prefix': self.android_dash_prefix,
             'ubuntu_and_windows_label_occurrences': [list(occurrence) for occurrence in self.ubuntu_and_windows_label_occurrences],
         }
 
     @classmethod
     def from_json(cls, data: Dict[str, Any]) -> 'PinnedVersions':
         apple_label = data['apple_label']
+        newest_android_entry = data['newest_android_entry']
         return cls(
             shared_env={key: EnvValue.from_json(value) for key, value in data['shared_env'].items()},
             missing_jobs=list(data['missing_jobs']),
             not_judged_jobs=dict(data['not_judged_jobs']),
-            android_legs=[AndroidLeg.from_json(leg) for leg in data['android_legs']],
+            newest_android_entry=None if newest_android_entry is None else AndroidEntry.from_json(newest_android_entry),
             apple_label=None if apple_label is None else AppleLabel.from_json(apple_label),
             runner_labels={family: list(labels) for family, labels in data['runner_labels'].items()},
-            android_include_line=data['android_include_line'],
-            android_dash_prefix=data['android_dash_prefix'],
             ubuntu_and_windows_label_occurrences=[
                 RunnerLabelOccurrence(entry[0], entry[1], entry[2], entry[3], entry[4])
                 for entry in data.get('ubuntu_and_windows_label_occurrences', [])],
         )
-
-
-@dataclass
-class SystemImage:
-    path: str
-    level_text: str
-    tag: str
-    abi: str
-    codename: Optional[str]
-    obsolete: bool
-
-    def to_json(self) -> Dict[str, Any]:
-        return {'path': self.path, 'level_text': self.level_text, 'tag': self.tag, 'abi': self.abi,
-                'codename': self.codename, 'obsolete': self.obsolete}
-
-    @classmethod
-    def from_json(cls, data: Dict[str, Any]) -> 'SystemImage':
-        return cls(path=data['path'], level_text=data['level_text'], tag=data['tag'], abi=data['abi'],
-                   codename=data['codename'], obsolete=data['obsolete'])
 
 
 @dataclass
@@ -174,8 +144,7 @@ class RolloutState:
 
 # The bot pushes these. The validator passes a runner label change only for an ubuntu or windows label; a move to a new
 # xcode-NN label exists only inside a change for a person.
-PULL_REQUEST_CHANGE_KINDS = ('set-workload-set-and-xcode', 'replace-api-level', 'insert-android-leg', 'remove-android-leg',
-                             'replace-runner-label')
+PULL_REQUEST_CHANGE_KINDS = ('set-workload-set-and-xcode', 'replace-api-level', 'replace-runner-label')
 
 
 @dataclass
@@ -186,20 +155,19 @@ class SafeChange:
     line: int
     old: Optional[str]
     new: Optional[str]
-    inserted_lines: List[str]
     pin: str  # stable across nights so rejections and carried changes match the same change
     description: str
     source: str
 
     def to_json(self) -> Dict[str, Any]:
         return {'family': self.family, 'kind': self.kind, 'file': self.file, 'line': self.line, 'old': self.old,
-                'new': self.new, 'inserted_lines': list(self.inserted_lines), 'pin': self.pin,
+                'new': self.new, 'pin': self.pin,
                 'description': self.description, 'source': self.source}
 
     @classmethod
     def from_json(cls, data: Dict[str, Any]) -> 'SafeChange':
         return cls(family=data['family'], kind=data['kind'], file=data['file'], line=data['line'], old=data['old'],
-                   new=data['new'], inserted_lines=list(data['inserted_lines']), pin=data['pin'],
+                   new=data['new'], pin=data['pin'],
                    description=data['description'], source=data['source'])
 
 

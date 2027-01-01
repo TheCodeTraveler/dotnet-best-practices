@@ -164,8 +164,8 @@ class PlanRunnerLabelMovesTests(unittest.TestCase):
         self.assertEqual(plan.family, 'runner-labels')
         self.assertEqual(moves_of(plan), [(44, 'ubuntu-24.04', 'ubuntu-26.04'), (197, 'ubuntu-24.04', 'ubuntu-26.04')])
         for change, job in zip(plan.safe_changes, UBUNTU_JOBS):
-            self.assertEqual((change.family, change.kind, change.file, change.source, change.inserted_lines),
-                             ('runner-labels', 'replace-runner-label', DEVICE_TESTS, 'runner-images-readme', []))
+            self.assertEqual((change.family, change.kind, change.file, change.source),
+                             ('runner-labels', 'replace-runner-label', DEVICE_TESTS, 'runner-images-readme'))
             self.assertEqual(change.pin, 'runner-label:%s:%s' % (DEVICE_TESTS, job))
             self.assertEqual(change.description, 'Move the job %s from ubuntu-24.04 to ubuntu-26.04' % job)
         self.assertEqual(plan.things_to_check, [])
@@ -371,7 +371,7 @@ class RunnerLabelItemTests(unittest.TestCase):
 
     def test_the_filter_ignores_an_xcode_family_change_with_an_apple_label_pin(self):
         pinned = pinned_versions()
-        apple_change = SafeChange('xcode', 'replace-runner-label', DEVICE_TESTS, 44, 'ubuntu-24.04', 'ubuntu-26.04', [],
+        apple_change = SafeChange('xcode', 'replace-runner-label', DEVICE_TESTS, 44, 'ubuntu-24.04', 'ubuntu-26.04',
                                   'apple-label:%s:device_tests_android_runtime' % DEVICE_TESTS, '', 'x')
         thing = ThingToCheck('runner-label-deprecated:ubuntu-24.04', 'x')
         self.assertEqual(drop_items_that_the_planned_moves_fix([thing], [apple_change], pinned), [thing])

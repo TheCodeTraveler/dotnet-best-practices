@@ -77,7 +77,7 @@ jobs:
                     # A repo's own comment on the entry below.
                     # A repo's own comment on the entry below.
                     -   api-level: '37.2'
-                        target: google_apis_ps16k
+                        profile: pixel_9_pro
                         emulator-features: -feature -HardwareDecoder
         steps:
             -   name: Checkout code

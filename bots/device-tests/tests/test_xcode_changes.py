@@ -287,8 +287,8 @@ class TheNightOfTheReleaseCandidateTests(unittest.TestCase):
         self.assertEqual(change_pairs(result), [
             pair_change('11.0.101.1 with Xcode 27.2', '11.0.101.2 with Xcode 27.3')])
         change = result.safe_changes[0]
-        self.assertEqual((change.family, change.kind, change.file, change.line, change.inserted_lines),
-                         ('xcode', 'set-workload-set-and-xcode', '.github/workflows/shared.env', SET_LINE, []))
+        self.assertEqual((change.family, change.kind, change.file, change.line),
+                         ('xcode', 'set-workload-set-and-xcode', '.github/workflows/shared.env', SET_LINE))
         self.assertEqual(change.description, 'Use workload set 11.0.101.2 with Xcode 27.3')
         self.assertEqual(change.source, 'workload-sets:11.0.101.2+macos-runner-image:xcode-27@20261216.0451.1')
         self.assertEqual((result.things_to_check, result.deferred), ([], []))

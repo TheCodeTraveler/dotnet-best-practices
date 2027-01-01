@@ -15,7 +15,7 @@ from newest_xcode_and_os.pinned_versions import read_pinned_versions_from_texts
 from newest_xcode_and_os.version_numbers import feature_band, parse_android_level, parse_utc
 
 from .helpers import FakeDownloader, fixture
-from .test_change_plan import Night, android_with_sixteen_kb_37_3, todays_runner_images
+from .test_change_plan import Night, android_with_37_3, todays_runner_images
 from .test_required_xcode import downloads_for_band_11, pinned_with
 from .test_runner_labels import pinned_versions as pinned_versions_with_labels
 from .test_xcode_changes import (THE_NIGHT_OF_THE_RELEASE_CANDIDATE, listing, listings, ready_images,
@@ -184,9 +184,8 @@ def parse_every_machine_text() -> Dict[str, Any]:
     for key in ('macos-26-arm64', 'xcode-27-arm64', 'ubuntu26'):
         results['rollout-' + key] = runner_labels.parse_rollout_state(
             fixture('runners/rollout-state-%s.json' % key)).to_json()
-    images = android_levels.parse_system_images(fixture('android/google_apis-sys-img2-4.xml'))
-    results['images'] = [image.to_json() for image in images]
-    results['platforms'] = sorted(android_levels.parse_platforms(fixture('android/repository2-3.xml')))
+    results['images'] = sorted(android_levels.parse_system_images(fixture('android/google_apis-sys-img2-4-2026-12-18.xml')))
+    results['platforms'] = sorted(android_levels.parse_platforms(fixture('android/repository2-3-2026-12-18.xml')))
     pinned = read_pinned_versions_from_texts(repo_text('device-tests.yml'), repo_text('shared.env'))
     results['pinned'] = pinned.to_json()
     downloader = FakeDownloader(dict(downloads_for_band_11(), **{
@@ -203,7 +202,7 @@ def parse_every_machine_text() -> Dict[str, Any]:
 
 
 def plan_and_text_of_an_android_change(test: unittest.TestCase) -> Dict[str, Any]:
-    plan = Night(test, android=android_with_sixteen_kb_37_3()).plan()
+    plan = Night(test, android=android_with_37_3()).plan()
     return {'plan': plan.to_json(), 'title': pull_request_text.render_title(plan),
             'body': pull_request_text.render_pull_request_body(plan)}
 

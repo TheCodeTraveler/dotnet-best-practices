@@ -8,15 +8,12 @@ from __future__ import annotations
 import difflib
 import hashlib
 import re
-from typing import Dict, Iterable, List, Tuple, Union
+from typing import Dict, Iterable, List, Tuple
 
 from .data_types import SafeChange
-from .errors import PinnedVersionsFormatError
-from .pinned_versions import (DEFAULT_ANDROID_TARGET, SIXTEEN_KB_TARGET, WORKLOAD_SET_KEY, XCODE_VERSION_KEY,
-                              read_android_legs)
-from .version_numbers import AndroidLevel, parse_android_level, parse_workload_set_with_xcode
+from .pinned_versions import WORKLOAD_SET_KEY, XCODE_VERSION_KEY
+from .version_numbers import parse_workload_set_with_xcode
 
-_API_LEVEL_IN_LINE = re.compile(r"api-level: '(\d+(?:\.\d+)?)'", re.ASCII)
 _NO_NEWLINE_NOTE = '\\ No newline at end of file\n'
 
 
@@ -95,11 +92,11 @@ def _replace_workload_set_and_xcode(lines: List[str], change: SafeChange) -> Non
 
 def _replace_api_level(lines: List[str], change: SafeChange) -> None:
     line = _line_at(lines, change)
-    old_text = "api-level: '%s'" % change.old
-    if line.count(old_text) != 1:
-        raise ValueError('%s line %d: expected %s exactly once but the line is %r'
-                         % (change.file, change.line, old_text, _without_ending(line)))
-    lines[change.line - 1] = line.replace(old_text, "api-level: '%s'" % change.new, 1)
+    level = re.compile(r"(api-level:[ \t]*)'%s'" % re.escape(change.old or ''))
+    if len(level.findall(line)) != 1:
+        raise ValueError('%s line %d: expected the API level %s once but the line is %r'
+                         % (change.file, change.line, change.old, _without_ending(line)))
+    lines[change.line - 1] = level.sub(lambda match: "%s'%s'" % (match.group(1), change.new), line, count=1)
 
 
 def _replace_runner_label(lines: List[str], change: SafeChange) -> None:
@@ -112,46 +109,11 @@ def _replace_runner_label(lines: List[str], change: SafeChange) -> None:
     lines[change.line - 1] = label.sub(change.new or '', line, count=1)
 
 
-def _insertion_order_key(change: SafeChange) -> AndroidLevel:
-    """Inserts after one line go in ascending level order; applying the highest first leaves the lowest nearest the line."""
-    for inserted in change.inserted_lines:
-        match = _API_LEVEL_IN_LINE.search(inserted)
-        if match is not None:
-            return parse_android_level(match.group(1))
-    return AndroidLevel(0, 0, '0')
-
-
-def _insert_after(lines: List[str], change: SafeChange) -> None:
-    anchor = _line_at(lines, change)
-    ending = _ending_of(anchor) or '\n'
-    if not _ending_of(anchor):
-        lines[change.line - 1] = anchor + ending
-    lines[change.line:change.line] = [text + ending for text in change.inserted_lines]
-
-
-def _find_lines_of_removed_leg(text: str, change: SafeChange) -> Tuple[int, int]:
-    """The first and last line of the leg's entry with the comment lines above it, read from the text the change was planned on."""
-    try:
-        legs = read_android_legs(text).legs
-    except PinnedVersionsFormatError as error:
-        raise ValueError('%s: the Android legs can not be read: %s' % (change.file, error))
-    for leg in legs:
-        if leg.api_level_line != change.line:
-            continue
-        if leg.level.text != change.old or leg.target != SIXTEEN_KB_TARGET:
-            raise ValueError('%s line %d: expected the 16 KB leg %s but the leg is %s (%s)'
-                             % (change.file, change.line, change.old, leg.level.text, leg.target))
-        return leg.leading_comment_start, leg.entry_end
-    raise ValueError('%s line %d: no Android leg has its api-level on this line' % (change.file, change.line))
-
-
 _REPLACERS = {
     'set-workload-set-and-xcode': _replace_workload_set_and_xcode,
     'replace-api-level': _replace_api_level,
     'replace-runner-label': _replace_runner_label,
 }
-_INSERTERS = ('insert-android-leg',)
-_REMOVER = 'remove-android-leg'
 
 
 def _list_lines_replaced_by(lines: List[str], change: SafeChange) -> List[int]:
@@ -166,48 +128,16 @@ def apply_changes(text: str, changes: Iterable[SafeChange]) -> str:
 
     replaced_lines: Dict[int, SafeChange] = {}
     for change in changes:
-        if change.kind in _REPLACERS:
-            for number in _list_lines_replaced_by(lines, change):
-                if number in replaced_lines:
-                    raise ValueError('%s line %d is replaced by two changes (%s and %s)'
-                                     % (change.file, number, replaced_lines[number].pin, change.pin))
-                replaced_lines[number] = change
-        elif change.kind not in _INSERTERS and change.kind != _REMOVER:
+        if change.kind not in _REPLACERS:
             raise ValueError('unknown change kind %r' % change.kind)
+        for number in _list_lines_replaced_by(lines, change):
+            if number in replaced_lines:
+                raise ValueError('%s line %d is replaced by two changes (%s and %s)'
+                                 % (change.file, number, replaced_lines[number].pin, change.pin))
+            replaced_lines[number] = change
     for change in changes:
-        if change.kind in _REPLACERS:
-            _REPLACERS[change.kind](lines, change)
-
-    removals = [(change, *_find_lines_of_removed_leg(text, change)) for change in changes if change.kind == _REMOVER]
-    inserts = [change for change in changes if change.kind in _INSERTERS]
-    _check_removals_leave_the_other_changes_alone(removals, replaced_lines, inserts)
-
-    # Edits go from the bottom up, so the line numbers of the ones still to apply stay those of the original text. An insert after
-    # the last line of a removed leg goes first, which leaves the removed lines where they were.
-    edits = sorted([(removed_end, 0, '', removal) for removal, _, removed_end in removals]
-                   + [(insert.line, 1, _insertion_order_key(insert), insert) for insert in inserts],
-                   key=lambda edit: edit[:3], reverse=True)
-    for _, _, _, edit in edits:
-        if edit.kind == _REMOVER:
-            first, last = next((first, last) for removal, first, last in removals if removal is edit)
-            del lines[first - 1:last]
-        else:
-            _insert_after(lines, edit)
+        _REPLACERS[change.kind](lines, change)
     return ''.join(lines)
-
-
-def _check_removals_leave_the_other_changes_alone(removals: List[Tuple[SafeChange, int, int]],
-                                                  replaced_lines: Dict[int, SafeChange], inserts: List[SafeChange]) -> None:
-    for index, (removal, first, last) in enumerate(removals):
-        for number, replacing in replaced_lines.items():
-            if first <= number <= last:
-                raise ValueError('%s line %d is replaced by %s and removed by %s' % (removal.file, number, replacing.pin, removal.pin))
-        for insert in inserts:
-            if first <= insert.line < last:
-                raise ValueError('%s line %d: %s inserts inside the leg that %s removes' % (removal.file, insert.line, insert.pin, removal.pin))
-        for other, other_first, other_last in removals[index + 1:]:
-            if first <= other_last and other_first <= last:
-                raise ValueError('%s: %s and %s remove the same lines' % (removal.file, removal.pin, other.pin))
 
 
 def apply_changes_to_texts(texts: Dict[str, str], changes: Iterable[SafeChange]) -> Dict[str, str]:
@@ -217,17 +147,6 @@ def apply_changes_to_texts(texts: Dict[str, str], changes: Iterable[SafeChange])
             raise ValueError('no text was given for %s' % change.file)
     return {path: apply_changes(text, [change for change in changes if change.file == path])
             for path, text in texts.items()}
-
-
-def _level_text(level: Union[AndroidLevel, str]) -> str:
-    return level.text if isinstance(level, AndroidLevel) else level
-
-
-def android_leg_lines(dash_prefix: str, level: Union[AndroidLevel, str], target: str) -> List[str]:
-    lines = ["%sapi-level: '%s'" % (dash_prefix, _level_text(level))]
-    if target != DEFAULT_ANDROID_TARGET:
-        lines.append('%starget: %s' % (' ' * len(dash_prefix), target))
-    return lines
 
 
 def git_blob_id(text: str) -> str:

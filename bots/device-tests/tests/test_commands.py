@@ -22,7 +22,7 @@ from newest_xcode_and_os.runner_labels import README_URL, ROLLOUT_STATE_URL
 from newest_xcode_and_os.token_owner import TokenStatus
 
 from .helpers import FakeDownloader, FakeGitHub, fixture
-from .test_change_plan import (BASE, BASE_SHA, BOT_BRANCH, NO_PULL_REQUEST, RUN_URL, Night, android_with_sixteen_kb_37_3,
+from .test_change_plan import (BASE, BASE_SHA, BOT_BRANCH, NO_PULL_REQUEST, RUN_URL, Night, android_with_37_3,
                                read_file, todays_runner_images)
 from .test_required_xcode import downloads_for_band_11
 
@@ -35,8 +35,8 @@ DELIMITER_LINE = re.compile(r'^(?P<name>[\w-]+)<<(?P<delimiter>EOF_[0-9a-f]{32})
 
 def todays_downloads() -> Dict[str, Any]:
     mapping: Dict[str, Any] = {
-        SYSTEM_IMAGES_URL: fixture('android/google_apis-sys-img2-4.xml'),
-        PLATFORMS_URL: fixture('android/repository2-3.xml'),
+        SYSTEM_IMAGES_URL: fixture('android/google_apis-sys-img2-4-2026-12-18.xml'),
+        PLATFORMS_URL: fixture('android/repository2-3-2026-12-18.xml'),
         DOTNET_RELEASES_INDEX: fixture('xcode/releases-index.json'),
         README_URL: fixture('runners/README-0e63d4f9d.md'),
     }
@@ -348,7 +348,7 @@ class PlanChangesTests(CommandTestCase):
         self.assertEqual(read_state.call_args[0][1:], (BASE, BOT_BRANCH))
 
     def test_a_planned_change_gives_the_action_and_the_change_list_key(self) -> None:
-        night = Night(self, android=android_with_sixteen_kb_37_3())
+        night = Night(self, android=android_with_37_3())
         self.run_plan(night)
         plan = Plan.from_json(json.loads(read_file(os.path.join(night.out, 'plan.json'))))
         self.assertEqual(plan.pull_request_action, 'open-or-update')
@@ -639,7 +639,7 @@ class UpdateIssueForAPersonTests(CommandTestCase):
         plan = decision_plan('open-or-update')
         plan['safe_changes'] = [{
             'family': 'android', 'kind': 'replace-api-level', 'file': '.github/workflows/device-tests.yml', 'line': 415,
-            'old': '37.2', 'new': '37.3', 'inserted_lines': [], 'pin': 'android-leg:google_apis_ps16k:37',
+            'old': '37.2', 'new': '37.3', 'pin': 'android-api-level',
             'description': 'x', 'source': 'x'}]
         plan['change_list_key'] = 'abcdef012345'
         self.write_plan(plan)

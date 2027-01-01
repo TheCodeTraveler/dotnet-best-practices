@@ -5,5 +5,5 @@ tests name. `test_layer_files.py` reads the layer's files as they are now. The s
 
 | Fixture | sha256 of the original | What differs |
 |---|---|---|
-| `device-tests.yml` | `78c2ec5e53728342ef98d86693f14915e99c69da395e1818455e81f744cd0632` | an older Ubuntu label, more Android levels with a 16 KB one, and a job that builds the Android app once |
+| `device-tests.yml` | `78c2ec5e53728342ef98d86693f14915e99c69da395e1818455e81f744cd0632` | an older Ubuntu label, more Android entries of a repo's own, and a job that builds the Android app once |
 | `shared.env` | `a0b2ab368066de56613a1a8c69f04d964d857bf03e13ce96cb1faf62d466644a` | nothing |

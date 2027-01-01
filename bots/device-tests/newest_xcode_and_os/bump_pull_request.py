@@ -5,9 +5,8 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import android_levels, markers, runner_labels, xcode_changes
-from .data_types import PULL_REQUEST_CHANGE_KINDS, AndroidLeg, PinnedVersions, SafeChange, ThingToCheck
+from .data_types import PULL_REQUEST_CHANGE_KINDS, PinnedVersions, SafeChange, ThingToCheck
 from .errors import GitHubApiError
-from .line_editor import android_leg_lines
 from .markdown_text import markdown_code
 from .pinned_versions import WORKLOAD_SET_KEY, XCODE_VERSION_KEY, is_a_newer_label_of_the_same_family
 from .version_numbers import parse_android_level, parse_workload_set_with_xcode
@@ -17,8 +16,6 @@ CHECKS_FAILED_KEY_PREFIX = 'pull-request-checks-failed:'
 _ANDROID_FILE = markers.PIN_FILES[1]
 _SHARED_ENV_FILE = markers.PIN_FILES[0]
 _CARRIED_SOURCE = 'carried-forward-from-the-open-pull-request'
-_ANDROID_LEVEL_KINDS = ('replace-api-level', 'insert-android-leg')
-_ANDROID_REMOVAL_KIND = 'remove-android-leg'
 _WORKLOAD_SET_AND_XCODE_KINDS = ('set-workload-set-and-xcode',)
 
 _READ_CHECKS_QUERY = """
@@ -153,9 +150,7 @@ def _is_closed_by_a_person(pull: Dict[str, Any]) -> bool:
 
 def _change_pairs(pull: Dict[str, Any]) -> List[Tuple[str, str]]:
     changes = markers.read_change_list(pull.get('body')) or []
-    return [(str(change.get('pin', '')),
-             android_levels.rejection_value_of(change.get('kind'), change.get('old'), str(change.get('new', ''))))
-            for change in changes if change.get('pin')]
+    return [(str(change.get('pin', '')), str(change.get('new', ''))) for change in changes if change.get('pin')]
 
 
 def rebuild_change(pinned: PinnedVersions, change: Dict[str, Any]) -> Optional[SafeChange]:
@@ -166,11 +161,7 @@ def rebuild_change(pinned: PinnedVersions, change: Dict[str, Any]) -> Optional[S
     if not isinstance(pin, str) or not isinstance(new, str) or not new:
         return None
     old = change.get('old') or None
-    inserted_lines = list(change.get('inserted_lines') or [])
-    if kind in _ANDROID_LEVEL_KINDS and not _parse_as_android_levels(new, old):
-        return None
-    if kind == _ANDROID_REMOVAL_KIND and (old is None or new != android_levels.REMOVED_LEG_NEW_VALUE
-                                          or not _parse_as_android_levels(old)):
+    if kind == 'replace-api-level' and not _parse_as_android_levels(new, old):
         return None
     if kind in _WORKLOAD_SET_AND_XCODE_KINDS and not _is_workload_set_with_xcode_text(new, old):
         return None
@@ -180,7 +171,7 @@ def rebuild_change(pinned: PinnedVersions, change: Dict[str, Any]) -> Optional[S
     family, rebuild = family_and_rebuilder
     if change.get('family') != family:
         return None
-    return rebuild(pinned, change, pin, old, new, inserted_lines)
+    return rebuild(pinned, change, pin, old, new)
 
 
 def _is_workload_set_with_xcode_text(new: str, old: Optional[str]) -> bool:
@@ -199,15 +190,13 @@ def _parse_as_android_levels(*texts: Optional[str]) -> bool:
     return True
 
 
-def _carried(change: Dict[str, Any], line: int, old: Optional[str], new: str, inserted_lines: List[str],
-             pin: str, description: str) -> SafeChange:
+def _carried(change: Dict[str, Any], line: int, old: Optional[str], new: str, pin: str, description: str) -> SafeChange:
     return SafeChange(family=change.get('family') or '', kind=change['kind'], file=change['file'], line=line,
-                      old=old, new=new, inserted_lines=inserted_lines, pin=pin, description=description,
-                      source=_CARRIED_SOURCE)
+                      old=old, new=new, pin=pin, description=description, source=_CARRIED_SOURCE)
 
 
-def _rebuild_workload_set_and_xcode(pinned: PinnedVersions, change: Dict[str, Any], pin: str, old: Optional[str], new: str,
-                                    inserted_lines: List[str]) -> Optional[SafeChange]:
+def _rebuild_workload_set_and_xcode(pinned: PinnedVersions, change: Dict[str, Any], pin: str, old: Optional[str],
+                                    new: str) -> Optional[SafeChange]:
     """Carried only while main still holds both old values, so a pair is never half applied."""
     if pin != 'env:' + WORKLOAD_SET_KEY or change['file'] != _SHARED_ENV_FILE:
         return None
@@ -216,79 +205,19 @@ def _rebuild_workload_set_and_xcode(pinned: PinnedVersions, change: Dict[str, An
     if (current_set.value, current_xcode.value) != parse_workload_set_with_xcode(old):
         return None
     new_set, new_xcode = parse_workload_set_with_xcode(new)
-    return _carried(change, current_set.line, old, new, [], pin, 'Use workload set %s with Xcode %s' % (new_set, new_xcode))
+    return _carried(change, current_set.line, old, new, pin, 'Use workload set %s with Xcode %s' % (new_set, new_xcode))
 
 
-def parse_android_pin(pin: str) -> Optional[Tuple[str, int]]:
-    if not pin.startswith('android-leg:'):
+def _rebuild_api_level(pinned: PinnedVersions, change: Dict[str, Any], pin: str, old: Optional[str],
+                       new: str) -> Optional[SafeChange]:
+    entry = pinned.newest_android_entry
+    if pin != android_levels.ANDROID_PIN or change['file'] != _ANDROID_FILE or entry is None or entry.level.text != old:
         return None
-    target, _, major_text = pin[len('android-leg:'):].rpartition(':')
-    if not target or not re.fullmatch(r'\d+', major_text, re.ASCII):
-        return None
-    return target, int(major_text)
+    return _carried(change, entry.line, old, new, pin, android_levels.describe_android_move(old, new))
 
 
-def _is_a_sixteen_kb_leg_the_four_kb_leg_replaces(other: AndroidLeg, moving_leg: AndroidLeg) -> bool:
-    """The 4 KB leg may move onto the level of the 16 KB leg that the same pull request removes; the validator refuses it without the removal."""
-    return other.target == android_levels.SIXTEEN_KB_TARGET and moving_leg.target == android_levels.FOUR_KB_TARGET
-
-
-def _rebuild_api_level(pinned: PinnedVersions, change: Dict[str, Any], pin: str, old: Optional[str], new: str,
-                       inserted_lines: List[str]) -> Optional[SafeChange]:
-    parsed = parse_android_pin(pin)
-    if parsed is None or change['file'] != _ANDROID_FILE or old is None:
-        return None
-    target, major = parsed
-    new_level = parse_android_level(new)
-    for leg in pinned.android_legs:
-        if leg.target == target and leg.level.major == major:
-            if leg.level.text != old:
-                return None
-            if any(other is not leg and other.level == new_level and not _is_a_sixteen_kb_leg_the_four_kb_leg_replaces(other, leg)
-                   for other in pinned.android_legs):
-                return None
-            return _carried(change, leg.api_level_line, old, new, [], pin,
-                            'Move the Android leg from API %s to %s' % (old, new))
-    return None
-
-
-def _rebuild_android_leg_insert(pinned: PinnedVersions, change: Dict[str, Any], pin: str, old: Optional[str],
-                                new: str, inserted_lines: List[str]) -> Optional[SafeChange]:
-    parsed = parse_android_pin(pin)
-    if parsed is None or change['file'] != _ANDROID_FILE or not inserted_lines:
-        return None
-    target, major = parsed
-    new_level = parse_android_level(new)
-    main_already_has_the_leg = any(
-        (leg.level == new_level and not (leg.target == android_levels.SIXTEEN_KB_TARGET
-                                         and target == android_levels.FOUR_KB_TARGET))
-        or (leg.target == target and leg.level.major == major)
-        for leg in pinned.android_legs)
-    if main_already_has_the_leg:
-        return None
-    lower_legs = [leg for leg in pinned.android_legs if leg.level < new_level]
-    line = max(lower_legs, key=lambda leg: leg.level).entry_end if lower_legs else pinned.android_include_line
-    return _carried(change, line, None, new, android_leg_lines(pinned.android_dash_prefix, new_level.text, target), pin,
-                    'Add an Android leg for API %s' % new)
-
-
-def _rebuild_android_leg_removal(pinned: PinnedVersions, change: Dict[str, Any], pin: str, old: Optional[str], new: str,
-                                 inserted_lines: List[str]) -> Optional[SafeChange]:
-    """Carried only while main still has that 16 KB leg at the level the change was planned on."""
-    parsed = parse_android_pin(pin)
-    if parsed is None or change['file'] != _ANDROID_FILE or old is None:
-        return None
-    target, major = parsed
-    if target != android_levels.SIXTEEN_KB_TARGET:
-        return None
-    for leg in pinned.android_legs:
-        if leg.target == target and leg.level.major == major and leg.level.text == old:
-            return _carried(change, leg.api_level_line, old, new, [], pin, 'Remove the 16 KB Android %s leg' % old)
-    return None
-
-
-def _rebuild_runner_label(pinned: PinnedVersions, change: Dict[str, Any], pin: str, old: Optional[str], new: str,
-                          inserted_lines: List[str]) -> Optional[SafeChange]:
+def _rebuild_runner_label(pinned: PinnedVersions, change: Dict[str, Any], pin: str, old: Optional[str],
+                          new: str) -> Optional[SafeChange]:
     """The change list comes from a body a person can edit, so only a rise of one job that device_tests needs is carried."""
     place = runner_labels.parse_runner_label_pin(pin)
     if place is None or place[0] != change['file'] or old is None:
@@ -299,7 +228,7 @@ def _rebuild_runner_label(pinned: PinnedVersions, change: Dict[str, Any], pin: s
         if occurrence.is_movable and (occurrence.file, occurrence.job_id) == place:
             if occurrence.label != old:
                 return None
-            return _carried(change, occurrence.line, old, new, [], pin,
+            return _carried(change, occurrence.line, old, new, pin,
                             runner_labels.describe_runner_label_move(occurrence.job_id, old, new))
     return None
 
@@ -308,7 +237,5 @@ def _rebuild_runner_label(pinned: PinnedVersions, change: Dict[str, Any], pin: s
 _FAMILY_AND_REBUILDER_OF_KIND = {
     'set-workload-set-and-xcode': (xcode_changes.FAMILY, _rebuild_workload_set_and_xcode),
     'replace-api-level': (android_levels.FAMILY, _rebuild_api_level),
-    'insert-android-leg': (android_levels.FAMILY, _rebuild_android_leg_insert),
-    'remove-android-leg': (android_levels.FAMILY, _rebuild_android_leg_removal),
     'replace-runner-label': (runner_labels.RUNNER_LABELS_FAMILY, _rebuild_runner_label),
 }

@@ -52,10 +52,9 @@ class ItemMarkerTests(unittest.TestCase):
 class ChangeListTests(unittest.TestCase):
     CHANGES = [
         {'family': 'android', 'kind': 'replace-api-level', 'file': '.github/workflows/device-tests.yml',
-         'pin': 'android-leg:google_apis:37', 'old': "'37.0'", 'new': "'37.1'", 'inserted_lines': []},
-        {'family': 'android', 'kind': 'insert-android-leg', 'file': '.github/workflows/device-tests.yml',
-         'pin': 'android-leg:google_apis_ps16k:38', 'old': '', 'new': "'38.0'",
-         'inserted_lines': ["-   api-level: '38.0'", "    target: google_apis_ps16k  # a -- b --> c", '- > --> ->']},
+         'pin': 'android-api-level', 'old': "'37.0'", 'new': "'37.1'"},
+        {'family': 'runner-labels', 'kind': 'replace-runner-label', 'file': '.github/workflows/device-tests.yml',
+         'pin': 'runner-label:x', 'old': '', 'new': "a -- b --> c - > --> ->"},
     ]
 
     def test_round_trip_with_hyphens_and_angle_brackets(self) -> None:
@@ -71,29 +70,20 @@ class ChangeListTests(unittest.TestCase):
 
     def test_json_is_compact_sorted_and_ascii(self) -> None:
         marker = markers.change_list_marker([{'family': 'f', 'kind': 'k', 'file': 'x', 'pin': 'p', 'old': 'o\u00e9',
-                                              'new': 'n', 'inserted_lines': []}])
+                                              'new': 'n'}])
         self.assertTrue(marker.isascii())
         payload = marker.split('changes=', 1)[1][:-len(' -->')]
-        self.assertTrue(payload.startswith('[{"family":"f","file":"x","inserted_lines":[],'))
+        self.assertTrue(payload.startswith('[{"family":"f","file":"x","kind":"k",'))
 
     def test_accepts_safe_changes(self) -> None:
         change = SafeChange(family='android', kind='replace-api-level', file='f', line=3, old='a', new='b',
-                            inserted_lines=[], pin='android-leg:google_apis:37', description='d', source='s')
+                            pin='android-api-level', description='d', source='s')
         read_back = markers.read_change_list(markers.change_list_marker([change]))
         self.assertEqual(read_back, [{'family': 'android', 'kind': 'replace-api-level', 'file': 'f',
-                                      'pin': 'android-leg:google_apis:37', 'old': 'a', 'new': 'b',
-                                      'inserted_lines': []}])
-
-    def test_a_leg_removal_round_trips_with_its_level_and_its_removed_marker(self) -> None:
-        change = SafeChange(family='android', kind='remove-android-leg', file='f', line=415, old='37.2', new='removed',
-                            inserted_lines=[], pin='android-leg:google_apis_ps16k:37', description='d', source='s')
-        read_back = markers.read_change_list(markers.change_list_marker([change]))
-        self.assertEqual(read_back, [{'family': 'android', 'kind': 'remove-android-leg', 'file': 'f',
-                                      'pin': 'android-leg:google_apis_ps16k:37', 'old': '37.2', 'new': 'removed',
-                                      'inserted_lines': []}])
+                                      'pin': 'android-api-level', 'old': 'a', 'new': 'b'}])
 
     def test_no_line_numbers_in_the_list(self) -> None:
-        change = SafeChange('a', 'k', 'f', 99, 'o', 'n', [], 'p', 'd', 's')
+        change = SafeChange('a', 'k', 'f', 99, 'o', 'n', 'p', 'd', 's')
         self.assertNotIn('99', markers.change_list_marker([change]))
 
     def test_empty_list_round_trips(self) -> None:
@@ -106,10 +96,8 @@ class ChangeListTests(unittest.TestCase):
                 self.assertIsNone(markers.read_change_list(prefix + payload + ' -->'))
 
     def test_a_list_whose_entries_have_the_wrong_types_is_ignored(self) -> None:
-        good = {'family': 'android', 'kind': 'replace-api-level', 'file': 'f', 'pin': 'p', 'old': 'a', 'new': 'b',
-                'inserted_lines': []}
-        wrong = [dict(good, kind=['replace-api-level']), dict(good, old=5), dict(good, inserted_lines=5),
-                 dict(good, inserted_lines='abc'), dict(good, inserted_lines=[1]), dict(good, new={'a': 1})]
+        good = {'family': 'android', 'kind': 'replace-api-level', 'file': 'f', 'pin': 'p', 'old': 'a', 'new': 'b'}
+        wrong = [dict(good, kind=['replace-api-level']), dict(good, old=5), dict(good, new={'a': 1})]
         for entry in wrong:
             with self.subTest(entry=entry):
                 body = '<!-- nightly-newest-xcode-and-os:changes=%s -->' % json.dumps([good, entry])
@@ -121,8 +109,7 @@ class ChangeListTests(unittest.TestCase):
 
     def test_non_string_values_are_refused(self) -> None:
         with self.assertRaises(ValueError):
-            markers.change_list_marker([{'family': 'f', 'kind': 'k', 'file': 'x', 'pin': 'p', 'old': -1, 'new': 'n',
-                                         'inserted_lines': []}])
+            markers.change_list_marker([{'family': 'f', 'kind': 'k', 'file': 'x', 'pin': 'p', 'old': -1, 'new': 'n'}])
 
     def test_parses_with_plain_json(self) -> None:
         payload = markers.change_list_marker(self.CHANGES).split('changes=', 1)[1][:-len(' -->')]

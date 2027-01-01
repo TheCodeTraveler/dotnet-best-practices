@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import unittest
 from typing import List
-from unittest import mock
 
 from newest_xcode_and_os import change_validator as validator
 from newest_xcode_and_os import line_editor as editor
@@ -10,8 +9,7 @@ from newest_xcode_and_os.markers import PIN_FILES
 from newest_xcode_and_os.runner_labels import make_runner_label_pin
 
 from .test_pinned_versions import replaced_once, with_line_in_job, without_need
-from .test_line_editor import (api_level_change, change, insert_android_leg, label_changes, lines_without, pinned,
-                               remove_android_leg, repo_texts, pair_change)
+from .test_line_editor import api_level_change, change, label_changes, repo_texts, pair_change
 
 SHARED_ENV, DEVICE_TESTS = PIN_FILES
 
@@ -62,52 +60,33 @@ class AcceptedEditsTests(unittest.TestCase):
                 # Assert
                 self.assertEqual(problems, [])
 
-    def test_a_level_that_rises(self) -> None:
-        self.assertEqual(problems_after([api_level_change('36.1', '36.2', 70)], DEVICE_TESTS), [])
+    def test_the_newest_level_rises_within_its_major_and_to_a_new_one(self) -> None:
+        for new in ('37.3', '38.0', '39'):
+            with self.subTest(new):
+                # Act
+                problems = problems_after([api_level_change('37.2', new, 79)], DEVICE_TESTS)
 
-    def test_two_adjacent_levels_that_rise(self) -> None:
-        changes = [api_level_change('29', '29.1', 62), api_level_change('30', '30.1', 63)]
-        self.assertEqual(problems_after(changes, DEVICE_TESTS), [])
+                # Assert
+                self.assertEqual(problems, [])
 
-    def test_a_new_four_kb_leg_and_a_new_sixteen_kb_leg(self) -> None:
-        for changes in ([insert_android_leg('38.0', 'google_apis', 81)],
-                        [insert_android_leg('38.1', 'google_apis_ps16k', 81)],
-                        [insert_android_leg('38.0', 'google_apis', 81), insert_android_leg('38.1', 'google_apis_ps16k', 81)],
-                        [insert_android_leg('39.0', 'google_apis', 81), insert_android_leg('38.0', 'google_apis', 81)]):
-            with self.subTest([c.inserted_lines for c in changes]):
-                self.assertEqual(problems_after(changes, DEVICE_TESTS), [])
+    def test_a_comment_and_the_spacing_on_the_line_of_the_newest_level_stay(self) -> None:
+        for line in ("-   api-level: '37.2' # Android 17\n", "-   api-level:   '37.2'\n"):
+            with self.subTest(line):
+                # Arrange
+                texts = repo_texts()
+                texts[DEVICE_TESTS] = replaced_once(texts[DEVICE_TESTS], "-   api-level: '37.2'\n", line)
 
-    def test_a_level_that_rises_next_to_an_inserted_leg(self) -> None:
-        changes = [api_level_change('36.1', '36.2', 70), insert_android_leg('36.3', 'google_apis_ps16k', 70)]
-        self.assertEqual(problems_after(changes, DEVICE_TESTS), [])
+                # Act
+                head = editor.apply_changes_to_texts(texts, [api_level_change('37.2', '37.3', 79)])
+                problems = validator.validate_changes(texts, head)
 
-    def test_a_one_line_entry_that_rises(self) -> None:
-        texts = repo_texts()
-        edited = replaced_once(texts[DEVICE_TESTS], "-   api-level: '35'\n", "-   api-level: '35.1'\n")
-        self.assertEqual(problems_of_edited_text(DEVICE_TESTS, edited), [])
-
-    def test_a_rising_level_and_an_inserted_leg_in_one_edit(self) -> None:
-        changes = [api_level_change('37.2', '37.3', 79), insert_android_leg('38.0', 'google_apis', 81)]
-        self.assertEqual(problems_after(changes, DEVICE_TESTS), [])
-
-    def test_a_sixteen_kb_leg_removed_while_the_four_kb_leg_takes_its_level(self) -> None:
-        changes = [api_level_change('37.0', '37.2', 75), remove_android_leg('37.2', 79)]
-        self.assertEqual(problems_after(changes, DEVICE_TESTS), [])
-
-    def test_a_removal_with_a_replacement_above_it_and_an_insert_of_a_new_major(self) -> None:
-        texts = repo_texts()
-        changes = [api_level_change('36.1', '36.2', 70), api_level_change('37.0', '37.3', 75), remove_android_leg('37.2', 79),
-                   insert_android_leg('38.0', 'google_apis', 81)]
-        self.assertEqual(validator.validate_changes(texts, editor.apply_changes_to_texts(texts, changes)), [])
-
-    def test_a_removal_after_the_four_kb_leg_took_a_newer_level(self) -> None:
-        changes = [api_level_change('37.0', '37.3', 75), remove_android_leg('37.2', 79)]
-        self.assertEqual(problems_after(changes, DEVICE_TESTS), [])
+                # Assert
+                self.assertEqual(problems, [])
+                self.assertEqual(head[DEVICE_TESTS], replaced_once(texts[DEVICE_TESTS], "'37.2'", "'37.3'"))
 
     def test_every_editor_output_with_many_changes_passes_the_whole_set_check(self) -> None:
         texts = repo_texts()
-        changes = [pair_change(), api_level_change('36.1', '36.2', 70),
-                   insert_android_leg('38.0', 'google_apis', 81)]
+        changes = runner_moves() + [pair_change(), api_level_change('37.2', '38.0', 79)]
         self.assertEqual(validator.validate_changes(texts, editor.apply_changes_to_texts(texts, changes)), [])
 
     def test_each_runner_label_move_alone_and_all_together(self) -> None:
@@ -116,20 +95,6 @@ class AcceptedEditsTests(unittest.TestCase):
             with self.subTest(move.line):
                 self.assertEqual(problems_after([move], DEVICE_TESTS), [])
         self.assertEqual(problems_after(moves, DEVICE_TESTS), [])
-
-    def test_runner_label_moves_together_with_an_api_level_rise_and_an_inserted_leg(self) -> None:
-        texts = repo_texts()
-        changes = runner_moves() + [api_level_change('37.2', '37.3', 79), insert_android_leg('38.0', 'google_apis', 81)]
-        self.assertEqual(validator.validate_changes(texts, editor.apply_changes_to_texts(texts, changes)), [])
-
-    def test_a_busy_night_of_twelve_blocks_stays_under_the_cap_of_sixteen(self) -> None:
-        texts = repo_texts()
-        changes = runner_moves() + [pair_change(),
-                                    api_level_change('27', '27.1', 51), api_level_change('28', '28.1', 60),
-                                    api_level_change('29', '29.1', 62), api_level_change('32', '32.1', 65),
-                                    api_level_change('34', '34.1', 67), api_level_change('36.1', '36.2', 70),
-                                    api_level_change('37.0', '37.1', 75), api_level_change('37.2', '37.3', 79)]
-        self.assertEqual(validator.validate_changes(texts, editor.apply_changes_to_texts(texts, changes)), [])
 
     def test_a_carriage_return_base_with_carriage_return_moves(self) -> None:
         base = repo_texts()[DEVICE_TESTS].replace('\n', '\r\n')
@@ -156,7 +121,7 @@ class WithoutAnAndroidJobTests(unittest.TestCase):
 
     def test_the_android_levels_of_a_job_that_the_bot_leaves_alone_cannot_change(self) -> None:
         # Arrange
-        head = replaced_once(self.base, "-   api-level: '36.1'\n", "-   api-level: '36.2'\n")
+        head = replaced_once(self.base, "-   api-level: '37.2'\n", "-   api-level: '37.3'\n")
 
         # Act
         problems = validator.validate_file_change(DEVICE_TESTS, self.base, head)
@@ -209,8 +174,15 @@ class RejectedEditsTests(unittest.TestCase):
         self.assert_rejected(problems, 'only a workload set or Xcode value may change in shared.env (a workload set is like 11.0.100 or 11.0.101.1; an Xcode is X.Y)')
         self.assertFalse(any('preview' in problem for problem in problems), problems)
 
-    def test_an_unquoted_level(self) -> None:
-        self.assert_rejected(self.edit_device_tests("-   api-level: '36.1'\n", '-   api-level: 36.2\n'), 'single quotes')
+    def test_an_unquoted_or_double_quoted_newest_level(self) -> None:
+        for new in ('37.3', '"37.3"'):
+            with self.subTest(new):
+                self.assert_rejected(self.edit_device_tests("-   api-level: '37.2'\n", '-   api-level: %s\n' % new), 'single quotes')
+
+    def test_another_indent_or_comment_on_the_line_of_the_newest_level(self) -> None:
+        for line in ("                        -   api-level: '37.3'", "                    -   api-level: '37.3' # why"):
+            with self.subTest(line):
+                self.assert_rejected(self.edit_line(79, line), 'may change only its level')
 
     def test_a_changed_emulator_features_value(self) -> None:
         lines = repo_texts()[DEVICE_TESTS].split('\n')
@@ -219,16 +191,40 @@ class RejectedEditsTests(unittest.TestCase):
         lines[number] += ',-Extra'
         self.assert_rejected(problems_of_edited_text(DEVICE_TESTS, '\n'.join(lines)), 'api-level line')
 
-    def test_an_inserted_ram_size_line(self) -> None:
-        texts = repo_texts()
-        lines = texts[DEVICE_TESTS].split('\n')
-        lines.insert(70, ' ' * 24 + 'ram-size: 2048M')
-        self.assert_rejected(problems_of_edited_text(DEVICE_TESTS, '\n'.join(lines)), 'new Android leg')
+    def test_an_added_line(self) -> None:
+        for number, line in ((81, "                    -   api-level: '38.0'"), (81, '                        ram-size: 2048M'),
+                             (40, '    # A comment.')):
+            with self.subTest(line):
+                # Arrange
+                lines = repo_texts()[DEVICE_TESTS].split('\n')
+                lines.insert(number, line)
+
+                # Act
+                problems = problems_of_edited_text(DEVICE_TESTS, '\n'.join(lines))
+
+                # Assert
+                self.assert_rejected(problems, 'a line was added')
 
     def test_a_deleted_line(self) -> None:
-        lines = repo_texts()[DEVICE_TESTS].split('\n')
-        del lines[67]
-        self.assert_rejected(problems_of_edited_text(DEVICE_TESTS, '\n'.join(lines)), 'deleted')
+        # An older entry, the newest entry, a key of an entry and a comment.
+        for number in (68, 79, 80, 78):
+            with self.subTest(number):
+                # Arrange
+                lines = repo_texts()[DEVICE_TESTS].split('\n')
+                del lines[number - 1]
+
+                # Act
+                problems = problems_of_edited_text(DEVICE_TESTS, '\n'.join(lines))
+
+                # Assert
+                self.assert_rejected(problems, 'a line was deleted')
+
+    def test_an_added_or_deleted_line_of_shared_env(self) -> None:
+        texts = repo_texts()
+        for edited, word in ((texts[SHARED_ENV] + 'DeviceTests_Channel=11.0\n', 'added'),
+                             (texts[SHARED_ENV].split('\n', 1)[1], 'deleted')):
+            with self.subTest(word):
+                self.assert_rejected(problems_of_edited_text(SHARED_ENV, edited), 'a line was ' + word)
 
     def test_a_workload_set_that_does_not_rise(self) -> None:
         for edited_value in ['11.0.101', '11.0.100']:
@@ -359,22 +355,8 @@ class RejectedEditsTests(unittest.TestCase):
 
     def test_a_base_with_no_needs_line_cannot_be_read(self) -> None:
         base = replaced_once(repo_texts()[DEVICE_TESTS], '        needs: [ device_tests_', '        needs_x: [ device_tests_')
-        self.assert_rejected(validator.validate_file_change(DEVICE_TESTS, base, base + '# x\n'), "can't be read")
-
-    def test_too_many_blocks(self) -> None:
-        lines = repo_texts()[DEVICE_TESTS].split('\n')
-        for number in range(1, 341, 20):
-            lines[number] += ' x'
-        self.assert_rejected(problems_of_edited_text(DEVICE_TESTS, '\n'.join(lines)), 'changed blocks')
-
-    def test_blocks_are_counted_across_files(self) -> None:
-        texts = repo_texts()
-        changes = [pair_change(), api_level_change('29', '29.1', 62),
-                   api_level_change('27', '27.1', 51), api_level_change('28', '28.1', 60), api_level_change('36.1', '36.2', 70)]
-        head = editor.apply_changes_to_texts(texts, changes)
-        self.assertEqual(validator.validate_changes(texts, head), [])
-        with mock.patch.object(validator, 'MAX_CHANGED_BLOCKS', 4):
-            self.assert_rejected(validator.validate_changes(texts, head), 'in total')
+        head = replaced_once(base, "'37.2'", "'37.3'")
+        self.assert_rejected(validator.validate_file_change(DEVICE_TESTS, base, head), "can't be read")
 
     def test_an_introduced_carriage_return(self) -> None:
         texts = repo_texts()
@@ -384,80 +366,25 @@ class RejectedEditsTests(unittest.TestCase):
 
     def test_a_removed_final_newline(self) -> None:
         edited = repo_texts()[SHARED_ENV].rstrip('\n')
-        self.assert_rejected(problems_of_edited_text(SHARED_ENV, edited))
+        self.assert_rejected(problems_of_edited_text(SHARED_ENV, edited), 'a line was deleted')
 
-    def test_a_lower_or_equal_level(self) -> None:
-        for new in ('36.0', '35'):
+    def test_a_lower_or_equal_newest_level(self) -> None:
+        for new in ('37.1', '36.0', '37.02'):
             with self.subTest(new):
-                self.assert_rejected(self.edit_device_tests("-   api-level: '36.1'\n", "-   api-level: '%s'\n" % new), 'may only rise')
+                self.assert_rejected(self.edit_device_tests("-   api-level: '37.2'\n", "-   api-level: '%s'\n" % new), 'may only rise')
 
-    def test_a_level_that_moves_to_another_major(self) -> None:
-        self.assert_rejected(self.edit_device_tests("-   api-level: '36.1'\n", "-   api-level: '38.0'\n"), 'another major')
-        self.assert_rejected(self.edit_device_tests("-   api-level: '35'\n", "-   api-level: '36'\n"), 'another major')
+    def test_a_second_changed_entry(self) -> None:
+        for old, new, line in (('36.1', '36.2', 70), ('37.0', '37.1', 75), ('27', '38', 51)):
+            with self.subTest(old):
+                # Act
+                alone = problems_after([api_level_change(old, new, line)], DEVICE_TESTS)
+                with_the_newest = problems_after([api_level_change(old, new, line), api_level_change('37.2', '37.3', 79)],
+                                                 DEVICE_TESTS)
 
-    def test_a_removed_sixteen_kb_leg_whose_major_has_no_four_kb_leg_at_or_above_it(self) -> None:
-        self.assert_rejected(problems_after([remove_android_leg('37.2', 79)], DEVICE_TESTS), 'keeps a 4 KB leg')
-        self.assert_rejected(problems_after([api_level_change('37.0', '37.1', 75), remove_android_leg('37.2', 79)], DEVICE_TESTS),
-                             'keeps a 4 KB leg')
-
-    def test_a_removed_sixteen_kb_leg_that_comes_back_in_the_same_major(self) -> None:
-        # Arrange
-        changes = [api_level_change('37.0', '37.2', 75), remove_android_leg('37.2', 79),
-                   insert_android_leg('37.3', 'google_apis_ps16k', 81)]
-
-        # Act
-        problems = problems_after(changes, DEVICE_TESTS)
-
-        # Assert
-        self.assert_rejected(problems, 'may not come back')
-
-    def test_a_level_moved_onto_the_level_of_a_sixteen_kb_leg_that_stays(self) -> None:
-        self.assert_rejected(problems_after([api_level_change('37.0', '37.2', 75)], DEVICE_TESTS), 'no longer be read')
-
-    def test_a_removed_four_kb_leg(self) -> None:
-        texts = repo_texts()
-        head = '\n'.join(lines_without(texts[DEVICE_TESTS], 72, 76))
-        self.assert_rejected(validator.validate_file_change(DEVICE_TESTS, texts[DEVICE_TESTS], head), 'deleted')
-
-    def test_a_deleted_comment_line_of_another_leg(self) -> None:
-        texts = repo_texts()
-        lines = texts[DEVICE_TESTS].split('\n')
-        head = '\n'.join(lines[:76] + lines[77:])
-        self.assert_rejected(validator.validate_file_change(DEVICE_TESTS, texts[DEVICE_TESTS], head), 'deleted')
-
-    def test_a_removal_that_leaves_the_comment_lines_behind(self) -> None:
-        texts = repo_texts()
-        head = '\n'.join(lines_without(texts[DEVICE_TESTS], 79, 81))
-        self.assert_rejected(validator.validate_file_change(DEVICE_TESTS, texts[DEVICE_TESTS], head))
-
-    def test_a_removal_that_takes_a_line_of_another_entry_too(self) -> None:
-        texts = repo_texts()
-        head = '\n'.join(lines_without(texts[DEVICE_TESTS], 77, 82))
-        self.assert_rejected(validator.validate_file_change(DEVICE_TESTS, texts[DEVICE_TESTS], head))
-
-    def test_a_removal_that_leaves_part_of_the_entry_behind(self) -> None:
-        texts = repo_texts()
-        head = '\n'.join(lines_without(texts[DEVICE_TESTS], 77, 80))
-        self.assert_rejected(validator.validate_file_change(DEVICE_TESTS, texts[DEVICE_TESTS], head))
-
-    def test_a_removal_outside_the_device_tests_file(self) -> None:
-        texts = repo_texts()
-        lines = texts[SHARED_ENV].split('\n')
-        self.assert_rejected(validator.validate_file_change(SHARED_ENV, texts[SHARED_ENV], '\n'.join(lines[:3] + lines[4:])))
-
-    def test_two_legs_of_one_major_and_target(self) -> None:
-        self.assert_rejected(problems_after([insert_android_leg('37.1', 'google_apis', 81)], DEVICE_TESTS), 'target')
-
-    def test_an_insert_outside_the_android_list(self) -> None:
-        change_outside = change('insert-android-leg', DEVICE_TESTS, 100,
-                                inserted=editor.android_leg_lines(pinned().android_dash_prefix, '38.0', 'google_apis'))
-        self.assert_rejected(problems_after([change_outside], DEVICE_TESTS), 'right after the last line of an existing leg')
-
-    def test_an_insert_inside_an_existing_leg_would_move_its_later_keys_to_the_new_leg(self) -> None:
-        for level, target, after_line in (('31', 'google_apis', 60), ('38.0', 'google_apis', 80), ('26', 'google_apis', 51)):
-            with self.subTest(level=level, after_line=after_line):
-                problems = problems_after([insert_android_leg(level, target, after_line)], DEVICE_TESTS)
-                self.assert_rejected(problems, 'right after the last line of an existing leg')
+                # Assert
+                for problems in (alone, with_the_newest):
+                    self.assertEqual(len(problems), 1, problems)
+                    self.assertIn('line %d: only the api-level line of the newest Android' % line, problems[0])
 
     def test_a_carriage_return_added_to_one_line_of_a_file_that_already_mixes_endings(self) -> None:
         base = repo_texts()[SHARED_ENV]
@@ -467,18 +394,6 @@ class RejectedEditsTests(unittest.TestCase):
         self.assert_rejected(validator.validate_file_change(SHARED_ENV, mixed, head), 'line ending')
         same_ending = replaced_once(mixed, 'DeviceTests_Xcode_Version=27.2\n', 'DeviceTests_Xcode_Version=27.3\n')
         self.assertEqual(validator.validate_file_change(SHARED_ENV, mixed, same_ending), [])
-
-    def test_an_insert_with_another_dash_prefix(self) -> None:
-        change_wrong = change('insert-android-leg', DEVICE_TESTS, 81,
-                              inserted=editor.android_leg_lines('                -   ', '38.0', 'google_apis'))
-        self.assert_rejected(problems_after([change_wrong], DEVICE_TESTS), 'dash prefix')
-
-    def test_an_inserted_leg_at_a_level_that_is_already_there(self) -> None:
-        # Act
-        problems = problems_after([insert_android_leg('36.1', 'google_apis', 81)], DEVICE_TESTS)
-
-        # Assert
-        self.assert_rejected(problems, 'appears twice')
 
     def test_a_file_added_or_removed(self) -> None:
         texts = repo_texts()

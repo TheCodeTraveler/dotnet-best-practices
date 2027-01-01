@@ -60,7 +60,7 @@ class LayerFilesTests(unittest.TestCase):
 
         # Assert
         self.assertEqual((jobs.missing, jobs.not_judged), ([], {}))
-        self.assertTrue(pinned.android_legs)
+        self.assertIsNotNone(pinned.newest_android_entry)
         self.assertEqual([occurrence.job_id for occurrence in pinned.apple_label.occurrences], list(APPLE_JOBS))
         self.assertEqual(sorted(movable_labels(pinned)), sorted([ANDROID_JOB, WINDOWS_JOB]))
 
@@ -139,7 +139,7 @@ class MadeUpBumpOfTheLayerTests(unittest.TestCase):
         numbers = old_set.split('.')
         new_set = '.'.join(numbers[:3] + [str(int(numbers[3]) + 1 if len(numbers) > 3 else 1)])
         new_xcode = '%s.%d' % (old_xcode.split('.')[0], int(old_xcode.split('.')[1]) + 1)
-        old_level = max(leg.level for leg in pinned.android_legs)
+        old_level = pinned.newest_android_entry.level
         new_level = '%d.%d' % (old_level.major, old_level.minor + 1)
         labels = movable_labels(pinned)
         new_ubuntu = 'ubuntu-%d.04' % (parse_ubuntu_or_windows_label(labels[ANDROID_JOB]).number[0] + 2)
@@ -151,7 +151,7 @@ class MadeUpBumpOfTheLayerTests(unittest.TestCase):
 
         night = Night(
             self,
-            android=android_json({old_level.text, new_level}, set()),
+            android=android_json({old_level.text, new_level}),
             required=required_xcode([workload_set(old_set, old_xcode), workload_set(new_set, new_xcode)]),
             images={'status': 'ok', 'rows': [row(apple_label, 'arm64'), row(new_ubuntu, 'x64'), row(new_windows, 'x64')],
                     'rollout_states': {'the-image': {'deployed_build': '1.2', 'message': 'Deployed', 'deploying_to': None}},
@@ -175,7 +175,7 @@ class MadeUpBumpOfTheLayerTests(unittest.TestCase):
                          ['replace-api-level', 'replace-runner-label', 'replace-runner-label', 'set-workload-set-and-xcode'])
         self.assertEqual(problems, [])
         self.assertEqual((after.shared_env[WORKLOAD_SET_KEY].value, after.shared_env[XCODE_VERSION_KEY].value), (new_set, new_xcode))
-        self.assertEqual(max(leg.level for leg in after.android_legs).text, new_level)
+        self.assertEqual(after.newest_android_entry.level.text, new_level)
         self.assertEqual(movable_labels(after), {ANDROID_JOB: new_ubuntu, WINDOWS_JOB: new_windows})
 
 

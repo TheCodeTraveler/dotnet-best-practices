@@ -36,7 +36,7 @@ def workload_set_and_xcode_change(base_text: str, new: str = '11.0.101.2 with Xc
     line = next(number for number, text in enumerate(base_text.split('\n'), 1)
                 if text == 'DeviceTests_WorkloadSet_Version=11.0.101.1')
     return SafeChange(family='xcode', kind='set-workload-set-and-xcode', file=SHARED_ENV, line=line,
-                      old='11.0.101.1 with Xcode 27.2', new=new, inserted_lines=[],
+                      old='11.0.101.1 with Xcode 27.2', new=new,
                       pin='env:DeviceTests_WorkloadSet_Version', description='', source='')
 
 
@@ -116,7 +116,7 @@ DEVICE_TESTS = '.github/workflows/device-tests.yml'
 
 def runner_move(file: str, line: int, job: str, old: str, new: str, family: str = 'runner-labels',
                 pin_prefix: str = 'runner-label:') -> SafeChange:
-    return SafeChange(family=family, kind='replace-runner-label', file=file, line=line, old=old, new=new, inserted_lines=[],
+    return SafeChange(family=family, kind='replace-runner-label', file=file, line=line, old=old, new=new,
                       pin='%s%s:%s' % (pin_prefix, file, job), description='', source='runner-images-readme')
 
 
@@ -428,7 +428,7 @@ class RefusalTests(unittest.TestCase):
     def test_refuses_validator_for_a_pair_that_lowers_the_workload_set(self) -> None:
         # Arrange
         lowering = SafeChange(family='xcode', kind='set-workload-set-and-xcode', file=SHARED_ENV, line=6,
-                              old='11.0.101.1 with Xcode 27.2', new='11.0.099 with Xcode 27.3', inserted_lines=[],
+                              old='11.0.101.1 with Xcode 27.2', new='11.0.099 with Xcode 27.3',
                               pin='env:DeviceTests_WorkloadSet_Version', description='', source='test')
 
         # Act & Assert
@@ -447,32 +447,13 @@ class RefusalTests(unittest.TestCase):
         scenario.head_texts[DEVICE_TESTS] = scenario.head_texts[DEVICE_TESTS].replace('runs-on: ubuntu-26.04', 'runs-on: ubuntu-28.04', 1)
         self.assert_refused(scenario, 'exact-changes')
 
-    def test_refuses_levels_rise_for_a_replacement_that_does_not_rise(self) -> None:
-        scenario = Scenario()
-        scenario.plan['safe_changes'] = [SafeChange(
-            family='android', kind='replace-api-level', file='.github/workflows/device-tests.yml', line=51, old='28',
-            new='27', inserted_lines=[], pin='android-leg:default:28', description='', source='').to_json()]
-        self.assert_refused(scenario, 'levels-rise')
+    def newest_android_move(self, new: str = '38.0', old: str = '37.2', line: int = 79) -> SafeChange:
+        return SafeChange(family='android', kind='replace-api-level', file=DEVICE_TESTS, line=line, old=old, new=new,
+                          pin='android-api-level', description='', source='')
 
-    def test_refuses_levels_rise_for_an_inserted_leg_below_an_existing_one(self) -> None:
-        scenario = Scenario()
-        scenario.plan['safe_changes'] = [SafeChange(
-            family='android', kind='insert-android-leg', file='.github/workflows/device-tests.yml', line=51, old=None,
-            new=None, inserted_lines=["                    -   api-level: '36.0'"], pin='android-leg:google_apis:36',
-            description='', source='').to_json()]
-        self.assert_refused(scenario, 'levels-rise')
-
-    def sixteen_kb_removal(self, level: str = '37.2', line: int = 79) -> SafeChange:
-        return SafeChange(family='android', kind='remove-android-leg', file=DEVICE_TESTS, line=line, old=level, new='removed',
-                          inserted_lines=[], pin='android-leg:google_apis_ps16k:37', description='', source='')
-
-    def four_kb_move(self) -> SafeChange:
-        return SafeChange(family='android', kind='replace-api-level', file=DEVICE_TESTS, line=75, old='37.0', new='37.2',
-                          inserted_lines=[], pin='android-leg:google_apis:37', description='', source='')
-
-    def test_approves_the_removal_of_a_sixteen_kb_leg_with_the_four_kb_leg_taking_its_level(self) -> None:
+    def test_approves_a_move_of_the_newest_android_level(self) -> None:
         # Arrange
-        scenario = scenario_with([self.four_kb_move(), self.sixteen_kb_removal()])
+        scenario = scenario_with([self.newest_android_move()])
 
         # Act
         result, _ = scenario.check()
@@ -480,36 +461,28 @@ class RefusalTests(unittest.TestCase):
         # Assert
         self.assertEqual(result.refusals, [])
 
-    def test_refuses_a_removal_of_a_sixteen_kb_leg_that_leaves_the_major_without_a_four_kb_leg_at_its_level(self) -> None:
-        self.assert_refused(scenario_with([self.sixteen_kb_removal()]), 'validator')
+    def test_refuses_validator_for_an_android_move_that_the_bot_never_makes_even_when_the_head_matches(self) -> None:
+        for name, move in (('a lower level', self.newest_android_move('37.1')),
+                           ('an older entry', self.newest_android_move('37.1', '37.0', 75))):
+            with self.subTest(name):
+                # Act & Assert
+                self.assert_refused(scenario_with([move]), 'validator')
 
-    def test_refuses_a_removal_of_a_four_kb_leg(self) -> None:
-        scenario = scenario_with([self.four_kb_move(), self.sixteen_kb_removal()])
-        lines = SHA_PINNED_TEXT[DEVICE_TESTS].split('\n')
-        scenario.head_texts[DEVICE_TESTS] = '\n'.join(lines[:71] + lines[76:])
-        scenario.plan = {'safe_changes': [self.sixteen_kb_removal('37.0', 75).to_json()]}
-        scenario.compare['files'] = [{'filename': DEVICE_TESTS, 'status': 'modified'}]
+    def test_refuses_a_head_that_adds_or_deletes_a_line(self) -> None:
+        for name, edit in (('added', lambda lines: lines.insert(81, "                    -   api-level: '39'")),
+                           ('deleted', lambda lines: lines.pop(69))):
+            with self.subTest(name):
+                # Arrange
+                scenario = scenario_with([self.newest_android_move()])
+                lines = scenario.head_texts[DEVICE_TESTS].split('\n')
+                edit(lines)
+                scenario.head_texts[DEVICE_TESTS] = '\n'.join(lines)
 
-        approval, _ = scenario.run('created')
+                # Act
+                approval = self.assert_refused(scenario, 'validator')
 
-        self.assertTrue({'exact-changes', 'validator', 'levels-rise'} <= set(approval['refusals']), approval['refusals'])
-
-    def test_refuses_a_removal_at_another_level_than_the_one_the_plan_states(self) -> None:
-        scenario = scenario_with([self.four_kb_move(), self.sixteen_kb_removal()])
-        scenario.plan = {'safe_changes': [self.four_kb_move().to_json(), self.sixteen_kb_removal('37.1').to_json()]}
-        self.assert_refused(scenario, 'exact-changes')
-        self.assert_refused(scenario, 'levels-rise')
-
-    def test_refuses_a_head_that_removes_more_lines_than_the_planned_leg(self) -> None:
-        scenario = scenario_with([self.four_kb_move(), self.sixteen_kb_removal()])
-        lines = scenario.head_texts[DEVICE_TESTS].split('\n')
-        scenario.head_texts[DEVICE_TESTS] = '\n'.join(lines[:76] + lines[77:])
-        self.assert_refused(scenario, 'exact-changes')
-
-    def test_refuses_a_head_that_removes_a_leg_the_plan_does_not_list(self) -> None:
-        scenario = scenario_with([self.four_kb_move(), self.sixteen_kb_removal()])
-        scenario.plan = {'safe_changes': [self.four_kb_move().to_json()]}
-        self.assert_refused(scenario, 'exact-changes')
+                # Assert
+                self.assertIn('exact-changes', approval['refusals'])
 
     def test_refuses_threads_with_text_that_leads_with_what_to_do(self) -> None:
         scenario = Scenario()

@@ -21,7 +21,7 @@ def fake_github(answer) -> FakeGitHub:
 
 def change(old, new) -> SafeChange:
     return SafeChange(family='xcode', kind='set-workload-set-and-xcode', file='f', line=1, old=old, new=new,
-                      inserted_lines=[], pin='p', description='d', source='s')
+                      pin='p', description='d', source='s')
 
 
 class ReadBranchRulesTests(unittest.TestCase):
@@ -113,7 +113,7 @@ class RenamedRequiredChecksTests(unittest.TestCase):
                          [('Build (xcode-27)', 'Build (xcode-28)')])
         self.assertEqual(renamed_required_checks(change('ı-1', 'ı-2'), ['A ı-1']), [('A ı-1', 'A ı-2')])
 
-    def test_an_insertion_or_an_unchanged_value_renames_nothing(self):
+    def test_a_missing_or_an_unchanged_value_renames_nothing(self):
         self.assertEqual(renamed_required_checks(change(None, '27.3'), self.CONTEXTS), [])
         self.assertEqual(renamed_required_checks(change('27.2', None), self.CONTEXTS), [])
         self.assertEqual(renamed_required_checks(change('27.2', '27.2'), ['27.2']), [])

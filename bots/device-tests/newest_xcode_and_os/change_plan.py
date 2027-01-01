@@ -164,12 +164,8 @@ def _current_value_of(pinned: PinnedVersions, change: Mapping[str, Any]) -> Opti
             return '%s with Xcode %s' % (pinned.shared_env[WORKLOAD_SET_KEY].value, pinned.shared_env[XCODE_VERSION_KEY].value)
         value = pinned.shared_env.get(key)
         return value.value if value is not None else None
-    android_pin = bump_pull_request.parse_android_pin(pin)
-    if android_pin is not None:
-        target, major = android_pin
-        for leg in pinned.android_legs:
-            if leg.target == target and leg.level.major == major:
-                return leg.level.text
+    if pin == android_levels.ANDROID_PIN and pinned.newest_android_entry is not None:
+        return pinned.newest_android_entry.level.text
     if pin.startswith('apple-label:') and pinned.apple_label is not None:
         return pinned.apple_label.label
     runner_label_place = runner_labels.parse_runner_label_pin(pin)
@@ -218,7 +214,7 @@ def _why_the_jobs_are_off(job_ids: Iterable[str], pinned: PinnedVersions) -> str
 
 def _find_families_that_are_off(pinned: PinnedVersions) -> Dict[str, str]:
     reasons = {}
-    if not pinned.android_legs:
+    if pinned.newest_android_entry is None:
         reasons[ANDROID_FAMILY] = _why_the_jobs_are_off((ANDROID_JOB,), pinned)
     if pinned.apple_label is None:
         reasons[XCODE_FAMILY] = _why_the_jobs_are_off(APPLE_JOBS, pinned)
@@ -260,9 +256,6 @@ def _carry_forward(pinned: PinnedVersions, base_texts: Mapping[str, str], family
             notes.append(_dropped_note(pinned, entry, None))
             continue
         rebuilt_entries.append((entry, rebuilt))
-    # A 16 KB leg removal and the 4 KB leg's move onto its level are only valid together, so the whole set is tried first.
-    if rebuilt_entries and _validate_safe_changes(base_texts, [rebuilt for _, rebuilt in rebuilt_entries]) is None:
-        return [rebuilt for _, rebuilt in rebuilt_entries]
     for entry, rebuilt in rebuilt_entries:
         problem = _validate_safe_changes(base_texts, carried + [rebuilt])
         if problem is not None:
@@ -274,7 +267,7 @@ def _carry_forward(pinned: PinnedVersions, base_texts: Mapping[str, str], family
 
 def _dropped_note(pinned: PinnedVersions, entry: Mapping[str, Any], reason: Optional[str]) -> str:
     old, new = entry.get('old'), entry.get('new')
-    change = '(%s to %s)' % (markdown_code(old), markdown_code(new)) if old else '(new leg %s)' % markdown_code(new)
+    change = '(%s to %s)' % (markdown_code(old), markdown_code(new)) if old else '(%s)' % markdown_code(new)
     if reason is None:
         current = _current_value_of(pinned, entry)
         reason = 'main now has %s' % markdown_code(current) if old and current and current != old else 'it no longer applies to main'
@@ -317,9 +310,7 @@ def _route_required_check_renames(safe_changes: List[SafeChange], required_check
     for_a_person: List[ChangeForAPerson] = []
     for change in safe_changes:
         is_a_runner_label_move = change.kind == 'replace-runner-label'
-        if change.kind == 'remove-android-leg':
-            renames = []
-        elif is_a_runner_label_move and not _does_the_moved_job_name_hold_its_old_label(change, base_texts):
+        if is_a_runner_label_move and not _does_the_moved_job_name_hold_its_old_label(change, base_texts):
             renames = []
         else:
             renames = renamed_required_checks(change, required_checks)
@@ -338,18 +329,7 @@ def _route_required_check_renames(safe_changes: List[SafeChange], required_check
             steps=_required_check_rename_steps(renames, patch_name),
             changes=[change],
             patch_file=_patch_file_of(key)))
-    for item in for_a_person:
-        item.changes.extend(_removals_that_belong_to(item.changes[0], staying))
-        staying = [change for change in staying if change not in item.changes]
     return staying, for_a_person
-
-
-def _removals_that_belong_to(change: SafeChange, staying: List[SafeChange]) -> List[SafeChange]:
-    """A 4 KB leg moves onto a 16 KB leg's level only together with that leg's removal, so a person gets both."""
-    if not android_levels.is_a_four_kb_change(change):
-        return []
-    return [other for other in staying
-            if other.kind == 'remove-android-leg' and android_levels.is_removal_enabled_by(other, change)]
 
 
 def _required_check_rename_steps(renames: List[Tuple[str, str]], patch_name: str) -> List[str]:
@@ -369,25 +349,14 @@ def _drop_rejected(safe_changes: List[SafeChange], rejected: List[Mapping[str, A
     if reopen_rejected or not rejected:
         return safe_changes
     rejected_by = {(item['pin'], item['new']): item['pull_request'] for item in rejected}
-    numbers: Dict[int, int] = {}
-    for index, change in enumerate(safe_changes):
-        number = rejected_by.get((change.pin, android_levels.rejection_value_of(change.kind, change.old, change.new)))
-        if number is not None:
-            numbers[index] = number
-    # A removal and the 4 KB change onto its level only work together, so a person's no to one is a no to both.
-    for index, change in enumerate(safe_changes):
-        for other_index, other in enumerate(safe_changes):
-            if index in numbers and other_index not in numbers and android_levels.is_removal_enabled_by(change, other):
-                numbers[other_index] = numbers[index]
-            if other_index in numbers and index not in numbers and android_levels.is_removal_enabled_by(change, other):
-                numbers[index] = numbers[other_index]
     staying: List[SafeChange] = []
-    for index, change in enumerate(safe_changes):
-        if index not in numbers:
+    for change in safe_changes:
+        number = rejected_by.get((change.pin, change.new))
+        if number is None:
             staying.append(change)
             continue
         notes.append('Left out %s: a person closed #%d without merging it. Run the workflow with `reopen-rejected` to '
-                     'bring it back.' % (markdown_code(change.description), numbers[index]))
+                     'bring it back.' % (markdown_code(change.description), number))
     return staying
 
 

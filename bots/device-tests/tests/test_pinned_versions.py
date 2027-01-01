@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import unittest
 
@@ -47,19 +48,9 @@ class ReadFixtureTests(unittest.TestCase):
     def setUp(self) -> None:
         self.pinned = read_with()
 
-    def test_android_legs(self) -> None:
-        legs = [(leg.level.text, leg.target, leg.api_level_line, leg.entry_start, leg.entry_end)
-                for leg in self.pinned.android_legs]
-        self.assertEqual(legs, [
-            ('27', 'default', 51, 51, 52), ('28', 'google_apis', 60, 60, 61), ('29', 'google_apis', 62, 62, 62),
-            ('30', 'google_apis', 63, 63, 63), ('32', 'google_apis', 65, 65, 65),
-            ('33', 'google_apis', 66, 66, 66), ('34', 'google_apis', 67, 67, 67),
-            ('35', 'google_apis', 68, 68, 68), ('36.1', 'google_apis', 70, 70, 70),
-            ('37.0', 'google_apis', 75, 75, 76), ('37.2', 'google_apis_ps16k', 79, 79, 81)])
-
-    def test_include_line_and_dash_prefix(self) -> None:
-        self.assertEqual(self.pinned.android_include_line, 49)
-        self.assertEqual(self.pinned.android_dash_prefix, ' ' * 20 + '-   ')
+    def test_the_newest_android_entry_is_the_one_with_the_highest_level(self) -> None:
+        entry = self.pinned.newest_android_entry
+        self.assertEqual((entry.level.text, entry.line), ('37.2', 79))
 
     def test_the_apple_label_is_on_both_apple_jobs(self) -> None:
         self.assertEqual(self.pinned.apple_label.label, 'xcode-27')
@@ -89,13 +80,14 @@ class ReadFixtureTests(unittest.TestCase):
 
 
 class JobsThatTheBotLeavesAloneTests(unittest.TestCase):
-    def test_without_the_android_job_there_are_no_android_entries(self) -> None:
+    def test_without_the_android_job_there_is_no_android_entry_also_after_a_json_round_trip(self) -> None:
         # Act
         pinned = read_with(device_tests=with_job_renamed(repo_texts()[0], 'device_tests_android_runtime'))
 
         # Assert
         self.assertEqual(pinned.missing_jobs, ['device_tests_android_runtime'])
-        self.assertEqual(pinned.android_legs, [])
+        self.assertIsNone(pinned.newest_android_entry)
+        self.assertEqual(PinnedVersions.from_json(json.loads(json.dumps(pinned.to_json()))), pinned)
         self.assertIsNotNone(pinned.apple_label)
 
     def test_an_android_job_that_device_tests_does_not_need_is_left_alone(self) -> None:
@@ -104,7 +96,7 @@ class JobsThatTheBotLeavesAloneTests(unittest.TestCase):
 
         # Assert
         self.assertEqual(pinned.not_judged_jobs, {'device_tests_android_runtime': "`device_tests` doesn't need it"})
-        self.assertEqual(pinned.android_legs, [])
+        self.assertIsNone(pinned.newest_android_entry)
         self.assertNotIn('device_tests_android_runtime',
                          [occurrence.job_id for occurrence in pinned.ubuntu_and_windows_label_occurrences if occurrence.is_movable])
 
@@ -148,7 +140,7 @@ class JobsThatTheBotLeavesAloneTests(unittest.TestCase):
 
                     # Assert
                     self.assertEqual(pinned.not_judged_jobs, {job_id: reason})
-                    self.assertEqual(pinned.android_legs == [], job_id == 'device_tests_android_runtime')
+                    self.assertEqual(pinned.newest_android_entry is None, job_id == 'device_tests_android_runtime')
                     self.assertEqual(pinned.apple_label is None, job_id in APPLE_JOBS)
                     self.assertNotIn(job_id, movable_jobs(pinned))
 
@@ -200,7 +192,7 @@ class JobsThatTheBotLeavesAloneTests(unittest.TestCase):
 
         # Assert
         self.assertEqual(pinned.missing_jobs, ['device_tests_windows'])
-        self.assertTrue(pinned.android_legs)
+        self.assertIsNotNone(pinned.newest_android_entry)
         self.assertIsNotNone(pinned.apple_label)
 
     def test_a_job_of_the_layer_written_another_way_is_not_taken_for_a_missing_one(self) -> None:
@@ -249,7 +241,7 @@ class ErrorTests(unittest.TestCase):
 
     def test_unquoted_api_level(self) -> None:
         device_tests = replaced_once(repo_texts()[0], "-   api-level: '27'\n", '-   api-level: 27\n')
-        self.assert_unreadable('single-quoted', device_tests=device_tests)
+        self.assert_unreadable('single quotes', device_tests=device_tests)
 
     def test_include_that_is_an_expression(self) -> None:
         text = repo_texts()[0]
@@ -279,22 +271,74 @@ class ErrorTests(unittest.TestCase):
         duplicated = text[:line_start] + '        runs-on: xcode-28\n' + text[line_start:]
         self.assert_unreadable('expected one runs-on line, found 2', device_tests=duplicated)
 
-    def test_two_four_kb_legs_of_one_major(self) -> None:
-        device_tests = replaced_once(repo_texts()[0], "-   api-level: '32'\n", "-   api-level: '36.0'\n")
-        self.assert_unreadable('Android 36', device_tests=device_tests)
+    def test_the_newest_level_twice_is_unreadable_and_names_both_lines(self) -> None:
+        device_tests = replaced_once(repo_texts()[0], "-   api-level: '37.0'\n", "-   api-level: '37.2'\n")
+        self.assert_unreadable('line 79: API level 37.2 appears twice (also on line 75)', device_tests=device_tests)
 
-    def test_one_level_twice(self) -> None:
-        device_tests = replaced_once(repo_texts()[0], "-   api-level: '33'\n", "-   api-level: '34'\n")
-        self.assert_unreadable('appears twice', device_tests=device_tests)
+    def test_entries_below_the_newest_are_the_repos_own(self) -> None:
+        for old, new in (("-   api-level: '33'\n", "-   api-level: '34'\n"), ("-   api-level: '32'\n", "-   api-level: '36.0'\n")):
+            with self.subTest(new):
+                # Arrange
+                device_tests = replaced_once(repo_texts()[0], old, new)
 
-    def test_an_entry_line_that_is_not_key_and_value(self) -> None:
-        device_tests = replaced_once(repo_texts()[0], "                    -   api-level: '29'\n",
-                                     "                    -   api-level: '29'\n                        just words\n")
-        self.assert_unreadable('expected "key: value"', device_tests=device_tests)
+                # Act
+                pinned = read_with(device_tests=device_tests)
 
-    def test_a_double_quoted_value_is_not_supported(self) -> None:
-        device_tests = replaced_once(repo_texts()[0], "-   api-level: '29'\n", '-   api-level: "29"\n')
-        self.assert_unreadable('only plain and single-quoted', device_tests=device_tests)
+                # Assert
+                self.assertEqual(pinned.newest_android_entry.line, 79)
+
+    def test_a_dedented_comment_does_not_hide_the_entries_below_it(self) -> None:
+        # Arrange
+        device_tests = replaced_once(repo_texts()[0], "                    -   api-level: '33'\n",
+                                     "# A comment at the start of the line.\n                    -   api-level: '33'\n")
+
+        # Act
+        pinned = read_with(device_tests=device_tests)
+
+        # Assert
+        self.assertEqual(pinned.newest_android_entry.level.text, '37.2')
+
+    def test_the_newest_entry_may_come_first_and_hold_the_level_after_another_key(self) -> None:
+        # Arrange
+        device_tests = replaced_once(repo_texts()[0], "-   api-level: '27'\n                        target: default\n",
+                                     "-   target: default\n                        api-level: '38'\n")
+
+        # Act
+        entry = read_with(device_tests=device_tests).newest_android_entry
+
+        # Assert
+        self.assertEqual((entry.level.text, entry.line), ('38', 52))
+
+    def test_keys_of_an_entry_in_any_shape_are_the_repos_own(self) -> None:
+        # Arrange
+        device_tests = replaced_once(repo_texts()[0], "                        profile: pixel_9_pro\n",
+                                     '                        profile: "pixel 9"\n'
+                                     '                        script: |\n'
+                                     "                            api-level: '99'\n"
+                                     '                        tags: [ a, b ]\n')
+
+        # Act
+        pinned = read_with(device_tests=device_tests)
+
+        # Assert
+        self.assertEqual(pinned.newest_android_entry.level.text, '37.2')
+
+    def test_every_entry_needs_exactly_one_api_level(self) -> None:
+        for old, new in (("-   api-level: '29'\n", '-   target: default\n'),
+                         ("-   api-level: '29'\n", "-   api-level: '29'\n                        api-level: '39'\n"),
+                         ("-   api-level: '29'\n", "-   { api-level: '39' }\n")):
+            with self.subTest(new):
+                self.assert_unreadable('one api-level', device_tests=replaced_once(repo_texts()[0], old, new))
+
+    def test_a_dash_alone_on_its_line_is_unreadable(self) -> None:
+        device_tests = replaced_once(repo_texts()[0], "-   api-level: '29'\n", "-\n                        api-level: '39'\n")
+        self.assert_unreadable('must start with', device_tests=device_tests)
+
+    def test_a_level_that_is_double_quoted_or_not_a_number_is_unreadable(self) -> None:
+        for new in ('"29"', "'CinnamonBun'"):
+            with self.subTest(new):
+                device_tests = replaced_once(repo_texts()[0], "-   api-level: '29'\n", '-   api-level: %s\n' % new)
+                self.assert_unreadable('a number in single quotes', device_tests=device_tests)
 
     def test_shared_env_without_a_required_key(self) -> None:
         for key in ('DeviceTests_WorkloadSet_Version', 'DeviceTests_Xcode_Version'):
@@ -481,14 +525,6 @@ class HelperTests(unittest.TestCase):
         lines = ['jobs:', '    # about a', '    a:', '        x: 1', '', '    # about b', '    b:', '        y: 2']
         self.assertEqual(pv.find_job_block(lines, 'a'), (3, 4))
         self.assertEqual(pv.find_job_block(lines, 'b'), (7, 8))
-
-    def test_leading_comment_of_the_next_entry_is_not_part_of_an_entry(self) -> None:
-        lines = ['jobs:', '    a:', '        include:', '            -   k: 1', '                # inside', '                m: 2',
-                 '            # leads the next entry', '            -   k: 3', '        env:', '            X: 1']
-        include_line, prefix, entries = pv.read_matrix_include(lines, pv.find_job_block(lines, 'a'))
-        self.assertEqual((include_line, prefix), (3, ' ' * 12 + '-   '))
-        self.assertEqual([(e.start, e.end, e.leading_comment_start) for e in entries], [(4, 6, 4), (8, 8, 7)])
-        self.assertEqual(entries[0].values, {'k': '1', 'm': '2'})
 
     def test_split_into_lines_matches_line_feed_numbering(self) -> None:
         self.assertEqual(pv.split_into_lines('a\r\nb\n'), ['a', 'b'])

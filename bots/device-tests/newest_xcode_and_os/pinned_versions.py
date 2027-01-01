@@ -7,10 +7,9 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass, field
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
-from .data_types import AndroidLeg, AppleLabel, EnvValue, LabelOccurrence, PinnedVersions, RunnerLabelOccurrence
+from .data_types import AndroidEntry, AppleLabel, EnvValue, LabelOccurrence, PinnedVersions, RunnerLabelOccurrence
 from .errors import PinnedVersionsFormatError
 from .markers import PIN_FILES
 from .version_numbers import AndroidLevel, parse_android_level, parse_workload_set_band
@@ -29,9 +28,6 @@ LAYER_JOBS = (ANDROID_JOB,) + APPLE_JOBS + (WINDOWS_JOB,)
 REQUIRED_DEVICE_TESTS_JOB = 'device_tests'
 REQUIRED_CHECK_NAME = 'Device Tests'  # that job's name, which the ruleset requires
 
-DEFAULT_ANDROID_TARGET = 'google_apis'
-SIXTEEN_KB_TARGET = 'google_apis_ps16k'
-
 WORKLOAD_SET_KEY = 'DeviceTests_WorkloadSet_Version'
 XCODE_VERSION_KEY = 'DeviceTests_Xcode_Version'
 REQUIRED_ENV_KEYS = (WORKLOAD_SET_KEY, XCODE_VERSION_KEY)
@@ -40,10 +36,8 @@ _JOBS_HEADER = re.compile(r'^jobs:\s*$')
 _JOB_HEADER = re.compile(r'^    ([A-Za-z0-9_-]+):\s*$')
 _INCLUDE_HEADER = re.compile(r'^\s+include:\s*$')
 _DASH_PREFIX = re.compile(r'^(\s*-\s+)')
-_KEY_AND_VALUE = re.compile(r'^\s*([A-Za-z0-9_-]+):[ \t]*(.*?)\s*$')
-_SINGLE_QUOTED = re.compile(r"^'((?:[^']|'')*)'\s*(?:#.*)?$")
+_QUOTED_API_LEVEL = re.compile(r"api-level:[ \t]*'(\d+(?:\.\d+)?)'[ \t]*(?:#.*)?", re.ASCII)
 _TRAILING_COMMENT = re.compile(r'\s+#.*$')
-_ANDROID_LEVEL_TEXT = re.compile(r'\d+(?:\.\d+)?', re.ASCII)
 _XCODE_VERSION = re.compile(r'\d+\.\d+', re.ASCII)
 _APPLE_LABEL = re.compile(r'(?:xcode|macos)-\d+', re.ASCII)
 _RUNS_ON_VALUE = re.compile(r'^\s*runs-on:[ \t]*(.+?)\s*$')
@@ -61,7 +55,6 @@ _RUNNER_FAMILIES = (
     ('macos', re.compile(r'macos-\d+', re.ASCII)),
     ('xcode', re.compile(r'xcode-\d+', re.ASCII)),
 )
-_UNSUPPORTED_SCALAR_START = '"[{|>&*!%@`'
 
 
 class UbuntuOrWindowsLabel(NamedTuple):
@@ -69,38 +62,9 @@ class UbuntuOrWindowsLabel(NamedTuple):
     number: Tuple[int, ...]
 
 
-@dataclass
-class MatrixEntry:
-    """One '-' item of a matrix include list; end is its last content line, before the next entry's leading comments."""
-
-    start: int
-    end: int
-    leading_comment_start: int
-    values: Dict[str, str] = field(default_factory=dict)
-    value_lines: Dict[str, int] = field(default_factory=dict)
-    quoted: Dict[str, bool] = field(default_factory=dict)
-
-
 class JobBlock(NamedTuple):
     first_line: int
     last_line: int
-
-
-class ParsedScalar(NamedTuple):
-    value: str
-    was_single_quoted: bool
-
-
-class MatrixInclude(NamedTuple):
-    include_line: int
-    dash_prefix: str
-    entries: List[MatrixEntry]
-
-
-class AndroidLegsRead(NamedTuple):
-    legs: List[AndroidLeg]
-    include_line: int
-    dash_prefix: str
 
 
 class DeviceTestJobs(NamedTuple):
@@ -171,147 +135,68 @@ def find_job_block(lines: List[str], job_id: str) -> JobBlock:
     return JobBlock(header_index + 1, block_end)
 
 
-def _parse_scalar(raw: str, line_number: int, where: str) -> ParsedScalar:
-    raw = raw.strip()
-    if raw == '':
-        raise PinnedVersionsFormatError('%s line %d: the value is empty or a nested block' % (where, line_number))
-    if raw.startswith("'"):
-        match = _SINGLE_QUOTED.match(raw)
-        if match is None:
-            raise PinnedVersionsFormatError('%s line %d: the single-quoted value is malformed' % (where, line_number))
-        return ParsedScalar(match.group(1).replace("''", "'"), True)
-    if raw[0] in _UNSUPPORTED_SCALAR_START:
-        raise PinnedVersionsFormatError(
-            '%s line %d: only plain and single-quoted values are supported, found %s' % (where, line_number, raw))
-    return ParsedScalar(_TRAILING_COMMENT.sub('', raw), False)
-
-
-def _parse_entry_line(entry: MatrixEntry, line: str, line_number: int, where: str) -> None:
-    text = _DASH_PREFIX.sub('', line, count=1) if line.lstrip().startswith('-') else line
-    match = _KEY_AND_VALUE.match(text)
+def _read_api_level(text: str, line_number: int, where: str) -> AndroidLevel:
+    match = _QUOTED_API_LEVEL.fullmatch(text)
     if match is None:
-        raise PinnedVersionsFormatError('%s line %d: expected "key: value" but found %s' % (where, line_number, line.strip()))
-    key = match.group(1)
-    if key in entry.values:
-        raise PinnedVersionsFormatError('%s line %d: the key %s appears twice in one entry' % (where, line_number, key))
-    value, quoted = _parse_scalar(match.group(2), line_number, where)
-    entry.values[key] = value
-    entry.value_lines[key] = line_number
-    entry.quoted[key] = quoted
+        raise PinnedVersionsFormatError(
+            "%s line %d: api-level must be a number in single quotes, as in api-level: '37.0'" % (where, line_number))
+    return parse_android_level(match.group(1))
 
 
-def read_matrix_include(lines: List[str], block: Tuple[int, int], where: str = 'the matrix') -> MatrixInclude:
+def _read_include_entries(lines: List[str], block: Tuple[int, int], where: str) -> List[AndroidEntry]:
+    """The api-level of every entry of the include list; the other keys of an entry are the repo's own business."""
     first, last = block
     include_lines = [number for number in range(first, last + 1) if _INCLUDE_HEADER.match(lines[number - 1])]
     if len(include_lines) != 1:
         raise PinnedVersionsFormatError(
             '%s: expected exactly one "include:" line with a list below it, found %d' % (where, len(include_lines)))
-    include_line = include_lines[0]
 
-    next_line_index = include_line
-    while next_line_index < last and (_is_blank(lines[next_line_index]) or _is_comment(lines[next_line_index])):
-        next_line_index += 1
-    if next_line_index >= last or not lines[next_line_index].lstrip().startswith('-'):
-        raise PinnedVersionsFormatError('%s: the include list has no entries' % where)
-    first_entry_line = lines[next_line_index]
-    dash_column = _indent_of(first_entry_line)
-    prefix_match = _DASH_PREFIX.match(first_entry_line)
-    if prefix_match is None:
-        raise PinnedVersionsFormatError('%s line %d: the entry must start with "- "' % (where, next_line_index + 1))
-    dash_prefix = prefix_match.group(1)
-
-    entries: List[MatrixEntry] = []
-    current: Optional[MatrixEntry] = None
-    pending_comment_start: Optional[int] = None
-    last_content_line = 0
-    while next_line_index < last:
-        line = lines[next_line_index]
-        number = next_line_index + 1
-        next_line_index += 1
-        if _is_blank(line):
+    entries: List[Tuple[int, List[AndroidEntry]]] = []
+    dash_column: Optional[int] = None
+    key_column = 0
+    for number in range(include_lines[0] + 1, last + 1):
+        line = lines[number - 1]
+        if _is_blank(line) or _is_comment(line):
             continue
         indent = _indent_of(line)
-        if _is_comment(line):
-            if indent < dash_column:
-                break
-            if indent == dash_column or pending_comment_start is not None:
-                if pending_comment_start is None:
-                    pending_comment_start = number
-            else:
-                last_content_line = number
-            continue
-        if indent < dash_column:
+        starts_with_a_dash = line.lstrip().startswith('-')
+        if dash_column is None and starts_with_a_dash:
+            dash_column = indent
+        if dash_column is None or indent < dash_column or (indent == dash_column and not starts_with_a_dash):
             break
         if indent == dash_column:
-            if not line.lstrip().startswith('-'):
-                break
-            if current is not None:
-                current.end = last_content_line
-            current = MatrixEntry(start=number, end=number,
-                                  leading_comment_start=pending_comment_start or number)
-            entries.append(current)
-            pending_comment_start = None
-        else:
-            pending_comment_start = None
-        if current is None:
-            raise PinnedVersionsFormatError('%s line %d: unexpected line before the first entry' % (where, number))
-        _parse_entry_line(current, line, number, where)
-        last_content_line = number
-    if current is not None:
-        current.end = last_content_line
-    return MatrixInclude(include_line, dash_prefix, entries)
+            dash_prefix = _DASH_PREFIX.match(line)
+            if dash_prefix is None:
+                raise PinnedVersionsFormatError('%s line %d: the entry must start with "- "' % (where, number))
+            key_column = len(dash_prefix.group(1))
+            entries.append((number, []))
+        elif indent != key_column:
+            continue
+        if line[key_column:].startswith('api-level:'):
+            entries[-1][1].append(AndroidEntry(_read_api_level(line[key_column:], number, where), number))
+    if not entries:
+        raise PinnedVersionsFormatError('%s: the include list has no entries' % where)
+    for start, levels in entries:
+        if len(levels) != 1:
+            raise PinnedVersionsFormatError(
+                '%s line %d: the entry must have one api-level, found %d' % (where, start, len(levels)))
+    return [levels[0] for _, levels in entries]
 
 
-def _android_level_of(entry: MatrixEntry, where: str) -> AndroidLevel:
-    if 'api-level' not in entry.values:
-        raise PinnedVersionsFormatError('%s line %d: the entry has no api-level' % (where, entry.start))
-    line = entry.value_lines['api-level']
-    if not entry.quoted['api-level']:
-        raise PinnedVersionsFormatError(
-            "%s line %d: api-level must be single-quoted, as in api-level: '37.0'" % (where, line))
-    text = entry.values['api-level']
-    if _ANDROID_LEVEL_TEXT.fullmatch(text) is None:
-        raise PinnedVersionsFormatError('%s line %d: %r is not an Android API level' % (where, line, text))
-    return parse_android_level(text)
-
-
-def read_android_legs(device_tests_text: str) -> AndroidLegsRead:
-    """No entries when the bot leaves Android alone: the job is missing or CI can't judge it."""
+def read_newest_android_entry(device_tests_text: str) -> Optional[AndroidEntry]:
+    """None when the bot leaves Android alone: the job is missing or CI can't judge it."""
     where = '%s job %s' % (DEVICE_TESTS_FILE, ANDROID_JOB)
     lines = split_into_lines(device_tests_text)
     if not read_device_test_jobs(lines).can_update(ANDROID_JOB):
-        return AndroidLegsRead([], 0, '')
-    include_line, dash_prefix, entries = read_matrix_include(lines, find_job_block(lines, ANDROID_JOB), where)
-    legs = []
-    for entry in entries:
-        legs.append(AndroidLeg(level=_android_level_of(entry, where),
-                               target=entry.values.get('target', DEFAULT_ANDROID_TARGET),
-                               api_level_line=entry.value_lines['api-level'],
-                               entry_start=entry.start, entry_end=entry.end,
-                               leading_comment_start=entry.leading_comment_start))
-    if not legs:
-        raise PinnedVersionsFormatError('%s: the include list has no entries' % where)
-    _reject_duplicate_legs(legs, where)
-    return AndroidLegsRead(legs, include_line, dash_prefix)
-
-
-def _reject_duplicate_legs(legs: List[AndroidLeg], where: str) -> None:
-    seen_levels: Dict[Tuple[int, int], int] = {}
-    seen_majors: Dict[Tuple[int, str], int] = {}
-    for leg in legs:
-        key = (leg.level.major, leg.level.minor)
-        if key in seen_levels:
-            raise PinnedVersionsFormatError(
-                '%s line %d: API level %s appears twice (also on line %d)' % (where, leg.api_level_line, leg.level.text,
-                                                                              seen_levels[key]))
-        seen_levels[key] = leg.api_level_line
-        if leg.target in (DEFAULT_ANDROID_TARGET, SIXTEEN_KB_TARGET):
-            major_key = (leg.level.major, leg.target)
-            if major_key in seen_majors:
-                raise PinnedVersionsFormatError(
-                    '%s line %d: two legs of Android %d use the target %s (also line %d)'
-                    % (where, leg.api_level_line, leg.level.major, leg.target, seen_majors[major_key]))
-            seen_majors[major_key] = leg.api_level_line
+        return None
+    entries = _read_include_entries(lines, find_job_block(lines, ANDROID_JOB), where)
+    newest = max(entries, key=lambda entry: entry.level)
+    lines_of_the_newest = [entry.line for entry in entries if entry.level == newest.level]
+    if len(lines_of_the_newest) > 1:
+        raise PinnedVersionsFormatError(
+            '%s line %d: API level %s appears twice (also on line %d), and the bot moves only one entry, the newest'
+            % (where, lines_of_the_newest[1], newest.level.text, lines_of_the_newest[0]))
+    return newest
 
 
 def _read_runs_on_label(lines: List[str], job_id: str) -> Tuple[int, str]:
@@ -513,16 +398,13 @@ def read_pinned_versions_from_texts(device_tests: str, shared_env: str) -> Pinne
         if jobs.can_update(job_id):
             _read_runs_on_label(lines, job_id)
     runner_labels, label_occurrences = _read_runner_labels(lines)
-    android_legs, android_include_line, android_dash_prefix = read_android_legs(device_tests)
     return PinnedVersions(
         shared_env=_read_shared_env(shared_env),
         missing_jobs=jobs.missing,
         not_judged_jobs=jobs.not_judged,
-        android_legs=android_legs,
+        newest_android_entry=read_newest_android_entry(device_tests),
         apple_label=_read_apple_label(lines, jobs.list_apple_jobs_to_update()),
         runner_labels=runner_labels,
-        android_include_line=android_include_line,
-        android_dash_prefix=android_dash_prefix,
         ubuntu_and_windows_label_occurrences=label_occurrences,
     )
 

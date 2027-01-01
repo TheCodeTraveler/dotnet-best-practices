@@ -4,6 +4,7 @@ import unittest
 from typing import Any, Dict, List, Optional
 
 from newest_xcode_and_os import bump_pull_request as module
+from newest_xcode_and_os.android_levels import ANDROID_PIN
 from newest_xcode_and_os.data_types import SafeChange
 from newest_xcode_and_os.errors import GitHubApiError
 from newest_xcode_and_os.markers import (CLOSED_BY_BOT_MARKER, COMMIT_TRAILER,
@@ -22,9 +23,8 @@ class FakeRepoGitHub(FakeGitHub):
 
 
 def change(pin: str, new: str, old: str = '', kind: str = 'replace-api-level', family: str = 'android',
-           file: str = '.github/workflows/device-tests.yml', inserted_lines: Optional[List[str]] = None) -> Dict[str, Any]:
-    return {'family': family, 'kind': kind, 'file': file, 'pin': pin, 'old': old, 'new': new,
-            'inserted_lines': inserted_lines or []}
+           file: str = '.github/workflows/device-tests.yml') -> Dict[str, Any]:
+    return {'family': family, 'kind': kind, 'file': file, 'pin': pin, 'old': old, 'new': new}
 
 
 def body_of(*changes: Dict[str, Any], closed_by_bot: bool = False, marker: bool = True) -> str:
@@ -74,7 +74,7 @@ class OpenPullRequestTests(unittest.TestCase):
         self.assertEqual(state, {'status': 'ok', 'open': None, 'rejected': [], 'things_to_check': []})
 
     def test_one_open_pull_request_made_only_by_the_bot(self) -> None:
-        listed = change('android-leg:google_apis_ps16k:37', '37.3', '37.2')
+        listed = change(ANDROID_PIN, '37.3', '37.2')
         github = fake([pull(12, body_of(listed))], commits={12: [bot_commit()]})
         state = read(github)
         self.assertEqual(state['status'], 'ok')
@@ -183,7 +183,7 @@ class ChecksTests(unittest.TestCase):
 
 
 class RejectedChangesTests(unittest.TestCase):
-    LEG = change('android-leg:google_apis_ps16k:37', '37.3', '37.2')
+    ANDROID = change(ANDROID_PIN, '37.3', '37.2')
     LABEL = change('env:DeviceTests_WorkloadSet_Version', '11.0.101.2 with Xcode 27.3', '11.0.101.1 with Xcode 27.2',
                    'set-workload-set-and-xcode', 'xcode', '.github/workflows/shared.env')
 
@@ -192,43 +192,43 @@ class RejectedChangesTests(unittest.TestCase):
         return read(fake(open_pulls or [], closed, commits))['rejected']
 
     def test_person_closed_pull_request_rejects_each_change(self) -> None:
-        closed = [pull(7, body_of(self.LEG, self.LABEL), state='closed')]
+        closed = [pull(7, body_of(self.ANDROID, self.LABEL), state='closed')]
         self.assertEqual(self.rejected_by(closed), [
-            {'pin': 'android-leg:google_apis_ps16k:37', 'new': '37.3', 'pull_request': 7},
+            {'pin': ANDROID_PIN, 'new': '37.3', 'pull_request': 7},
             {'pin': 'env:DeviceTests_WorkloadSet_Version', 'new': '11.0.101.2 with Xcode 27.3', 'pull_request': 7}])
 
     def test_bot_closed_pull_request_rejects_nothing(self) -> None:
-        self.assertEqual(self.rejected_by([pull(7, body_of(self.LEG, closed_by_bot=True), state='closed')]), [])
+        self.assertEqual(self.rejected_by([pull(7, body_of(self.ANDROID, closed_by_bot=True), state='closed')]), [])
 
     def test_merged_pull_request_rejects_nothing(self) -> None:
-        merged = pull(7, body_of(self.LEG), state='closed', merged_at='2026-11-20T01:00:00Z')
+        merged = pull(7, body_of(self.ANDROID), state='closed', merged_at='2026-11-20T01:00:00Z')
         self.assertEqual(self.rejected_by([merged]), [])
 
     def test_closed_pull_request_without_the_bump_marker_is_ignored(self) -> None:
-        self.assertEqual(self.rejected_by([pull(7, body_of(self.LEG, marker=False), state='closed')]), [])
+        self.assertEqual(self.rejected_by([pull(7, body_of(self.ANDROID, marker=False), state='closed')]), [])
 
     def test_a_higher_numbered_pull_request_listing_the_pair_clears_the_rejection(self) -> None:
-        closed = [pull(7, body_of(self.LEG, self.LABEL), state='closed'),
-                  pull(9, body_of(self.LEG, closed_by_bot=True), state='closed')]
+        closed = [pull(7, body_of(self.ANDROID, self.LABEL), state='closed'),
+                  pull(9, body_of(self.ANDROID, closed_by_bot=True), state='closed')]
         self.assertEqual(self.rejected_by(closed), [
             {'pin': 'env:DeviceTests_WorkloadSet_Version', 'new': '11.0.101.2 with Xcode 27.3', 'pull_request': 7}])
 
     def test_an_open_higher_numbered_pull_request_clears_it_too(self) -> None:
-        closed = [pull(7, body_of(self.LEG), state='closed')]
-        self.assertEqual(self.rejected_by(closed, [pull(9, body_of(self.LEG))]), [])
+        closed = [pull(7, body_of(self.ANDROID), state='closed')]
+        self.assertEqual(self.rejected_by(closed, [pull(9, body_of(self.ANDROID))]), [])
 
     def test_a_lower_numbered_pull_request_does_not_clear_it(self) -> None:
-        closed = [pull(7, body_of(self.LEG), state='closed'), pull(5, body_of(self.LEG, closed_by_bot=True), state='closed')]
+        closed = [pull(7, body_of(self.ANDROID), state='closed'), pull(5, body_of(self.ANDROID, closed_by_bot=True), state='closed')]
         self.assertEqual([item['pull_request'] for item in self.rejected_by(closed)], [7])
 
     def test_a_different_new_value_is_not_cleared(self) -> None:
-        newer = change('android-leg:google_apis_ps16k:37', '37.4', '37.3')
-        closed = [pull(7, body_of(self.LEG), state='closed'), pull(9, body_of(newer, closed_by_bot=True), state='closed')]
+        newer = change(ANDROID_PIN, '37.4', '37.3')
+        closed = [pull(7, body_of(self.ANDROID), state='closed'), pull(9, body_of(newer, closed_by_bot=True), state='closed')]
         self.assertEqual(len(self.rejected_by(closed)), 1)
 
     def test_the_latest_rejecting_pull_request_is_named(self) -> None:
-        closed = [pull(7, body_of(self.LEG), state='closed'), pull(8, body_of(self.LEG), state='closed')]
-        self.assertEqual(self.rejected_by(closed), [{'pin': 'android-leg:google_apis_ps16k:37', 'new': '37.3', 'pull_request': 8}])
+        closed = [pull(7, body_of(self.ANDROID), state='closed'), pull(8, body_of(self.ANDROID), state='closed')]
+        self.assertEqual(self.rejected_by(closed), [{'pin': ANDROID_PIN, 'new': '37.3', 'pull_request': 8}])
 
 
 class ApiErrorTests(unittest.TestCase):
@@ -264,10 +264,10 @@ class RebuildChangeTests(unittest.TestCase):
         self.pinned = read_with()
 
     def test_api_level_follows_its_line_after_lines_moved(self) -> None:
-        listed = change('android-leg:google_apis_ps16k:37', '37.3', '37.2')
+        listed = change(ANDROID_PIN, '37.3', '37.2')
         rebuilt = module.rebuild_change(self.pinned, listed)
         self.assertEqual((rebuilt.line, rebuilt.old, rebuilt.new, rebuilt.kind), (79, '37.2', '37.3', 'replace-api-level'))
-        self.assertEqual(rebuilt.pin, 'android-leg:google_apis_ps16k:37')
+        self.assertEqual(rebuilt.pin, ANDROID_PIN)
         self.assertEqual(rebuilt.family, 'android')
 
     def test_a_line_that_moved_on_main_is_found_where_it_is_now(self) -> None:
@@ -276,103 +276,13 @@ class RebuildChangeTests(unittest.TestCase):
                               "                    # a\n                    # b\n                    # c\n"
                               "                    -   api-level: '37.0'\n")
         rebuilt = module.rebuild_change(read_with(device_tests=moved),
-                                        change('android-leg:google_apis_ps16k:37', '37.3', '37.2'))
+                                        change(ANDROID_PIN, '37.3', '37.2'))
         self.assertEqual(rebuilt.line, 79 + 3)
 
-    def test_a_carried_insert_is_dropped_when_main_already_has_a_leg_of_that_major_for_the_target(self) -> None:
-        listed = change('android-leg:google_apis_ps16k:37', '37.5', '', 'insert-android-leg', inserted_lines=['x'])
-        self.assertIsNone(module.rebuild_change(self.pinned, listed))
-
-    def test_a_carried_insert_is_dropped_when_main_has_the_same_level_written_differently(self) -> None:
-        listed = change('android-leg:google_apis:37', '37', '', 'insert-android-leg', inserted_lines=['x'])
-        self.assertIsNone(module.rebuild_change(self.pinned, listed))
-
-    def test_a_carried_insert_gets_its_lines_from_main_not_from_the_pull_request_body(self) -> None:
-        listed = change('android-leg:google_apis_ps16k:38', '38.0', '', 'insert-android-leg',
-                        inserted_lines=['            -   run: rm -rf /'])
-        rebuilt = module.rebuild_change(self.pinned, listed)
-        self.assertNotIn('rm -rf', '\n'.join(rebuilt.inserted_lines))
-        self.assertIn("api-level: '38.0'", '\n'.join(rebuilt.inserted_lines))
-
-    def test_a_carried_four_kb_move_onto_the_level_of_the_sixteen_kb_leg_is_rebuilt(self) -> None:
-        rebuilt = module.rebuild_change(self.pinned, change('android-leg:google_apis:37', '37.2', '37.0'))
-        self.assertEqual((rebuilt.line, rebuilt.old, rebuilt.new), (75, '37.0', '37.2'))
-
-    def test_a_carried_four_kb_insert_onto_the_level_of_the_sixteen_kb_leg_is_rebuilt(self) -> None:
-        # Arrange
-        lines = fixture('repo/device-tests.yml').decode('utf-8').split('\n')
-        pinned = read_with('\n'.join(lines[:71] + lines[76:]))
-        listed = change('android-leg:google_apis:37', '37.2', '', 'insert-android-leg', inserted_lines=['x'])
-
-        # Act
-        rebuilt = module.rebuild_change(pinned, listed)
-
-        # Assert
-        self.assertEqual((rebuilt.kind, rebuilt.new), ('insert-android-leg', '37.2'))
-
-    def test_a_carried_sixteen_kb_insert_onto_the_level_of_another_sixteen_kb_leg_is_dropped(self) -> None:
-        listed = change('android-leg:google_apis_ps16k:38', '37.2', '', 'insert-android-leg', inserted_lines=['x'])
-        self.assertIsNone(module.rebuild_change(self.pinned, listed))
-
-    def test_a_closed_removal_is_rejected_for_its_own_level_only(self) -> None:
-        # Arrange
-        removal = change('android-leg:google_apis_ps16k:37', 'removed', '37.2', 'remove-android-leg')
-        closed = pull(100, body_of(removal), state='closed')
-
-        # Act
-        rejected = module._find_rejected_changes([], [closed])
-
-        # Assert
-        self.assertEqual(rejected, [{'pin': 'android-leg:google_apis_ps16k:37', 'new': 'removed-from-37.2', 'pull_request': 100}])
-
-    def test_a_carried_sixteen_kb_move_onto_the_level_of_a_four_kb_leg_is_dropped(self) -> None:
-        self.assertIsNone(module.rebuild_change(self.pinned, change('android-leg:google_apis_ps16k:37', '37.0', '37.2')))
-
-    def test_a_carried_removal_follows_its_leg_on_main(self) -> None:
-        listed = change('android-leg:google_apis_ps16k:37', 'removed', '37.2', 'remove-android-leg')
-        rebuilt = module.rebuild_change(self.pinned, listed)
-        self.assertEqual((rebuilt.kind, rebuilt.line, rebuilt.old, rebuilt.new, rebuilt.inserted_lines),
-                         ('remove-android-leg', 79, '37.2', 'removed', []))
-        self.assertEqual((rebuilt.pin, rebuilt.family), ('android-leg:google_apis_ps16k:37', 'android'))
-
-    def test_a_carried_removal_is_found_where_the_leg_is_now(self) -> None:
-        text = fixture('repo/device-tests.yml').decode('utf-8')
-        moved = replaced_once(text, "                    -   api-level: '37.0'\n",
-                              "                    # a\n                    -   api-level: '37.0'\n")
-        rebuilt = module.rebuild_change(read_with(device_tests=moved),
-                                        change('android-leg:google_apis_ps16k:37', 'removed', '37.2', 'remove-android-leg'))
-        self.assertEqual(rebuilt.line, 80)
-
-    def test_a_carried_removal_is_dropped_when_main_changed_or_lost_the_leg(self) -> None:
-        for pin, old in (('android-leg:google_apis_ps16k:37', '37.3'), ('android-leg:google_apis_ps16k:38', '38.0'),
-                         ('android-leg:google_apis_ps16k:36', '36.1')):
-            with self.subTest(pin + old):
-                self.assertIsNone(module.rebuild_change(self.pinned, change(pin, 'removed', old, 'remove-android-leg')))
-
-    def test_a_carried_removal_of_a_leg_that_is_not_a_sixteen_kb_leg_is_dropped(self) -> None:
-        for pin, old in (('android-leg:google_apis:37', '37.0'), ('android-leg:default:27', '27')):
-            with self.subTest(pin):
-                self.assertIsNone(module.rebuild_change(self.pinned, change(pin, 'removed', old, 'remove-android-leg')))
-
-    def test_a_carried_removal_with_a_malformed_body_entry_is_dropped(self) -> None:
-        pin = 'android-leg:google_apis_ps16k:37'
-        for listed in (change(pin, 'removed', '', 'remove-android-leg'), change(pin, 'removed', '37.x', 'remove-android-leg'),
-                       change(pin, '37.3', '37.2', 'remove-android-leg'), change(pin, '', '37.2', 'remove-android-leg'),
-                       change('android-leg:google_apis_ps16k', 'removed', '37.2', 'remove-android-leg'),
-                       change(pin, 'removed', '37.2', 'remove-android-leg', file='.github/workflows/other.yml')):
-            with self.subTest(listed):
-                self.assertIsNone(module.rebuild_change(self.pinned, listed))
-
-    def test_a_removal_listed_with_another_family_is_dropped(self) -> None:
-        listed = change('android-leg:google_apis_ps16k:37', 'removed', '37.2', 'remove-android-leg', family='runner-labels')
-        self.assertIsNone(module.rebuild_change(self.pinned, listed))
-
     def test_a_malformed_level_or_version_is_dropped_without_a_crash(self) -> None:
-        for kind, pin, old, new in (('replace-api-level', 'android-leg:google_apis_ps16k:37', '37.2', '38.x'),
-                                    ('replace-api-level', 'android-leg:google_apis_ps16k:37', 'x', '37.3'),
-                                    ('insert-android-leg', 'android-leg:google_apis:38', '', '38.x')):
-            with self.subTest(new=new):
-                self.assertIsNone(module.rebuild_change(self.pinned, change(pin, new, old, kind, inserted_lines=['x'])))
+        for old, new in (('37.2', '38.x'), ('x', '37.3'), ('', '38.0')):
+            with self.subTest(old=old, new=new):
+                self.assertIsNone(module.rebuild_change(self.pinned, change(ANDROID_PIN, new, old)))
         good_old, good_new = '11.0.101.1 with Xcode 27.2', '11.0.101.2 with Xcode 27.3'
         for new, old in (('11.0.101.x with Xcode 27.3', good_old), ('11.0.101.2 with Xcode 27.x', good_old),
                          ('27.3', '27.2'), (good_new, ''), (good_new, '11.0.101.1')):
@@ -382,18 +292,25 @@ class RebuildChangeTests(unittest.TestCase):
                 self.assertIsNone(module.rebuild_change(self.pinned, pair))
 
     def test_api_level_line_is_read_from_main_not_from_the_pull_request(self) -> None:
-        listed = change('android-leg:google_apis:37', '37.1', '37.0')
+        listed = change(ANDROID_PIN, '37.3', '37.2')
         listed['line'] = 1
-        self.assertEqual(module.rebuild_change(self.pinned, listed).line, 75)
+        self.assertEqual(module.rebuild_change(self.pinned, listed).line, 79)
 
-    def test_none_when_the_old_value_changed_on_main(self) -> None:
-        self.assertIsNone(module.rebuild_change(self.pinned, change('android-leg:google_apis_ps16k:37', '37.4', '37.1')))
+    def test_none_when_the_newest_level_of_main_changed(self) -> None:
+        for old in ('37.0', '37.1'):
+            with self.subTest(old):
+                self.assertIsNone(module.rebuild_change(self.pinned, change(ANDROID_PIN, '38.0', old)))
 
-    def test_none_when_another_leg_on_main_already_has_the_new_level(self) -> None:
-        self.assertIsNone(module.rebuild_change(self.pinned, change('android-leg:google_apis_ps16k:37', '37.0', '37.2')))
+    def test_none_when_the_bot_leaves_android_alone(self) -> None:
+        # Arrange
+        text = fixture('repo/device-tests.yml').decode('utf-8')
+        pinned = read_with(device_tests=replaced_once(text, ' device_tests_android_runtime,', ''))
 
-    def test_none_when_the_leg_is_gone(self) -> None:
-        self.assertIsNone(module.rebuild_change(self.pinned, change('android-leg:google_apis_ps16k:99', '99.1', '99.0')))
+        # Act & Assert
+        self.assertIsNone(module.rebuild_change(pinned, change(ANDROID_PIN, '37.3', '37.2')))
+
+    def test_none_for_another_android_pin(self) -> None:
+        self.assertIsNone(module.rebuild_change(self.pinned, change('another-android-pin', '37.3', '37.2')))
 
     def pair_change(self, key: str = 'DeviceTests_WorkloadSet_Version', new: str = '11.0.101.2 with Xcode 27.3',
                     old: str = '11.0.101.1 with Xcode 27.2') -> Dict[str, Any]:
@@ -429,22 +346,8 @@ class RebuildChangeTests(unittest.TestCase):
         # Act & Assert
         self.assertIsNone(module.rebuild_change(self.pinned, old_entry))
 
-    def test_android_leg_insert_goes_after_the_highest_lower_leg(self) -> None:
-        listed = change('android-leg:google_apis_ps16k:38', '38.0', '', 'insert-android-leg', inserted_lines=['stale'])
-        rebuilt = module.rebuild_change(self.pinned, listed)
-        self.assertEqual((rebuilt.line, rebuilt.old, rebuilt.new), (81, None, '38.0'))
-        self.assertEqual(rebuilt.inserted_lines, ["                    -   api-level: '38.0'",
-                                                  '                        target: google_apis_ps16k'])
-
-    def test_android_leg_insert_is_dropped_once_main_has_that_level(self) -> None:
-        listed = change('android-leg:google_apis_ps16k:37', '37.2', '', 'insert-android-leg', inserted_lines=['x'])
-        self.assertIsNone(module.rebuild_change(self.pinned, listed))
-
-    def test_android_leg_insert_without_lines_is_dropped(self) -> None:
-        self.assertIsNone(module.rebuild_change(self.pinned, change('android-leg:google_apis:38', '38.0', '', 'insert-android-leg')))
-
     def test_the_kinds_that_only_a_change_for_a_person_holds_are_dropped_when_read_from_a_body(self) -> None:
-        unknown_kind = change('other:27', '27.3', '', 'insert-other-entry', 'xcode', inserted_lines=['x'])
+        unknown_kind = change('other:27', '27.3', '', 'insert-other-entry', 'xcode')
         pin = 'apple-label:.github/workflows/device-tests.yml:device_tests_ios'
         apple_label = change(pin, 'xcode-28', 'xcode-27', 'replace-runner-label', 'xcode')
         for listed in (unknown_kind, apple_label):
@@ -471,7 +374,7 @@ class RebuildChangeTests(unittest.TestCase):
         shared_env = '.github/workflows/shared.env'
         xcode = change('env:DeviceTests_WorkloadSet_Version', '11.0.101.2 with Xcode 27.3', '11.0.101.1 with Xcode 27.2',
                        'set-workload-set-and-xcode', 'xcode', shared_env)
-        api_level = change('android-leg:google_apis_ps16k:37', '37.3', '37.2')
+        api_level = change(ANDROID_PIN, '37.3', '37.2')
         runner = self.runner_change()
         for correct in (xcode, api_level, runner):
             self.assertIsNotNone(module.rebuild_change(self.pinned, correct))
@@ -509,19 +412,15 @@ class RebuildChangeTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertIsNone(module.rebuild_change(pinned, listed))
 
-    def test_a_pin_whose_major_is_a_digit_that_int_rejects_is_dropped(self) -> None:
-        listed = change('android-leg:google_apis_ps16k:\u00b3', '37.3', '37.2')
-        self.assertIsNone(module.rebuild_change(self.pinned, listed))
-
     def test_unknown_kind_file_or_missing_fields_give_none(self) -> None:
-        listed = change('android-leg:google_apis_ps16k:37', '37.3', '37.2')
+        listed = change(ANDROID_PIN, '37.3', '37.2')
         self.assertIsNone(module.rebuild_change(self.pinned, dict(listed, kind='delete-everything')))
         self.assertIsNone(module.rebuild_change(self.pinned, dict(listed, file='README.md')))
         self.assertIsNone(module.rebuild_change(self.pinned, dict(listed, new='')))
         self.assertIsNone(module.rebuild_change(self.pinned, {'kind': 'replace-api-level'}))
 
     def test_rebuilt_change_round_trips_through_json(self) -> None:
-        rebuilt = module.rebuild_change(self.pinned, change('android-leg:google_apis_ps16k:37', '37.3', '37.2'))
+        rebuilt = module.rebuild_change(self.pinned, change(ANDROID_PIN, '37.3', '37.2'))
         from newest_xcode_and_os.data_types import SafeChange
         self.assertEqual(SafeChange.from_json(rebuilt.to_json()), rebuilt)
 

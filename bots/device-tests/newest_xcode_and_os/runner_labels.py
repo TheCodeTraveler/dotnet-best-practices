@@ -226,7 +226,7 @@ def describe_runner_label_move(job_id: str, old: str, new: str) -> str:
 def build_runner_label_move(occurrence: RunnerLabelOccurrence, new: str) -> SafeChange:
     return SafeChange(
         family=RUNNER_LABELS_FAMILY, kind='replace-runner-label', file=occurrence.file, line=occurrence.line,
-        old=occurrence.label, new=new, inserted_lines=[], pin=make_runner_label_pin(occurrence.file, occurrence.job_id),
+        old=occurrence.label, new=new, pin=make_runner_label_pin(occurrence.file, occurrence.job_id),
         description=describe_runner_label_move(occurrence.job_id, occurrence.label, new), source=RUNNER_IMAGES_README_SOURCE)
 
 
