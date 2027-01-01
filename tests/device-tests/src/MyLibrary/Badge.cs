@@ -1,5 +1,11 @@
 namespace MyLibrary;
 
+/// <summary>Adds the library to an app.</summary>
+public static class AppBuilderExtensions
+{
+	/// <summary>Adds the library to an app.</summary>
+	public static MauiAppBuilder UseMyLibrary(this MauiAppBuilder builder) => builder;
+}
 /// <summary>A label that shows a count.</summary>
 public partial class Badge : Label
 {
@@ -18,11 +24,4 @@ public partial class Badge : Label
 	}
 
 	static string GetText(int count) => count > 99 ? "99+" : count.ToString(System.Globalization.CultureInfo.CurrentCulture);
-}
-
-/// <summary>Adds the library to an app.</summary>
-public static class AppBuilderExtensions
-{
-	/// <summary>Adds the library to an app.</summary>
-	public static MauiAppBuilder UseMyLibrary(this MauiAppBuilder builder) => builder;
 }

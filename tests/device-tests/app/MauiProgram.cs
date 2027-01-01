@@ -14,7 +14,7 @@ public static class MauiProgram
 
 	public static MauiApp CreateMauiApp()
 	{
-// A build switch, not a category: on Windows a filtered run first starts the app without the filter, to list the categories.
+		// A build switch, not a category: on Windows a filtered run first starts the app without the filter, to list the categories.
 #if NEVER_STARTS
 		Environment.FailFast("This app never starts, on purpose.");
 #endif
