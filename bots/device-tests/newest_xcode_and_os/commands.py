@@ -88,7 +88,7 @@ def _build_parser(environ: Mapping[str, str]) -> argparse.ArgumentParser:
     inspect.add_argument('--label', required=True)
     inspect.add_argument('--out', required=True, help='the JSON file to write')
 
-    plan = add_command('plan-changes', 'Plan the safe changes, the changes a person must make and the things to check.')
+    plan = add_command('plan-changes', 'Plan the changes for the pull request and the things that a person must check.')
     plan.add_argument('--repo-root', required=True)
     plan.add_argument('--base', required=True)
     plan.add_argument('--base-sha', required=True)

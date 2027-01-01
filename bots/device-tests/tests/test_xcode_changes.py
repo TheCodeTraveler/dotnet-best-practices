@@ -520,11 +520,12 @@ class MissingXcodeTests(unittest.TestCase):
         self.assertEqual(result.safe_changes, [])
         self.assertEqual([thing.key for thing in result.things_to_check], ['xcode-missing-on-image:xcode-27:27.2'])
         self.assertEqual(
-            "CI can't build for iOS on `xcode-27`: Xcode 27.2, which `shared.env` pins, is gone from the image, and no workload "
+            "CI can't build for iOS on `xcode-27`: Xcode 27.2, which `shared.env` pins, isn't on the image, and no workload "
             'set from `11.0.101.1` up needs an Xcode the image has as a GA release (`macos-15` has GA 16.0, 16.1, 16.2, 16.3, 16.4, '
             '26.0, 26.1, 26.2, 26.3; `macos-26` has GA 26.0, 26.1, 26.2, 26.3, 26.4, 26.5, 26.6; `xcode-27` has GA 27.0, 27.1). '
             'Seen only as a beta or release candidate: `Xcode_27.3_Release_Candidate.app` on `xcode-27`. The bot moves the pin '
             'as soon as a set fits. Until then the Apple jobs fail at Set Xcode Version.', result.things_to_check[0].text)
+
 
 class NewestSetWithAnOlderXcodeTests(unittest.TestCase):
     def run_with_publication(self, hours_ago: int) -> FamilyPlan:
@@ -665,6 +666,16 @@ class LabelMoveTests(unittest.TestCase):
         # Assert
         self.assertEqual((result.safe_changes, result.things_to_check), ([], []))
 
+    def test_a_newer_set_that_is_no_longer_listed_does_not_hold_back_the_move(self) -> None:
+        # Arrange
+        required = required_xcode_with(workload_set('11.0.102', '28.0'), workload_set('11.0.103', '29.0', listed=False))
+
+        # Act
+        result = self.plan_with_xcode_28(required=required)
+
+        # Assert
+        self.assertEqual(change_pairs(result), self.MOVE_TO_XCODE_28)
+
     def test_an_unknown_rollout_state_of_the_new_label_is_a_thing_to_check(self) -> None:
         images = runner_images(with_xcode_28=True, states={'xcode-28-arm64': None})
         result = self.plan_with_xcode_28(images=images)
@@ -753,6 +764,8 @@ class LabelMoveTests(unittest.TestCase):
         # Assert
         self.assertEqual(result.safe_changes, [])
         self.assertEqual([thing.key for thing in result.things_to_check], ['xcode-missing-on-image:macos-26:27.2'])
+        self.assertIn('Run the Apple jobs on `xcode-27`, which has Xcode 27.2: the bot changes their `runs-on` only together with a '
+                      'newer workload set.', result.things_to_check[0].text)
 
     def test_with_one_apple_job_only_that_job_moves(self) -> None:
         # Arrange

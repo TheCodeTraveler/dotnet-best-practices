@@ -202,13 +202,14 @@ def _drop_rejected(safe_changes: List[SafeChange], rejected: List[Mapping[str, A
     if reopen_rejected or not rejected:
         return safe_changes
     closed_in = {(item['pin'], item['new']): item['pull_request'] for item in rejected}
-    # The Apple label and the pair in shared.env work only together, so they stay or go as one.
-    has_something_new_for_xcode = any(change.family == XCODE_FAMILY and (change.pin, change.new) not in closed_in
-                                      for change in safe_changes)
+    # The Apple label moves only with the pair in shared.env, so a closed pair leaves out both. The label alone says nothing:
+    # a later pull request can have listed it with another pair.
+    pair_closed_in = next((closed_in.get((change.pin, change.new)) for change in safe_changes
+                           if change.kind == xcode_changes.PAIR_CHANGE_KIND), None)
     staying: List[SafeChange] = []
     for change in safe_changes:
-        number = closed_in.get((change.pin, change.new))
-        if number is None or (change.family == XCODE_FAMILY and has_something_new_for_xcode):
+        number = pair_closed_in if change.family == XCODE_FAMILY else closed_in.get((change.pin, change.new))
+        if number is None:
             staying.append(change)
             continue
         notes.append('Left out %s: a person closed #%d without merging it. Run the workflow with `reopen-rejected` to '
@@ -315,6 +316,8 @@ def build_plan(latest_versions_dir: str, macos_runner_images_dir: str, repo_root
         changes_that_fix_items = _keep_changes_for_pins_the_open_pull_request_holds(plan.safe_changes, open_pull_request)
         plan.safe_changes = []
     plan.things_to_check = runner_labels.drop_items_that_the_planned_moves_fix(plan.things_to_check, changes_that_fix_items, pinned)
+    plan.things_to_check = xcode_changes.drop_items_that_the_planned_changes_fix(
+        plan.things_to_check, changes_that_fix_items, pinned)
     return _finish(plan)
 
 

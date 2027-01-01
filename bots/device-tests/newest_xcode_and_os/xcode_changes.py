@@ -16,6 +16,9 @@ from .workload_set_choice import (LEFT_ALONE, LEFT_ALONE_PIN_IS_NOT_A_GA_SET, LE
                                   WorkloadSet, choose_set)
 
 FAMILY = 'xcode'
+PAIR_CHANGE_KIND = 'set-workload-set-and-xcode'
+APPLE_LABEL_PIN_PREFIX = 'apple-label:'
+MISSING_XCODE_KEY_PREFIX = 'xcode-missing-on-image:'
 GA_XCODE_APP_NAME = re.compile(r'^Xcode_[0-9]+(\.[0-9]+){0,2}\.app$', re.ASCII)
 REASONS_WORTH_A_NOTE = (SKIP_XCODE_NOT_GA, SKIP_IOS_AND_MACCATALYST_DIFFER, SKIP_UNREADABLE, SKIP_NEWER_SET_WITH_OLDER_XCODE)
 
@@ -117,7 +120,7 @@ def _apple_label_changes(pinned: PinnedVersions, old_label: str, new_label: str,
     for file, line, job_id in pinned.apple_label.occurrences:
         changes.append(SafeChange(
             family=FAMILY, kind='replace-runner-label', file=file, line=line, old=old_label, new=new_label,
-            pin='apple-label:%s:%s' % (file, job_id),
+            pin='%s%s:%s' % (APPLE_LABEL_PIN_PREFIX, file, job_id),
             description='Run the Apple job `%s` of %s on `%s`' % (job_id, file, new_label), source=source))
     return changes
 
@@ -145,7 +148,7 @@ def _create_pair_change(pinned: PinnedVersions, target: WorkloadSet, source_labe
     if (set_value.value, xcode_value.value) == (target.version, target.xcode):
         return None
     return SafeChange(
-        family=FAMILY, kind='set-workload-set-and-xcode', file=SHARED_ENV_FILE, line=set_value.line,
+        family=FAMILY, kind=PAIR_CHANGE_KIND, file=SHARED_ENV_FILE, line=set_value.line,
         old=format_workload_set_with_xcode(set_value.value, xcode_value.value),
         new=format_workload_set_with_xcode(target.version, target.xcode),
         pin='env:%s' % WORKLOAD_SET_KEY,
@@ -210,17 +213,30 @@ def _describe_a_pin_left_alone(choice: SetChoice, pinned_set: str) -> str:
     return 'The pinned workload set %s %s.' % (markdown_code(pinned_set), reasons[choice.left_alone_reason])
 
 
+def _describe_the_way_out(pinned_xcode: str, apple_label: str, listings: Mapping[str, Any], label_move: List[SafeChange]) -> str:
+    if label_move:
+        return ("The move of the Apple jobs to %s fixes that, but it isn't in tonight's pull request: a person closed the one that "
+                'held it (run the workflow with `reopen-rejected` to bring it back), or the open one is left alone.'
+                % markdown_code(label_move[-1].new))
+    labels_with_the_xcode = [label for label in sorted(listings) if label != apple_label
+                             and _usable_listing(listings, label) and pinned_xcode in ga_xcode_versions(listings[label])]
+    if labels_with_the_xcode:
+        return ('Run the Apple jobs on %s, which has Xcode %s: the bot changes their `runs-on` only together with a newer '
+                'workload set.' % (markdown_code(labels_with_the_xcode[-1]), pinned_xcode))
+    return 'The bot moves the pin as soon as a set fits.'
+
+
 def _report_that_no_set_is_usable(choice: SetChoice, pinned_set: str, pinned_xcode: str, apple_label: str,
-                                  listings: Mapping[str, Any]) -> ThingToCheck:
+                                  listings: Mapping[str, Any], label_move: List[SafeChange]) -> ThingToCheck:
     needed_xcodes = sorted({skipped.workload_set.xcode for skipped in choice.skipped if skipped.reason == SKIP_XCODE_NOT_GA},
                            key=numeric_key)
     return ThingToCheck(
-        key='xcode-missing-on-image:%s:%s' % (apple_label, pinned_xcode),
-        text="CI can't build for iOS on %s: Xcode %s, which `shared.env` pins, is gone from the image, and no workload set from "
-             '%s up needs an Xcode the image has as a GA release (%s).%s The bot moves the pin as soon as a set fits. Until then '
-             'the Apple jobs fail at Set Xcode Version.' % (
+        key='%s%s:%s' % (MISSING_XCODE_KEY_PREFIX, apple_label, pinned_xcode),
+        text="CI can't build for iOS on %s: Xcode %s, which `shared.env` pins, isn't on the image, and no workload set from "
+             '%s up needs an Xcode the image has as a GA release (%s).%s %s Until then the Apple jobs fail at Set Xcode Version.' % (
                  markdown_code(apple_label), pinned_xcode, markdown_code(pinned_set), _ga_versions_on_each_image(listings),
-                 ''.join(_prerelease_suffix(listings, needed) for needed in needed_xcodes)))
+                 ''.join(_prerelease_suffix(listings, needed) for needed in needed_xcodes),
+                 _describe_the_way_out(pinned_xcode, apple_label, listings, label_move)))
 
 
 def plan_xcode_changes(pinned: PinnedVersions, required_xcode: Mapping[str, Any], listings: Mapping[str, Any],
@@ -261,6 +277,8 @@ def plan_xcode_changes(pinned: PinnedVersions, required_xcode: Mapping[str, Any]
     choice = choose_set(workload_sets, pinned_set, ga_xcode_versions(apple_listing), now)
     label_move = _plan_label_move(
         plan, pinned, workload_sets, choice, listings, readme_rows, duplicated_labels, rollout_states, now)
+    if choice.kind == NO_USABLE_SET:
+        _add_thing_once(plan, _report_that_no_set_is_usable(choice, pinned_set, pinned_xcode, apple_label, listings, label_move))
     if label_move:
         plan.safe_changes.extend(label_move)
         return plan
@@ -268,9 +286,7 @@ def plan_xcode_changes(pinned: PinnedVersions, required_xcode: Mapping[str, Any]
     waiting_reason: Optional[str] = None
     if choice.kind == LEFT_ALONE:
         plan.notes.append(_describe_a_pin_left_alone(choice, pinned_set))
-    elif choice.kind == NO_USABLE_SET:
-        _add_thing_once(plan, _report_that_no_set_is_usable(choice, pinned_set, pinned_xcode, apple_label, listings))
-    else:
+    elif choice.chosen is not None:
         note = _describe_the_choice(choice, pinned, listings, apple_label)
         if note is not None:
             plan.notes.append(note)
@@ -369,3 +385,13 @@ def _plan_label_move(plan: FamilyPlan, pinned: PinnedVersions, workload_sets: Li
         return []
     source = 'workload-sets+macos-runner-image:%s' % target
     return [pair_change] + _apple_label_changes(pinned, apple_label, target, source)
+
+
+def drop_items_that_the_planned_changes_fix(things: List[ThingToCheck], safe_changes: List[SafeChange],
+                                            pinned: PinnedVersions) -> List[ThingToCheck]:
+    fixed_keys: List[str] = []
+    if any(change.kind == PAIR_CHANGE_KIND for change in safe_changes):
+        fixed_keys.append(MISSING_XCODE_KEY_PREFIX)
+    if pinned.apple_label is not None and any(change.pin.startswith(APPLE_LABEL_PIN_PREFIX) for change in safe_changes):
+        fixed_keys.extend(prefix + pinned.apple_label.label for prefix in ('runner-label-deprecated:', 'runner-label-missing:'))
+    return [thing for thing in things if not thing.key.startswith(tuple(fixed_keys))]

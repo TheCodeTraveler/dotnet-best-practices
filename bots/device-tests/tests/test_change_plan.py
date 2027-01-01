@@ -10,11 +10,12 @@ import unittest
 from typing import Any, Dict, List, Optional
 from unittest import mock
 
-from newest_xcode_and_os import change_plan, markers, pull_request_text, runner_labels
+from newest_xcode_and_os import bump_pull_request, change_plan, markers, pull_request_text, runner_labels
 from newest_xcode_and_os.android_levels import ANDROID_PIN
 from newest_xcode_and_os.change_plan import (
     CLOSE, LEAVE_ALONE, NOTHING, OPEN_OR_UPDATE, Plan, build_plan, compute_change_list_key, write_plan_files)
 from newest_xcode_and_os.change_validator import validate_changes
+from newest_xcode_and_os.data_types import SafeChange
 from newest_xcode_and_os.line_editor import apply_changes_to_texts
 
 from .helpers import fixture
@@ -603,20 +604,35 @@ class ClosedPullRequestTests(unittest.TestCase):
         self.assertEqual((closed.safe_changes, closed.pull_request_action), ([], NOTHING))
         self.assertEqual(len(reopened.safe_changes), 3)
 
-    def test_a_label_move_never_comes_without_its_pair_nor_the_pair_without_the_move(self) -> None:
-        cases = {
-            'a newer pair than the closed one': ((SET_PIN, '11.0.101.9 with Xcode 28.0'), (self.IOS_PIN, 'xcode-28'),
-                                                 (self.CATALYST_PIN, 'xcode-28')),
-            'only the pair was listed': ((SET_PIN, self.PAIR_FOR_XCODE_28),),
-            'only the labels were listed': ((self.IOS_PIN, 'xcode-28'), (self.CATALYST_PIN, 'xcode-28')),
-        }
-        for name, closed in cases.items():
-            with self.subTest(name):
-                # Act
-                plan = label_move_night(self).plan(self.closed(*closed))
+    def test_a_closed_label_move_comes_back_with_a_newer_pair(self) -> None:
+        # Arrange
+        closed = self.closed((SET_PIN, '11.0.101.9 with Xcode 28.0'), (self.IOS_PIN, 'xcode-28'), (self.CATALYST_PIN, 'xcode-28'))
 
-                # Assert
-                self.assertEqual([change.pin for change in plan.safe_changes], [SET_PIN, self.IOS_PIN, self.CATALYST_PIN])
+        # Act
+        plan = label_move_night(self).plan(closed)
+
+        # Assert
+        self.assertEqual([change.pin for change in plan.safe_changes], [SET_PIN, self.IOS_PIN, self.CATALYST_PIN])
+
+    def test_a_closed_pair_stays_out_even_when_a_later_pull_request_listed_the_label_with_another_pair(self) -> None:
+        # Arrange
+        def pull_request(number: int, pair: str, closed_by_the_bot: bool) -> Dict[str, Any]:
+            changes = [SafeChange('xcode', kind, 'f', 1, 'old', new, pin, '', '') for kind, pin, new in (
+                ('set-workload-set-and-xcode', SET_PIN, pair), ('replace-runner-label', self.IOS_PIN, 'xcode-28'),
+                ('replace-runner-label', self.CATALYST_PIN, 'xcode-28'))]
+            body = [markers.PULL_REQUEST_MARKER, markers.change_list_marker(changes)]
+            return {'number': number, 'state': 'closed', 'merged_at': None,
+                    'body': '\n'.join(body + ([markers.CLOSED_BY_BOT_MARKER] if closed_by_the_bot else []))}
+
+        rejected = bump_pull_request._find_rejected_changes(
+            [], [pull_request(7, self.PAIR_FOR_XCODE_28, False), pull_request(8, '11.0.103 with Xcode 28.1', True)])
+        self.assertEqual([item['pin'] for item in rejected], [SET_PIN])
+
+        # Act
+        plan = label_move_night(self).plan(dict(NO_PULL_REQUEST, rejected=rejected))
+
+        # Assert
+        self.assertEqual((plan.safe_changes, plan.pull_request_action), ([], NOTHING))
 
 
 def label_move_night(test: unittest.TestCase, **inputs: Any) -> Night:
@@ -677,6 +693,76 @@ class AppleLabelMovePlanTests(unittest.TestCase):
 
         # Assert
         self.assertEqual((plan.safe_changes, plan.pull_request_action), ([], LEAVE_ALONE))
+
+
+def images_with_a_deprecated_xcode_27() -> Dict[str, Any]:
+    images = todays_runner_images(with_xcode_28=True, with_ubuntu_26_04=False)
+    for row in images['rows']:
+        if 'xcode-27' in row['labels']:
+            row['badges'] = ['deprecated']
+    return images
+
+
+class ItemsThatTheAppleMoveFixesTests(unittest.TestCase):
+    """The pinned Xcode is no longer on the old image, and the README marks that image as deprecated."""
+    ITEMS = ['xcode-missing-on-image:xcode-27:27.2', 'runner-label-deprecated:xcode-27']
+    MOVE = [listed_change('xcode', 'set-workload-set-and-xcode', '.github/workflows/shared.env', SET_PIN, PAIR_BEFORE,
+                          ClosedPullRequestTests.PAIR_FOR_XCODE_28)] + [
+        listed_change('xcode', 'replace-runner-label', '.github/workflows/device-tests.yml', pin, 'xcode-27', 'xcode-28')
+        for pin in (ClosedPullRequestTests.IOS_PIN, ClosedPullRequestTests.CATALYST_PIN)]
+
+    def night(self) -> Night:
+        old_image = listing('xcode-27-20261104')
+        old_image['xcode_apps'] = [app for app in old_image['xcode_apps'] if app['version'] != '27.2']
+        return label_move_night(self, images=images_with_a_deprecated_xcode_27(),
+                                software_lists=listings(**{'xcode-27': old_image, 'xcode-28': xcode_28_listing()}))
+
+    def test_a_planned_move_leaves_no_item(self) -> None:
+        # Act
+        plan = self.night().plan()
+
+        # Assert
+        self.assertEqual(len(plan.safe_changes), 3)
+        self.assertEqual(plan.things_to_check, [])
+
+    def test_a_move_that_a_person_closed_keeps_the_items_and_says_how_to_bring_it_back(self) -> None:
+        # Arrange
+        rejected = [{'pin': change['pin'], 'new': change['new'], 'pull_request': 7} for change in self.MOVE]
+
+        # Act
+        plan = self.night().plan(dict(NO_PULL_REQUEST, rejected=rejected))
+
+        # Assert
+        self.assertEqual(plan.safe_changes, [])
+        self.assertEqual(sorted(keys(plan.things_to_check)), sorted(self.ITEMS))
+        missing_xcode = next(thing for thing in plan.things_to_check if thing.key == self.ITEMS[0])
+        self.assertIn("The move of the Apple jobs to `xcode-28` fixes that, but it isn't in tonight's pull request: a person closed "
+                      'the one that held it (run the workflow with `reopen-rejected` to bring it back)', missing_xcode.text)
+
+    def test_a_pull_request_with_a_person_commit_fixes_the_items_only_when_it_holds_the_move(self) -> None:
+        person_commit = {'sha': 'a' * 40, 'login': 'someone', 'subject': 'fix typo'}
+        for name, held, items in (('holds the move', self.MOVE, []), ('holds another change', [], self.ITEMS)):
+            with self.subTest(name):
+                # Act
+                plan = self.night().plan(open_pull_request(held, person_commits=[person_commit]))
+
+                # Assert
+                self.assertEqual(plan.pull_request_action, LEAVE_ALONE)
+                self.assertEqual(sorted(keys(plan.things_to_check)), sorted(items))
+
+    def test_a_newer_pair_for_the_same_image_does_not_fix_a_deprecated_label(self) -> None:
+        # Arrange
+        images = images_with_a_deprecated_xcode_27()
+        images['rows'] = [row for row in images['rows'] if 'xcode-28' not in row['labels']]
+        night = Night(self, images=images,
+                      software_lists=listings(**{'xcode-27': with_ga_xcode(listing('xcode-27-20261104'), '27.3')}))
+
+        # Act
+        plan = night.plan()
+
+        # Assert
+        self.assertEqual(pairs(plan), [(SET_PIN, PAIR_BEFORE, PAIR_AFTER)])
+        self.assertEqual(keys(plan.things_to_check), ['runner-label-deprecated:xcode-27'])
 
 
 class ActionTests(unittest.TestCase):
