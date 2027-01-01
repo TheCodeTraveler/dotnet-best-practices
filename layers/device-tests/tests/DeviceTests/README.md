@@ -18,22 +18,33 @@ They use xUnit v2, the runner of dotnet/maui and [XHarness](https://github.com/d
    pwsh ../dotnet-best-practices/apply.ps1 -Layers device-tests
    ```
 
+   If the `NuGet.config` in the root of your repo is your own, [map its sources](https://learn.microsoft.com/nuget/consume-packages/package-source-mapping): give each one a `packageSourceMapping` pattern, such as `*` for nuget.org. [NuGet.config](NuGet.config) maps XHarness to its feed, which turns mapping on for these projects. Without your patterns, their restore fails with `NU1100`.
+
 2. Add the four projects to your solution, so that your editor shows them and `build.yml` builds the Android app. Without `--include-references false`, the command fails and adds nothing:
 
    ```shell
    dotnet sln add --include-references false tests/DeviceTests/MyApp.DeviceTests tests/DeviceTests/DeviceTests.Shared tests/DeviceTests/DeviceTests.Runners tests/DeviceTests/DeviceTests.Runners.SourceGen
    ```
 
-3. Run the tests as they are: `pwsh eng/devices/run.ps1 -Platform maccatalyst` (or `ios`, `android`, `windows`). Three tests pass. [What each platform needs](../../eng/devices/README.md).
+3. Run the tests as they are: `pwsh eng/devices/run.ps1 -Platform maccatalyst` (or `ios`, `android`, `windows`). Four tests pass. [What each platform needs](../../eng/devices/README.md).
 4. In `MyApp.DeviceTests.csproj`, replace the comment "Your library" with a reference to your library. Set your `ApplicationTitle` and `ApplicationId`.
+
+   If your library doesn't support all four platforms, the app can't build for any (`NU1201`) until you give it your platforms. Replace its `TargetFrameworks` line, here for Android and iOS:
+
+   ```xml
+   <TargetFrameworks>$(NetVersion)-android</TargetFrameworks>
+   <TargetFrameworks Condition="!$([MSBuild]::IsOSPlatform('linux'))">$(TargetFrameworks);$(NetVersion)-ios</TargetFrameworks>
+   ```
+
+   For Mac Catalyst, add `;$(NetVersion)-maccatalyst` to the second line. For Windows, add a third line like the second, with `$(NetVersion)-windows10.0.19041.0` and the condition `$([MSBuild]::IsOSPlatform('windows'))`. In `.github/workflows/device-tests.yml`, delete the jobs of the other platforms and take them out of `needs` of the job `device_tests`. From here on, name your platforms with `-Platform`: without it, `run.ps1` tries the others too, and fails.
 5. In `MauiProgram.ConfigureApp`, add what your library needs, for example `builder.UseMyLibrary()`.
 6. Add a constant for your feature to `TestCategory.cs`.
-7. Copy `ExampleTests*.cs` and change them to your control. Delete the examples once you have your own tests.
+7. Copy `ExampleTests*.cs` and change them to your control. Delete the examples once you have your own tests, but keep `TestCategoryTests.cs`.
 8. Run one feature: `pwsh eng/devices/run.ps1 -Platform ios -TestFilter 'Category=Badge'`.
 9. Push. In your ruleset, require the check `Device Tests`.
 10. If your library needs a newer OS version, set `SupportedOSPlatformVersion` for that platform in the app project.
 
-You can rename the `MyApp.DeviceTests` folder and project. Keep the `.DeviceTests` ending, and rename the `namespace` lines too. Updates then leave the app's files alone.
+You can rename the `MyApp.DeviceTests` folder and project, best before step 2. Keep the `.DeviceTests` ending, and replace `MyApp.DeviceTests` in every file of the folder, also in `Platforms/Windows/App.xaml`. Updates then leave the app's files alone.
 
 For Visual Studio, copy the two entries of [NuGet.config](NuGet.config) into the `NuGet.config` in the root of your repo. [It restores a solution without the files in project folders](https://learn.microsoft.com/nuget/consume-packages/configuring-nuget-behavior).
 

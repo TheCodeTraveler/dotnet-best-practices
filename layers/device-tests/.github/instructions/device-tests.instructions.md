@@ -69,6 +69,8 @@ Give every test class one `[Category(TestCategory.X)]`, with a constant in `Test
 
 Why: `-TestFilter 'Category=X'` runs a feature alone. A test without a category runs with every such filter, and one with two features runs with neither.
 
+Checked by: `TestCategoryTests` in the test app.
+
 ### Don't run tests that share the window side by side
 <!-- since 2026-12-27 -->
 

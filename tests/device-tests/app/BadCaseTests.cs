@@ -31,6 +31,25 @@ public class CrashTests
 	}
 }
 
+// As an exception in an async void event handler: no test waits for it, so only the end of the app can fail the run.
+[Category(TestCategory.UiThreadException)]
+public class UiThreadExceptionTests : AppTestBase
+{
+	[Fact]
+	public async Task ThrowsWhereNothingCatches()
+	{
+		// Act & Assert
+		await InvokeOnMainThreadAsync(Throw);
+		await Task.Delay(TimeSpan.FromSeconds(5));
+	}
+
+	static async void Throw()
+	{
+		await Task.Yield();
+		throw new InvalidOperationException("This test throws on purpose where nothing catches.");
+	}
+}
+
 [Category(TestCategory.Hang)]
 public class HangTests
 {

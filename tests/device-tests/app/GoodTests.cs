@@ -1,8 +1,6 @@
-using System.Reflection;
-
 namespace MyApp.DeviceTests;
 
-// tests/device-tests.ps1 expects 10 results here: 8 passed and 2 skipped. Change its numbers with these tests.
+// tests/device-tests.ps1 expects 9 results here: 7 passed and 2 skipped. Change its numbers with these tests.
 [Category(TestCategory.Good)]
 [Collection(TestCollections.DisableParallelization)]
 public partial class GoodTests : AppTestBase
@@ -94,15 +92,5 @@ public partial class GoodTests : AppTestBase
 
 		// Assert
 		Assert.Equal("DeviceTests.Shared", assemblyName);
-	}
-
-	[Fact]
-	public void EveryTestHasOneCategory()
-	{
-		// Act
-		var violations = typeof(TestCategory).GetCategoryRuleViolations(Assembly.GetExecutingAssembly(), TestCategory.RequiresUserInteraction);
-
-		// Assert
-		Assert.Empty(violations);
 	}
 }

@@ -471,12 +471,9 @@ function New-TestSimulator {
 }
 
 # The device log of a failed leg is often lost: on iOS 27 launchd_sim kills logd when the app starts and the xharness log stream dies with it.
-# The simulator's unified log, its process table and a sample of its media daemons are therefore saved before the simulator is deleted.
+# The errors of the simulator's unified log and its process table are therefore saved before the simulator is deleted.
 $script:SimulatorEvidenceBudgetSeconds = 170
-$script:SimulatorSampleBudgetSeconds = 40
 $script:AppCrashReportWaitSeconds = 60
-$script:SimulatorMediaDaemons = @('mediaplaybackd', 'mediaserverd', 'audiomxd', 'mediaremoted', 'mediaparserd')
-$script:SimulatorMediaLogPredicate = 'subsystem BEGINSWITH "com.apple.coremedia" OR subsystem == "com.apple.avfoundation" OR process IN {"mediaplaybackd","mediaserverd","audiomxd","mediaremoted","mediaparserd"}'
 $script:SimulatorErrorLogPredicate = 'messageType == error OR messageType == fault'
 
 function Save-SimulatorEvidenceCommand {
@@ -579,31 +576,6 @@ function Get-HostProcessTable {
     }
 }
 
-function Save-MediaDaemonSamples {
-    param([string]$Directory, $Owned, [datetime]$Deadline)
-
-    $sampleDeadline = [datetime]::UtcNow.AddSeconds($script:SimulatorSampleBudgetSeconds)
-    if ($Deadline -lt $sampleDeadline) {
-        $sampleDeadline = $Deadline
-    }
-
-    foreach ($daemon in $script:SimulatorMediaDaemons) {
-        $matching = @($Owned | Where-Object { $_.Line -cmatch "/$([regex]::Escape($daemon))(\s|$)" })
-        if ($matching.Count -eq 0) {
-            Add-AndroidEvidenceLogLine -Directory $Directory -Message "sample-$($daemon): not running in this simulator"
-            continue
-        }
-
-        foreach ($entry in $matching) {
-            $result = Save-SimulatorEvidenceCommand -Directory $Directory -FileName "sample-$daemon-$($entry.ProcessId).txt" -FilePath 'sample' -ArgumentList @("$($entry.ProcessId)", '3') -TimeoutSeconds 30 -Deadline $sampleDeadline
-            # sample prints the path of its own copy in the host's /tmp on stderr, which would litter local Macs.
-            if ($null -ne $result -and (([string]$result.Output + "`n" + [string]$result.Error) -match 'written to file ((?:/private)?/tmp/\S+)')) {
-                Remove-Item -LiteralPath $Matches[1] -Force -ErrorAction SilentlyContinue
-            }
-        }
-    }
-}
-
 function Save-AppCrashReport {
     param([string]$Directory, [string]$Udid, [string]$ExecutableName, [datetime]$LaunchedAfter, [datetime]$Deadline)
 
@@ -672,9 +644,7 @@ function Save-SimulatorEvidence {
         $crashReportDeadline = [datetime]::UtcNow.AddSeconds($script:AppCrashReportWaitSeconds)
         Add-AndroidEvidenceLogLine -Directory $directory -Message "collecting evidence of simulator $Udid (budget $($script:SimulatorEvidenceBudgetSeconds) s)"
 
-        # The logs are the main evidence, so they run first and the slower, less certain steps use what is left.
-        [void](Save-SimulatorEvidenceCommand -Directory $directory -FileName 'log-media.txt' -FilePath 'xcrun' `
-            -ArgumentList @('simctl', 'spawn', $Udid, 'log', 'show', '--last', '60m', '--style', 'compact', '--predicate', $script:SimulatorMediaLogPredicate) -TimeoutSeconds 50 -Deadline $deadline)
+        # The log is the main evidence, so it runs first and the slower, less certain steps use what is left.
         [void](Save-SimulatorEvidenceCommand -Directory $directory -FileName 'log-errors.txt' -FilePath 'xcrun' `
             -ArgumentList @('simctl', 'spawn', $Udid, 'log', 'show', '--last', '60m', '--style', 'compact', '--predicate', $script:SimulatorErrorLogPredicate) -TimeoutSeconds 50 -Deadline $deadline)
 
@@ -687,7 +657,6 @@ function Save-SimulatorEvidence {
             $header = "pid ppid lstart etime command (launchd_sim of this simulator and its descendants with start time and age)`n"
             [System.IO.File]::WriteAllText((Join-Path $directory 'processes.txt'), ($header + (($owned | ForEach-Object { $_.Line }) -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding($false)))
             Add-AndroidEvidenceLogLine -Directory $directory -Message "processes.txt: $($owned.Count) processes of this simulator"
-            Save-MediaDaemonSamples -Directory $directory -Owned $owned -Deadline $deadline
         }
 
         Save-AppCrashReport -Directory $directory -Udid $Udid -ExecutableName $ExecutableName -LaunchedAfter $LaunchedAfter -Deadline $crashReportDeadline

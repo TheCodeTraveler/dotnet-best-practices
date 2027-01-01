@@ -15,7 +15,7 @@ static class UiThreadWatchdog
 
 	internal static readonly TimeSpan PingInterval = TimeSpan.FromSeconds(5);
 
-	// Otherwise XHarness waits for its whole --timeout (50 minutes on CI) and the logcat has no stacks of the hang.
+	// Otherwise XHarness waits for its whole --timeout and the logcat has no stacks of the hang.
 	internal static readonly TimeSpan UnresponsiveLimit = TimeSpan.FromSeconds(90);
 
 	// ART needs about 35 ms to hand its dump over.

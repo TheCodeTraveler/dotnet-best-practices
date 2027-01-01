@@ -147,8 +147,8 @@ namespace DeviceTests.Shared
 			currentView.AddSubview(attachedView);
 
 			// A Page's platform view lives in the view of a view controller (PageViewController). Attaching only the platform view
-			// breaks UIKit's view-controller containment (UIViewControllerHierarchyInconsistency once a child controller, e.g.
-			// MediaElement's AVPlayerViewController, moves to the window), so attach the controller as a child controller instead.
+			// breaks UIKit's view-controller containment (UIViewControllerHierarchyInconsistency once the view controller behind a child view,
+			// such as a video player's, moves to the window), so attach the controller as a child controller instead.
 			var hostViewController = currentView.NextResponder as UIViewController;
 			var ownerViewController = FindOwnerViewController(view);
 			var containOwner = hostViewController is not null

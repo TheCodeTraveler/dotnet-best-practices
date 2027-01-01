@@ -155,13 +155,13 @@ try {
     if (!$package -or $package -cne $tool) { throw "The XHarness package is '$package' and the tool is '$tool'. Keep them the same." }
 
     foreach ($runPlatform in $runPlatforms) {
-        $null = Test-Run Shipped $runPlatform -ExitCodes 0 -Counts 3, 3, 0, 0
+        $null = Test-Run Shipped $runPlatform -ExitCodes 0 -Counts 4, 4, 0, 0
     }
 
     Remove-Item "$appFolder/ExampleTests*.cs"
     Copy-Item (Join-Path $repoRoot 'tests/device-tests/app/*') $appFolder -Force
     foreach ($runPlatform in $runPlatforms) {
-        $null = Test-Run Good $runPlatform -ExitCodes 0 -Counts 10, 8, 0, 2 -Arguments '-TestFilter', 'Category=Good'
+        $null = Test-Run Good $runPlatform -ExitCodes 0 -Counts 9, 7, 0, 2 -Arguments '-TestFilter', 'Category=Good'
     }
 
     # From here on the app stays as it is, so nothing is built again.
@@ -174,7 +174,9 @@ try {
     # The codes were seen on Mac Catalyst and the iOS simulator. Where more than one is listed, no run has shown which it is.
     $crashCodes = @{ maccatalyst = 94; ios = 80; android = 80, 93, 94; windows = 80, 93, 94 }[$Platform]
     # With the good tests, so that a crash in the middle of a run can't hide behind the tests that passed.
-    $null = Test-Run Crash $mainPlatform -ExitCodes $crashCodes -Arguments ($testOnly + 'SkipCategories=Failing,Hang,UiThreadHang')
+    $null = Test-Run Crash $mainPlatform -ExitCodes $crashCodes -Arguments ($testOnly + 'SkipCategories=Failing,UiThreadException,Hang,UiThreadHang')
+
+    $null = Test-Run UiThreadException $mainPlatform -ExitCodes $crashCodes -Arguments ($testOnly + 'Category=UiThreadException')
 
     $hangCodes = @{ maccatalyst = 70; ios = 70; android = 70, 80; windows = 70, 80 }[$Platform]
     $null = Test-Run Hang $mainPlatform -ExitCodes $hangCodes -Arguments ($testOnly + 'Category=Hang')

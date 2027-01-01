@@ -1,4 +1,4 @@
-// Not part of dotnet/maui: logs Java thread stacks for the device-test diagnostics (UiThreadWatchdog, CameraAndroidTestBase).
+// Not part of dotnet/maui: logs Java thread stacks for the device-test diagnostics (UiThreadWatchdog).
 #nullable enable
 using System;
 using System.Collections.Generic;

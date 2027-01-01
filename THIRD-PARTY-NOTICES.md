@@ -17,9 +17,11 @@ Adapted files:
 
 Much of the device test runner, its helpers and scripts comes from [.NET MAUI](https://github.com/dotnet/maui), by way of the .NET MAUI Community Toolkit. The copied files say where they come from, and the folders that hold them have a copy of its license, `LICENSE-dotnet-maui.txt`.
 
+The visual runner began as [xunit/devices.xunit](https://github.com/xunit/devices.xunit) ([Apache License 2.0](https://github.com/xunit/devices.xunit/blob/master/license.txt), .NET Foundation), and .NET MAUI publishes its version under MIT.
+
 Thank you to everyone who has contributed to those projects.
 
-All three are under this license:
+Both toolkits and .NET MAUI are under this license:
 
 ```text
 The MIT License (MIT)

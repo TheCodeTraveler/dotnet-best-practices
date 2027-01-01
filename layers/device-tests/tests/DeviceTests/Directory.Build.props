@@ -30,6 +30,12 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
+  <!-- AppKit, which runs a Mac Catalyst app, catches an exception that nothing else caught on the UI thread. The app would run on and
+       the run would pass. This ends the app instead, also for an exception that crosses native code to reach a catch. iOS needs no help. -->
+  <PropertyGroup Condition="'$(_DeviceTestPlatform)' == 'maccatalyst'">
+    <MarshalManagedExceptionMode>abort</MarshalManagedExceptionMode>
+  </PropertyGroup>
+
   <!-- An unpackaged Windows app brings the Windows App SDK with it, and needs folders of its own: the packaged build leaves files
        in bin and obj that make the unpackaged app crash at startup (0xC000027B). -->
   <PropertyGroup Condition="'$(_IsDeviceTestApp)' == 'true' and '$(_DeviceTestPlatform)' == 'windows' and '$(_DeviceTestUnpackaged)' == 'true'">

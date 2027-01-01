@@ -131,6 +131,7 @@ Commit, then [set up the tests](layers/device-tests/tests/DeviceTests/README.md#
      * From NUnit 4, this moves you to NUnit 5. A test then has to `await` each `Assert.ThrowsAsync`, so it becomes `async Task`. To do that later, keep your own versions of `NUnit` and `NUnit.Analyzers`, and take the other three.
    * Remove a `StyleCop.Analyzers` reference, or its ordering rules warn in every build.
    * `NuGet.config` allows only nuget.org. Add each other package feed there, with a pattern for its packages.
+   * With the `device-tests` layer, a `NuGet.config` of your own needs a [`packageSourceMapping`](https://learn.microsoft.com/nuget/consume-packages/package-source-mapping) with patterns for your sources, such as `*` for nuget.org. Without it, the restore of the device test projects fails with `NU1100`.
    * If you already have a `.config/dotnet-tools.json`, add our `dotnet-reportgenerator-globaltool` entry to it. The code coverage report needs it.
    * Rename each unit test project so that its name ends in `.UnitTests`. The build workflow runs only those, and fails when it finds only others.
    * Every test project has to run on Microsoft.Testing.Platform, because `global.json` selects it ([how](https://aka.ms/dotnet-test/mtp)).
