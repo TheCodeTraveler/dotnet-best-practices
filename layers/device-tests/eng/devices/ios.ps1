@@ -15,8 +15,8 @@
     simctl failure is a simulator failure (88), never a script error.
 
     Without -Runtime, the runtime is the newest one that lists an iPhone (with -DeviceType, the newest one that lists that
-    device type); of two runtimes with one version, it is the one that lists more iPhones. Without -DeviceType, the
-    simulator is the runtime's first iPhone. A runtime lists only the device types that 'simctl create' accepts on it.
+    device type). Without -DeviceType, the simulator is the runtime's first iPhone. A runtime made for one device, which has
+    that device in its identifier, is left out: XHarness can't run on it.
 
     Exit codes use xharness's vocabulary: 0 passed, 1 test failures, 3 invalid arguments, 4 app not built,
     70 timed out, 71 build or script failure, 80 app crash, 88 simulator failure, 94 no results or no tests ran.
@@ -162,11 +162,12 @@ function Get-SimulatorRuntimes {
 }
 
 function Select-SimulatorRuntimeAndDeviceType {
-    # A runtime lists the only device types that 'simctl create' accepts on it. Some list iPhone Duo alone, for example iOS 27.1 of
-    # Xcode 27.1 and one of the two iOS 27.2 runtimes that a Mac can have, so of two runtimes with one version the one with more iPhones wins.
+    # A runtime lists the only device types that 'simctl create' accepts on it.
     param([string]$Runtime, [string]$DeviceType)
 
-    $runtimes = @(Get-SimulatorRuntimes)
+    # A Mac can have a second runtime of a version for one device, such as iOS-27-2-iPhone19-4 for iPhone Duo. XHarness reads the version
+    # from that name and fails: "Simulator OS version is not in the expected format".
+    $runtimes = @(Get-SimulatorRuntimes | Where-Object { $_.identifier -cmatch '\.iOS(-\d+)+$' })
     if ($Runtime) {
         $matching = @($runtimes | Where-Object {
             $_.identifier -eq $Runtime -or $_.identifier.EndsWith(".$Runtime", [System.StringComparison]::Ordinal) -or $_.version -eq $Runtime -or $_.name -eq $Runtime
@@ -178,10 +179,7 @@ function Select-SimulatorRuntimeAndDeviceType {
         $runtimes = $matching
     }
 
-    $newestFirst = $runtimes | Sort-Object -Descending `
-        @{ Expression = { [version]$_.version } },
-        @{ Expression = { @($_.supportedDeviceTypes | Where-Object { $_.productFamily -eq 'iPhone' }).Count } }
-    foreach ($candidateRuntime in $newestFirst) {
+    foreach ($candidateRuntime in @($runtimes | Sort-Object { [version]$_.version } -Descending)) {
         foreach ($candidate in $candidateRuntime.supportedDeviceTypes) {
             $isWanted = $candidate.productFamily -eq 'iPhone'
             if ($DeviceType) {

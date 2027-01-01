@@ -476,6 +476,7 @@ function Initialize-DeviceTestRun {
     Write-Host "Results:       $($context.Results)"
     Write-Host "Binlogs:       $($context.BinlogDir)"
     Write-Host "Timeouts:      run $Timeout, launch $LaunchTimeout, infra retries $InfraRetries"
+
     return $context
 }
 
