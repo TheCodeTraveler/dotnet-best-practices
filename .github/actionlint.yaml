@@ -1,0 +1,3 @@
+# Runner labels that GitHub offers and actionlint does not know yet.
+self-hosted-runner:
+  labels: [ ubuntu-26.04, xcode-27 ]
