@@ -51,7 +51,7 @@ def http_error(code: int, body: Any = None, headers: Optional[Dict[str, str]] = 
 def make_client(answers: List[Any], token: Optional[str] = 'secret-token') -> tuple:
     opener = FakeOpener(answers)
     waits: List[float] = []
-    return GitHubClient(token, 'CommunityToolkit/Maui', opener=opener, sleep=waits.append), opener, waits
+    return GitHubClient(token, 'octo-org/my-app', opener=opener, sleep=waits.append), opener, waits
 
 
 class RequestTests(unittest.TestCase):
@@ -65,9 +65,9 @@ class RequestTests(unittest.TestCase):
 
     def test_sends_the_documented_headers(self) -> None:
         client, opener, _ = make_client([FakeResponse({})])
-        client.get('repos/CommunityToolkit/Maui', {'a': 'b c'})
+        client.get('repos/octo-org/my-app', {'a': 'b c'})
         request = opener.requests[0]
-        self.assertEqual(request.full_url, 'https://api.github.com/repos/CommunityToolkit/Maui?a=b+c')
+        self.assertEqual(request.full_url, 'https://api.github.com/repos/octo-org/my-app?a=b+c')
         self.assertEqual(request.get_header('Accept'), 'application/vnd.github+json')
         self.assertEqual(request.get_header('X-github-api-version'), '2022-11-28')
 
@@ -111,7 +111,7 @@ class RequestTests(unittest.TestCase):
 
     def test_client_errors_are_returned_not_raised(self) -> None:
         client, _, waits = make_client([http_error(403, {'message': 'Forbidden: personal access token (classic)'})])
-        status, _, data = client.get('/repos/CommunityToolkit/Maui')
+        status, _, data = client.get('/repos/octo-org/my-app')
         self.assertEqual(status, 403)
         self.assertIn('classic', data['message'])
         self.assertEqual(waits, [])
@@ -146,8 +146,8 @@ class PaginationTests(unittest.TestCase):
             FakeResponse([1, 2], headers={'Link': self.LINK}),
             FakeResponse([3]),
         ])
-        self.assertEqual(client.paginate('/repos/CommunityToolkit/Maui/pulls'), [1, 2, 3])
-        self.assertEqual(opener.requests[0].full_url, 'https://api.github.com/repos/CommunityToolkit/Maui/pulls?per_page=100')
+        self.assertEqual(client.paginate('/repos/octo-org/my-app/pulls'), [1, 2, 3])
+        self.assertEqual(opener.requests[0].full_url, 'https://api.github.com/repos/octo-org/my-app/pulls?per_page=100')
         self.assertEqual(opener.requests[1].full_url, 'https://api.github.com/repositories/1/pulls?per_page=100&page=2')
         self.assertEqual(opener.requests[1].unredirected_hdrs.get('Authorization'), 'Bearer secret-token')
 
@@ -234,7 +234,7 @@ class RedirectTests(unittest.TestCase):
         api, api_url = start_server(ApiHandler)
         ApiHandler.redirect_to = storage_url
         try:
-            client = GitHubClient('secret-token', 'CommunityToolkit/Maui', api_url=api_url)
+            client = GitHubClient('secret-token', 'octo-org/my-app', api_url=api_url)
             text = client.get_text_following_redirect('/api/jobs/1/logs')
         finally:
             api.shutdown()

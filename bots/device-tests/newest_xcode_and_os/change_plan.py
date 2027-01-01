@@ -13,20 +13,20 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
-from . import android_levels, bump_pull_request, markers, older_ios_legs, pull_request_text, runner_labels, xcode_changes
+from . import android_levels, bump_pull_request, markers, pull_request_text, runner_labels, xcode_changes
 from .change_validator import validate_changes
 from .data_types import (ChangeForAPerson, FamilyPlan, PinnedVersions, RunnerImageRow, SafeChange, SourceProblem,
                          ThingToCheck)
 from .errors import PinnedVersionsFormatError, UnreadableSourceError
 from .line_editor import apply_changes_to_texts, unified_diff
 from .markdown_text import markdown_code
-from .pinned_versions import BUILDS, find_job_block, read_pinned_versions, split_into_lines
+from .pinned_versions import (ANDROID_JOB, APPLE_JOBS, WINDOWS_JOB, WORKLOAD_SET_KEY, XCODE_VERSION_KEY, find_job_block,
+                              read_pinned_versions, split_into_lines)
 from .required_checks import is_value_standing_alone_in, renamed_required_checks
 
 ANDROID_FAMILY = android_levels.FAMILY
 XCODE_FAMILY = xcode_changes.FAMILY
 CHANGE_FAMILIES = (ANDROID_FAMILY, XCODE_FAMILY, runner_labels.RUNNER_LABELS_FAMILY)
-INFORMATIONAL_FAMILIES = (older_ios_legs.FAMILY,)
 
 PINNED_VERSIONS_PROBLEM_KEY = 'source:pinned-versions'
 BRANCH_RULES_PROBLEM_KEY = 'source:branch-rules'
@@ -159,10 +159,9 @@ def _current_value_of(pinned: PinnedVersions, change: Mapping[str, Any]) -> Opti
     pin = str(change.get('pin') or '')
     if pin.startswith('env:'):
         key = pin[len('env:'):]
-        build = next((build for build in BUILDS if build.workload_set_key == key), None)
-        if build is not None:
+        if key == WORKLOAD_SET_KEY:
             # Not format_workload_set_with_xcode: that raises on a preview pin, and this only compares text.
-            return '%s with Xcode %s' % (pinned.shared_env[build.workload_set_key].value, pinned.shared_env[build.xcode_key].value)
+            return '%s with Xcode %s' % (pinned.shared_env[WORKLOAD_SET_KEY].value, pinned.shared_env[XCODE_VERSION_KEY].value)
         value = pinned.shared_env.get(key)
         return value.value if value is not None else None
     android_pin = bump_pull_request.parse_android_pin(pin)
@@ -171,7 +170,7 @@ def _current_value_of(pinned: PinnedVersions, change: Mapping[str, Any]) -> Opti
         for leg in pinned.android_legs:
             if leg.target == target and leg.level.major == major:
                 return leg.level.text
-    if pin.startswith('apple-label:'):
+    if pin.startswith('apple-label:') and pinned.apple_label is not None:
         return pinned.apple_label.label
     runner_label_place = runner_labels.parse_runner_label_pin(pin)
     if runner_label_place is not None:
@@ -188,7 +187,8 @@ class _FamilyState:
 
     @property
     def is_frozen(self) -> bool:
-        return self.state != 'planned'
+        """A frozen family keeps what the open pull request holds; an off one keeps nothing, because CI couldn't judge it."""
+        return self.state not in ('planned', 'off')
 
 
 def _describe_problems(problems: List[SourceProblem]) -> str:
@@ -203,6 +203,44 @@ def _freeze_state_of(family_plan: FamilyPlan, reason_for_everything: Optional[st
     if reason_for_everything:
         return _FamilyState('frozen', reason_for_everything)
     return _FamilyState()
+
+
+def _why_the_jobs_are_off(job_ids: Iterable[str], pinned: PinnedVersions) -> str:
+    not_needed = [job_id for job_id in job_ids if job_id in pinned.not_needed_jobs]
+    if not_needed:
+        return "device_tests doesn't need the job %s" % ' or '.join(not_needed)
+    return 'the workflow has no job %s' % ' or '.join(job_ids)
+
+
+def _find_families_that_are_off(pinned: PinnedVersions) -> Dict[str, str]:
+    reasons = {}
+    if not pinned.android_legs:
+        reasons[ANDROID_FAMILY] = _why_the_jobs_are_off((ANDROID_JOB,), pinned)
+    if pinned.apple_label is None:
+        reasons[XCODE_FAMILY] = _why_the_jobs_are_off(APPLE_JOBS, pinned)
+    return reasons
+
+
+def _note_what_is_off(plan: Plan, pinned: PinnedVersions, families_off: Mapping[str, str]) -> None:
+    updates = {ANDROID_FAMILY: 'Android updates', XCODE_FAMILY: 'Xcode or workload set updates'}
+    plan.notes.extend('No %s: %s.' % (updates[family], reason) for family, reason in families_off.items())
+    moves_a_windows_label = any(occurrence.is_movable and occurrence.label.startswith('windows-')
+                                for occurrence in pinned.ubuntu_and_windows_label_occurrences)
+    if WINDOWS_JOB in pinned.missing_jobs and not moves_a_windows_label:
+        plan.notes.append('No Windows runner label updates: %s.' % _why_the_jobs_are_off((WINDOWS_JOB,), pinned))
+
+
+_WHAT_THE_BOT_SKIPS_WITHOUT = dict(
+    {job_id: 'makes no Xcode or workload set updates' for job_id in APPLE_JOBS},
+    **{ANDROID_JOB: 'makes no Android updates', WINDOWS_JOB: "doesn't move its runner label"})
+
+
+def _report_jobs_that_device_tests_does_not_need(pinned: PinnedVersions) -> List[ThingToCheck]:
+    return [ThingToCheck(
+        key='job-not-in-needs:%s' % job_id,
+        text="`device_tests` doesn't need the job `%s`, so CI can't judge a change to it, and the bot %s. Add the job to the "
+             '`needs` of `device_tests`.' % (job_id, _WHAT_THE_BOT_SKIPS_WITHOUT[job_id]))
+        for job_id in pinned.not_needed_jobs]
 
 
 def _carry_forward(pinned: PinnedVersions, base_texts: Mapping[str, str], family: str,
@@ -396,7 +434,7 @@ def _decide_action(plan: Plan, open_pull_request: Optional[Mapping[str, Any]]) -
 def _unreadable_pinned_versions_plan(plan: Plan, error: Exception) -> Plan:
     plan.source_problems.append(SourceProblem(
         key=PINNED_VERSIONS_PROBLEM_KEY, source='pinned-versions', message=str(error), family=''))
-    for family in CHANGE_FAMILIES + INFORMATIONAL_FAMILIES:
+    for family in CHANGE_FAMILIES:
         plan.families[family] = {'state': 'problem', 'reason': 'the pinned versions could not be read'}
     plan.pull_request_action = LEAVE_ALONE
     return plan
@@ -419,9 +457,10 @@ def build_plan(latest_versions_dir: str, macos_runner_images_dir: str, repo_root
     _collect_problems_and_things(plan, bump_state, branch_rules, family_plans)
 
     states = {family: _freeze_state_of(family_plans[family], reason_for_everything) for family in CHANGE_FAMILIES}
-    for family in INFORMATIONAL_FAMILIES:
-        problems = family_plans[family].source_problems
-        states[family] = _FamilyState('problem', _describe_problems(problems)) if problems else _FamilyState()
+    families_off = _find_families_that_are_off(pinned)
+    states.update({family: _FamilyState('off', reason) for family, reason in families_off.items()})
+    _note_what_is_off(plan, pinned, families_off)
+    _add_once_by_key(plan.things_to_check, _report_jobs_that_device_tests_does_not_need(pinned))
     plan.families = {family: {'state': state.state, 'reason': state.reason} for family, state in states.items()}
 
     safe_changes: List[SafeChange] = []
@@ -485,7 +524,6 @@ def _run_planners(plan: Plan, pinned: PinnedVersions, latest_versions_dir: str, 
     family_plans = {
         ANDROID_FAMILY: android_levels.plan_android_changes(pinned, android_json),
         XCODE_FAMILY: xcode_changes.plan_xcode_changes(pinned, required_xcode, listings, runner_images, branch_rules, now),
-        older_ios_legs.FAMILY: older_ios_legs.check_older_ios_legs(pinned, listings),
     }
     if runner_images.get('status') == 'ok':
         rows = [RunnerImageRow.from_json(row) for row in runner_images.get('rows') or []]

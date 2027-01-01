@@ -18,16 +18,12 @@ class ConstantTests(unittest.TestCase):
         self.assertEqual(markers.TOKEN_ENVIRONMENT, 'xcode-and-os')
         self.assertEqual(markers.ISSUE_TITLE, 'Nightly newest Xcode and OS: a person needs to act')
 
-    def test_labels_are_the_repos_labels(self) -> None:
-        self.assertEqual(markers.LABELS[0], 'requirements updated')
-        self.assertEqual(markers.LABELS[1], '\u267b housekeeping')
-
     def test_source_stays_ascii(self) -> None:
         with open(markers.__file__, encoding='utf-8') as source:
             source.read().encode('ascii')
 
     def test_pin_files(self) -> None:
-        self.assertEqual(len(markers.PIN_FILES), 3)
+        self.assertEqual(len(markers.PIN_FILES), 2)
         self.assertTrue(all(path.startswith('.github/workflows/') for path in markers.PIN_FILES))
 
 

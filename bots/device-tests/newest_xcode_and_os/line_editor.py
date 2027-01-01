@@ -12,7 +12,8 @@ from typing import Dict, Iterable, List, Tuple, Union
 
 from .data_types import SafeChange
 from .errors import PinnedVersionsFormatError
-from .pinned_versions import BUILDS, DEFAULT_ANDROID_TARGET, SIXTEEN_KB_TARGET, BuildPins, read_android_legs
+from .pinned_versions import (DEFAULT_ANDROID_TARGET, SIXTEEN_KB_TARGET, WORKLOAD_SET_KEY, XCODE_VERSION_KEY,
+                              read_android_legs)
 from .version_numbers import AndroidLevel, parse_android_level, parse_workload_set_with_xcode
 
 _API_LEVEL_IN_LINE = re.compile(r"api-level: '(\d+(?:\.\d+)?)'", re.ASCII)
@@ -48,11 +49,11 @@ def _line_at(lines: List[str], change: SafeChange) -> str:
     return lines[change.line - 1]
 
 
-def _find_xcode_line_of_the_build(lines: List[str], change: SafeChange, xcode_key: str) -> int:
+def _find_xcode_line(lines: List[str], change: SafeChange) -> int:
     """The Xcode line is found by its key, because only the set line's number is in the change."""
-    numbers = [number for number, line in enumerate(lines, start=1) if line.startswith(xcode_key + '=')]
+    numbers = [number for number, line in enumerate(lines, start=1) if line.startswith(XCODE_VERSION_KEY + '=')]
     if len(numbers) != 1:
-        raise ValueError('%s: expected exactly one %s line but found %d' % (change.file, xcode_key, len(numbers)))
+        raise ValueError('%s: expected exactly one %s line but found %d' % (change.file, XCODE_VERSION_KEY, len(numbers)))
     return numbers[0]
 
 
@@ -65,16 +66,14 @@ def _read_pair_of(change: SafeChange) -> Tuple[str, str, str, str]:
     return old_pair + new_pair
 
 
-def _find_build_of(change: SafeChange) -> BuildPins:
-    key = change.pin.split(':', 1)[1] if change.pin.startswith('env:') else ''
-    build = next((build for build in BUILDS if build.workload_set_key == key), None)
-    if build is None:
-        raise ValueError('%s line %d: %r is not one of the workload set keys' % (change.file, change.line, key))
-    return build
+def _check_the_change_is_of_the_workload_set(change: SafeChange) -> None:
+    if change.pin != 'env:' + WORKLOAD_SET_KEY:
+        raise ValueError('%s line %d: %r is not the workload set key' % (change.file, change.line, change.pin))
 
 
 def _list_lines_replaced_by_workload_set_and_xcode(lines: List[str], change: SafeChange) -> List[int]:
-    return [change.line, _find_xcode_line_of_the_build(lines, change, _find_build_of(change).xcode_key)]
+    _check_the_change_is_of_the_workload_set(change)
+    return [change.line, _find_xcode_line(lines, change)]
 
 
 def _replace_one_line(lines: List[str], file: str, number: int, key: str, old: str, new: str) -> None:
@@ -87,11 +86,11 @@ def _replace_one_line(lines: List[str], file: str, number: int, key: str, old: s
 
 def _replace_workload_set_and_xcode(lines: List[str], change: SafeChange) -> None:
     _check_the_line_is_inside_the_file(lines, change)
-    build = _find_build_of(change)
+    _check_the_change_is_of_the_workload_set(change)
     old_set, old_xcode, new_set, new_xcode = _read_pair_of(change)
-    xcode_number = _find_xcode_line_of_the_build(lines, change, build.xcode_key)
-    _replace_one_line(lines, change.file, change.line, build.workload_set_key, old_set, new_set)
-    _replace_one_line(lines, change.file, xcode_number, build.xcode_key, old_xcode, new_xcode)
+    xcode_number = _find_xcode_line(lines, change)
+    _replace_one_line(lines, change.file, change.line, WORKLOAD_SET_KEY, old_set, new_set)
+    _replace_one_line(lines, change.file, xcode_number, XCODE_VERSION_KEY, old_xcode, new_xcode)
 
 
 def _replace_api_level(lines: List[str], change: SafeChange) -> None:
@@ -151,7 +150,7 @@ _REPLACERS = {
     'replace-api-level': _replace_api_level,
     'replace-runner-label': _replace_runner_label,
 }
-_INSERTERS = ('insert-android-leg', 'insert-ios-leg')
+_INSERTERS = ('insert-android-leg',)
 _REMOVER = 'remove-android-leg'
 
 
@@ -229,13 +228,6 @@ def android_leg_lines(dash_prefix: str, level: Union[AndroidLevel, str], target:
     if target != DEFAULT_ANDROID_TARGET:
         lines.append('%starget: %s' % (' ' * len(dash_prefix), target))
     return lines
-
-
-def ios_leg_lines(dash_prefix: str, ios_version: str, runner: str, xcode: str) -> List[str]:
-    padding = ' ' * len(dash_prefix)
-    return ["%sios-version: '%s'" % (dash_prefix, ios_version),
-            '%srunner: %s' % (padding, runner),
-            "%sxcode: '%s'" % (padding, xcode)]
 
 
 def git_blob_id(text: str) -> str:

@@ -1,7 +1,7 @@
 """Decides whether a pull request's edit of a pin file is one the bot is allowed to make on its own.
 
 The bot checks its own plan with this, and the approval step checks the pushed commit with it again, so a hand edit or a bug in the
-editor can't get approved. Only safe changes pass; Apple labels, iOS legs and anything else go to a person.
+editor can't get approved. Only safe changes pass; Apple labels and anything else go to a person.
 """
 from __future__ import annotations
 
@@ -13,18 +13,16 @@ from typing import Dict, List, Optional, Tuple
 from .data_types import AndroidLeg
 from .errors import PinnedVersionsFormatError
 from .markers import PIN_FILES
-from .pinned_versions import (ANDROID_RUNTIME_JOB, DEFAULT_ANDROID_TARGET, DEVICE_TESTS_FILE, LIBRARY_BUILD, MOVABLE_RUNS_ON_LINE, REQUIRED_DEVICE_TESTS_JOB,
-                              SHARED_ENV_FILE, SIXTEEN_KB_TARGET, WORKLOAD_SET_KEYS, XCODE_VERSION_KEYS, is_a_newer_label_of_the_same_family,
-                              parse_ubuntu_or_windows_label, read_android_legs, read_coverage_levels, read_movable_runs_on_lines,
-                              split_into_lines)
-from .version_numbers import (GA_WORKLOAD_SET_PATTERN, feature_band, major_minor, numeric_key, parse_android_level,
-                              parse_workload_set_band)
+from .pinned_versions import (ANDROID_JOB, DEFAULT_ANDROID_TARGET, DEVICE_TESTS_FILE, MOVABLE_RUNS_ON_LINE, REQUIRED_DEVICE_TESTS_JOB,
+                              SHARED_ENV_FILE, SIXTEEN_KB_TARGET, WORKLOAD_SET_KEY, XCODE_VERSION_KEY, is_a_newer_label_of_the_same_family,
+                              parse_ubuntu_or_windows_label, read_android_legs, read_movable_runs_on_lines, split_into_lines)
+from .version_numbers import GA_WORKLOAD_SET_PATTERN, major_minor, numeric_key, parse_android_level
 
 # A busy night's Android and Xcode edits plus one block per moved runs-on line; every block is still checked on its own.
 MAX_CHANGED_BLOCKS = 16
 
-_XCODE_VERSION_LINE = re.compile(r'^(%s)=[0-9]+\.[0-9]+$' % '|'.join(XCODE_VERSION_KEYS), re.ASCII)
-_WORKLOAD_SET_LINE = re.compile(r'^(%s)=(%s)$' % ('|'.join(WORKLOAD_SET_KEYS), GA_WORKLOAD_SET_PATTERN), re.ASCII)
+_XCODE_VERSION_LINE = re.compile(r'^(%s)=[0-9]+\.[0-9]+$' % XCODE_VERSION_KEY, re.ASCII)
+_WORKLOAD_SET_LINE = re.compile(r'^(%s)=(%s)$' % (WORKLOAD_SET_KEY, GA_WORKLOAD_SET_PATTERN), re.ASCII)
 _ENV_LINE = re.compile(r'^([A-Za-z0-9_]+)=(.*)$', re.ASCII)
 _SHARED_ENV_EDIT_RULE = 'only a workload set or Xcode value may change in shared.env'
 _API_LEVEL_LINE = re.compile(r"^(\s+(?:-\s+)?)api-level: '(\d+(?:\.\d+)?)'$", re.ASCII)
@@ -81,12 +79,10 @@ def _changed_opcodes(base_lines: List[str], head_lines: List[str]) -> List[Tuple
 
 
 def _find_shared_env_line_problem(base_line: str, head_line: str) -> Optional[str]:
-    """Both sides must hold the same key; a preview set value on either side is a person's change."""
+    """Both sides must hold the same kind of value; a preview set value on either side is a person's change."""
     for pattern in (_XCODE_VERSION_LINE, _WORKLOAD_SET_LINE):
-        base_match = pattern.match(base_line)
-        head_match = pattern.match(head_line)
-        if base_match is not None and head_match is not None:
-            return None if base_match.group(1) == head_match.group(1) else 'the line changed to another key'
+        if pattern.match(base_line) is not None and pattern.match(head_line) is not None:
+            return None
     if any(_is_preview_workload_set_line(line) for line in (base_line, head_line)):
         return '%s (a preview workload set is never changed by the bot)' % _SHARED_ENV_EDIT_RULE
     return '%s (a workload set is like 11.0.100 or 11.0.101.1; an Xcode is X.Y)' % _SHARED_ENV_EDIT_RULE
@@ -94,7 +90,7 @@ def _find_shared_env_line_problem(base_line: str, head_line: str) -> Optional[st
 
 def _is_preview_workload_set_line(line: str) -> bool:
     key, _, value = line.partition('=')
-    return key in WORKLOAD_SET_KEYS and ('-preview.' in value or '-rc.' in value)
+    return key == WORKLOAD_SET_KEY and ('-preview.' in value or '-rc.' in value)
 
 
 def _read_env_values(text: str) -> Dict[str, str]:
@@ -106,29 +102,15 @@ def _read_env_values(text: str) -> Dict[str, str]:
     return values
 
 
-def _find_workload_set_rule_problems(path: str, base_text: str, head_text: str, line_of_key: Dict[str, int]) -> List[str]:
-    """The rules that need both files: a set only rises, stays in its .NET major.minor, and the library's stays in its SDK band."""
-    base_values = _read_env_values(base_text)
-    head_values = _read_env_values(head_text)
-    problems = []
-    for key in WORKLOAD_SET_KEYS:
-        if key not in line_of_key:
-            continue
-        old, new = base_values[key], head_values[key]
-        if numeric_key(new) <= numeric_key(old):
-            problems.append(_problem(path, line_of_key[key], 'a workload set may only rise (%s to %s)' % (old, new)))
-        elif major_minor(new) != major_minor(old):
-            problems.append(_problem(path, line_of_key[key], 'a workload set may not move to another .NET major.minor (%s to %s); '
-                                                             'that is a person\'s change' % (old, new)))
-    library_key = LIBRARY_BUILD.workload_set_key
-    if library_key in line_of_key:
-        try:
-            toolkit_band = feature_band(head_values['TOOLKIT_NET_VERSION'])
-        except (KeyError, ValueError):
-            toolkit_band = None
-        if toolkit_band is None or parse_workload_set_band(head_values[library_key]) != toolkit_band:
-            problems.append(_problem(path, line_of_key[library_key], 'the library workload set must stay in the SDK band of TOOLKIT_NET_VERSION'))
-    return problems
+def _find_workload_set_rule_problems(path: str, base_text: str, head_text: str, line: int) -> List[str]:
+    """A set only rises and stays in its .NET major.minor."""
+    old, new = _read_env_values(base_text)[WORKLOAD_SET_KEY], _read_env_values(head_text)[WORKLOAD_SET_KEY]
+    if numeric_key(new) <= numeric_key(old):
+        return [_problem(path, line, 'a workload set may only rise (%s to %s)' % (old, new))]
+    if major_minor(new) != major_minor(old):
+        return [_problem(path, line, 'a workload set may not move to another .NET major.minor (%s to %s); '
+                                     'that is a person\'s change' % (old, new))]
+    return []
 
 
 def _find_runner_label_move_problem(base_line: str, head_line: str) -> Optional[str]:
@@ -164,7 +146,7 @@ class _EditableLinesOfBase:
             return _find_runner_label_move_problem(base_line, head_line)
         if base_number not in self.api_level_lines:
             return 'only an api-level line of an Android leg in %s, or the runs-on label of a job that %s needs, may change' % (
-                ANDROID_RUNTIME_JOB, REQUIRED_DEVICE_TESTS_JOB)
+                ANDROID_JOB, REQUIRED_DEVICE_TESTS_JOB)
         base_match = _API_LEVEL_LINE.match(base_line)
         head_match = _API_LEVEL_LINE.match(head_line)
         if base_match is None or head_match is None:
@@ -302,16 +284,10 @@ def _device_tests_problems(path: str, base_text: str, base_lines: List[str], hea
 
 def _problems_after_the_edit(path: str, head_text: str) -> List[str]:
     try:
-        head_legs, _, _ = read_android_legs(head_text)
-        coverage_levels = read_coverage_levels(head_text)
+        read_android_legs(head_text)
     except PinnedVersionsFormatError as error:
         return [_problem(path, 1, 'the edited file can no longer be read: %s' % error)]
-    problems = []
-    for leg in head_legs:
-        if leg.level in coverage_levels:
-            problems.append(_problem(path, leg.api_level_line,
-                                     'API %s is also run by the coverage job, so two jobs would share a name' % leg.level.text))
-    return problems
+    return []
 
 
 def validate_file_change(path: str, base_text: str, head_text: str) -> List[str]:
@@ -336,7 +312,7 @@ def validate_file_change(path: str, base_text: str, head_text: str) -> List[str]
         return _device_tests_problems(path, base_text, base_lines, head_text, head_lines, opcodes)
 
     problems = []
-    changed_set_lines: Dict[str, int] = {}
+    changed_set_line: Optional[int] = None
     for tag, base_start, base_end, head_start, head_end in opcodes:
         if path == SHARED_ENV_FILE and tag == 'replace' and base_end - base_start == head_end - head_start:
             for offset in range(base_end - base_start):
@@ -344,15 +320,14 @@ def validate_file_change(path: str, base_text: str, head_text: str) -> List[str]
                 if reason is not None:
                     problems.append(_problem(path, base_start + offset + 1, reason))
                     continue
-                set_match = _WORKLOAD_SET_LINE.match(head_lines[head_start + offset])
-                if set_match is not None:
-                    changed_set_lines[set_match.group(1)] = base_start + offset + 1
+                if _WORKLOAD_SET_LINE.match(head_lines[head_start + offset]) is not None:
+                    changed_set_line = base_start + offset + 1
         else:
             reason = 'a person must make this edit' if path != SHARED_ENV_FILE else (
                 'only a one-line replacement of a workload set or Xcode value is allowed')
             problems.append(_problem(path, base_start + 1, reason))
-    if path == SHARED_ENV_FILE and not problems:
-        problems.extend(_find_workload_set_rule_problems(path, base_text, head_text, changed_set_lines))
+    if changed_set_line is not None and not problems:
+        problems.extend(_find_workload_set_rule_problems(path, base_text, head_text, changed_set_line))
     return problems
 
 

@@ -26,7 +26,7 @@ from .test_change_plan import (BASE, BASE_SHA, BOT_BRANCH, NO_PULL_REQUEST, RUN_
                                read_file, todays_runner_images)
 from .test_required_xcode import downloads_for_band_11
 
-REPO = 'CommunityToolkit/Maui'
+REPO = 'octo-org/my-app'
 MAINTAINER_TOKEN = 'maintainer-secret'
 WORKFLOW_TOKEN = 'workflow-secret'
 RULES_PATH = '/repos/%s/rules/branches/%s' % (REPO, BASE)
@@ -101,7 +101,7 @@ class CommandTestCase(unittest.TestCase):
 
     def repo_root_with_the_pin_files(self) -> str:
         root = self.path('repo')
-        for name in ('device-tests.yml', 'dotnet-build.yml', 'shared.env'):
+        for name in ('device-tests.yml', 'shared.env'):
             target = os.path.join(root, '.github', 'workflows', name)
             os.makedirs(os.path.dirname(target), exist_ok=True)
             with open(target, 'wb') as file:
@@ -145,10 +145,31 @@ class ArgumentErrorTests(CommandTestCase):
             'read-latest-versions', 'inspect-macos-runner-image', 'plan-changes', 'decide-pull-request-update',
             'approve-and-turn-on-auto-merge', 'record-step-outcomes', 'update-issue-for-a-person']))
 
-    def test_the_repository_defaults_to_the_environment_and_then_to_maui(self) -> None:
-        argv = ['record-step-outcomes', '--out', 'x']
+    def test_the_repository_defaults_to_the_environment(self) -> None:
+        argv = ['plan-changes', '--repo-root', '.', '--base', BASE, '--base-sha', BASE_SHA, '--bot-branch', BOT_BRANCH,
+                '--latest-versions', 'a', '--macos-runner-images', 'b', '--out', 'c']
         self.assertEqual(commands._build_parser({'GITHUB_REPOSITORY': 'a/b'}).parse_args(argv).repo, 'a/b')
-        self.assertEqual(commands._build_parser({}).parse_args(argv).repo, REPO)
+
+    def test_a_command_that_asks_github_needs_a_repository_when_the_environment_names_none(self) -> None:
+        # Arrange
+        self.environ.pop('GITHUB_REPOSITORY')
+
+        # Act
+        code, _, error = self.run_main(['read-latest-versions', '--repo-root', '.', '--base', BASE, '--out', 'x'])
+
+        # Assert
+        self.assertEqual(code, 2)
+        self.assertIn('--repo', error)
+
+    def test_a_command_that_only_writes_a_file_needs_no_repository(self) -> None:
+        # Arrange
+        self.environ.pop('GITHUB_REPOSITORY')
+
+        # Act
+        code, _, _ = self.run_main(['record-step-outcomes', '--out', self.path('pull-request')])
+
+        # Assert
+        self.assertEqual(code, 0)
 
 
 class StepOutputTests(CommandTestCase):
@@ -210,8 +231,8 @@ class ReadLatestVersionsTests(CommandTestCase):
                      'macos-labels-to-inspect'):
             self.assertEqual(self.read_json('latest-versions', name + '.json')['status'], 'ok', name)
         self.assertEqual(self.read_json('latest-versions', 'macos-labels-to-inspect.json')['labels'],
-                         ['xcode-27', 'macos-26', 'macos-15'])
-        self.assertEqual(self.written_outputs(), 'macos-labels-to-inspect=["xcode-27", "macos-26", "macos-15"]\n')
+                         ['xcode-27'])
+        self.assertEqual(self.written_outputs(), 'macos-labels-to-inspect=["xcode-27"]\n')
 
     def test_the_branch_rules_are_read_with_the_workflow_token_and_the_downloads_are_saved_beside_the_files(self) -> None:
         services = self.services()
@@ -243,16 +264,16 @@ class ReadLatestVersionsTests(CommandTestCase):
             self.assertEqual(self.read_json('latest-versions', name + '.json')['status'], 'ok', name)
         self.assertEqual(out.splitlines()[0][:len('::error::android-system-images: ')], '::error::android-system-images: ')
         self.assertEqual(len(out.splitlines()), 1)
-        self.assertIn('macos-labels-to-inspect=["xcode-27", "macos-26", "macos-15"]', self.written_outputs())
+        self.assertIn('macos-labels-to-inspect=["xcode-27"]', self.written_outputs())
 
-    def test_a_readme_that_cannot_be_read_leaves_only_the_repos_own_labels(self) -> None:
+    def test_a_readme_that_cannot_be_read_leaves_only_the_repos_own_label(self) -> None:
         downloads = todays_downloads()
         downloads[README_URL] = NotFoundError(README_URL)
         code, out, _ = self.run_main(self.argv(), self.services(FakeDownloader(downloads)))
         self.assertEqual(code, 0)
         self.assertEqual(self.read_json('latest-versions', 'runner-images.json')['status'], 'error')
         self.assertEqual(self.read_json('latest-versions', 'macos-labels-to-inspect.json')['labels'],
-                         ['xcode-27', 'macos-26', 'macos-15'])
+                         ['xcode-27'])
         self.assertIn('::error::runner-images-readme: ', out)
 
     def test_unreadable_pinned_versions_make_the_sources_that_need_them_errors_and_list_no_labels(self) -> None:
@@ -553,7 +574,7 @@ ISSUES_PATH = '/repos/%s/issues' % REPO
 
 def issue_github(open_issues: Optional[List[Dict[str, Any]]] = None) -> FakeGitHub:
     return FakeGitHub({
-        'GET %s?state=all&labels=requirements+updated&creator=github-actions%%5Bbot%%5D&per_page=100' % ISSUES_PATH:
+        'GET %s?state=all&creator=github-actions%%5Bbot%%5D&per_page=100' % ISSUES_PATH:
             open_issues or [],
         'POST ' + ISSUES_PATH: (201, {}, {'number': 99}),
     })
@@ -576,11 +597,11 @@ class UpdateIssueForAPersonTests(CommandTestCase):
 
     def test_a_failed_job_creates_the_issue_and_exits_with_1(self) -> None:
         github = issue_github()
-        code, out = self.run_issue(github, JOB_RESULTS=json.dumps({'run-unit-tests': {'result': 'failure'}}))
+        code, out = self.run_issue(github, JOB_RESULTS=json.dumps({'read-latest-versions': {'result': 'failure'}}))
         self.assertEqual(code, 1)
         self.assertEqual(out, 'Issue created #99.\n')
         body = github.calls_to('POST', ISSUES_PATH)[0].body['body']
-        self.assertIn('failed-job:run-unit-tests', body)
+        self.assertIn('failed-job:read-latest-versions', body)
 
     def test_a_clean_run_with_nothing_for_a_person_exits_with_0_and_opens_no_issue(self) -> None:
         self.write_plan(decision_plan('nothing'))

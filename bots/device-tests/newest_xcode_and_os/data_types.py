@@ -51,26 +51,6 @@ class AndroidLeg:
                    leading_comment_start=data['leading_comment_start'])
 
 
-@dataclass
-class IosLeg:
-    ios_version: str
-    runner: str
-    xcode: str
-    install_runtime: bool
-    entry_start: int
-    entry_end: int
-
-    def to_json(self) -> Dict[str, Any]:
-        return {'ios_version': self.ios_version, 'runner': self.runner, 'xcode': self.xcode,
-                'install_runtime': self.install_runtime, 'entry_start': self.entry_start, 'entry_end': self.entry_end}
-
-    @classmethod
-    def from_json(cls, data: Dict[str, Any]) -> 'IosLeg':
-        return cls(ios_version=data['ios_version'], runner=data['runner'], xcode=data['xcode'],
-                   install_runtime=data['install_runtime'], entry_start=data['entry_start'],
-                   entry_end=data['entry_end'])
-
-
 class LabelOccurrence(NamedTuple):
     file: str
     line: int
@@ -101,45 +81,40 @@ class AppleLabel:
 @dataclass
 class PinnedVersions:
     shared_env: Dict[str, EnvValue]
-    android_legs: List[AndroidLeg]
-    coverage_levels: List[AndroidLevel]
-    ios_legs: List[IosLeg]
-    apple_label: AppleLabel
+    missing_jobs: List[str]
+    not_needed_jobs: List[str]
+    android_legs: List[AndroidLeg]  # empty when the bot leaves Android alone
+    apple_label: Optional[AppleLabel]  # None when the bot leaves the Xcode and the workload set alone
     runner_labels: Dict[str, List[str]]
     android_include_line: int
-    ios_include_line: int
     android_dash_prefix: str
-    ios_dash_prefix: str
     ubuntu_and_windows_label_occurrences: List[RunnerLabelOccurrence] = field(default_factory=list)
 
     def to_json(self) -> Dict[str, Any]:
         return {
             'shared_env': {key: value.to_json() for key, value in self.shared_env.items()},
+            'missing_jobs': list(self.missing_jobs),
+            'not_needed_jobs': list(self.not_needed_jobs),
             'android_legs': [leg.to_json() for leg in self.android_legs],
-            'coverage_levels': [_level_to_json(level) for level in self.coverage_levels],
-            'ios_legs': [leg.to_json() for leg in self.ios_legs],
-            'apple_label': self.apple_label.to_json(),
+            'apple_label': None if self.apple_label is None else self.apple_label.to_json(),
             'runner_labels': {family: list(labels) for family, labels in self.runner_labels.items()},
             'android_include_line': self.android_include_line,
-            'ios_include_line': self.ios_include_line,
             'android_dash_prefix': self.android_dash_prefix,
-            'ios_dash_prefix': self.ios_dash_prefix,
             'ubuntu_and_windows_label_occurrences': [list(occurrence) for occurrence in self.ubuntu_and_windows_label_occurrences],
         }
 
     @classmethod
     def from_json(cls, data: Dict[str, Any]) -> 'PinnedVersions':
+        apple_label = data['apple_label']
         return cls(
             shared_env={key: EnvValue.from_json(value) for key, value in data['shared_env'].items()},
+            missing_jobs=list(data['missing_jobs']),
+            not_needed_jobs=list(data['not_needed_jobs']),
             android_legs=[AndroidLeg.from_json(leg) for leg in data['android_legs']],
-            coverage_levels=[_level_from_json(level) for level in data['coverage_levels']],
-            ios_legs=[IosLeg.from_json(leg) for leg in data['ios_legs']],
-            apple_label=AppleLabel.from_json(data['apple_label']),
+            apple_label=None if apple_label is None else AppleLabel.from_json(apple_label),
             runner_labels={family: list(labels) for family, labels in data['runner_labels'].items()},
             android_include_line=data['android_include_line'],
-            ios_include_line=data['ios_include_line'],
             android_dash_prefix=data['android_dash_prefix'],
-            ios_dash_prefix=data['ios_dash_prefix'],
             ubuntu_and_windows_label_occurrences=[
                 RunnerLabelOccurrence(entry[0], entry[1], entry[2], entry[3], entry[4])
                 for entry in data.get('ubuntu_and_windows_label_occurrences', [])],
@@ -197,8 +172,8 @@ class RolloutState:
         return cls(deployed_build=data['deployed_build'], message=data['message'], deploying_to=data['deploying_to'])
 
 
-# The bot pushes these. The validator passes a runner label change only for an ubuntu or windows label; an iOS leg insert
-# and a move to a new xcode-NN label exist only inside a change for a person.
+# The bot pushes these. The validator passes a runner label change only for an ubuntu or windows label; a move to a new
+# xcode-NN label exists only inside a change for a person.
 PULL_REQUEST_CHANGE_KINDS = ('set-workload-set-and-xcode', 'replace-api-level', 'insert-android-leg', 'remove-android-leg',
                              'replace-runner-label')
 

@@ -9,13 +9,13 @@ from newest_xcode_and_os.required_checks import read_branch_rules, renamed_requi
 
 from .helpers import FakeGitHub, fixture
 
-RULES_PATH = '/repos/CommunityToolkit/Maui/rules/branches/main'
+RULES_PATH = '/repos/octo-org/my-app/rules/branches/main'
 RULES = json.loads(fixture('github/rules-branches-main.json').decode('utf-8'))
 
 
 def fake_github(answer) -> FakeGitHub:
     github = FakeGitHub({'GET ' + RULES_PATH: answer})
-    github.repo = 'CommunityToolkit/Maui'
+    github.repo = 'octo-org/my-app'
     return github
 
 
@@ -25,14 +25,12 @@ def change(old, new) -> SafeChange:
 
 
 class ReadBranchRulesTests(unittest.TestCase):
-    def test_contexts_and_pull_request_rule_from_the_live_fixture(self):
+    def test_contexts_and_pull_request_rule_from_the_fixture(self):
         github = fake_github(RULES)
         result = read_branch_rules(github, 'main')
         self.assertEqual(result['status'], 'ok')
         self.assertEqual(result['base'], 'main')
-        self.assertEqual(len(result['required_checks']), 18)
-        self.assertIn('Build Library (xcode-27)', result['required_checks'])
-        self.assertIn('Device Tests / Device Tests (iOS 26.5 Simulator)', result['required_checks'])
+        self.assertEqual(result['required_checks'], ['Device Tests', 'Build (xcode-27)', 'Build (windows-latest)'])
         self.assertTrue(result['require_last_push_approval'])
         self.assertEqual(result['required_approving_review_count'], 1)
         self.assertEqual(github.calls[0].method, 'GET')
@@ -67,27 +65,26 @@ class ReadBranchRulesTests(unittest.TestCase):
         self.assertEqual(result['required_approving_review_count'], 2)
 
     def test_a_branch_name_with_a_slash_is_encoded(self):
-        github = FakeGitHub({'GET /repos/CommunityToolkit/Maui/rules/branches/release%2F1': []})
-        github.repo = 'CommunityToolkit/Maui'
+        github = FakeGitHub({'GET /repos/octo-org/my-app/rules/branches/release%2F1': []})
+        github.repo = 'octo-org/my-app'
         self.assertEqual(read_branch_rules(github, 'release/1')['status'], 'ok')
 
 
 class RenamedRequiredChecksTests(unittest.TestCase):
-    CONTEXTS = [c['context'] for r in RULES if r['type'] == 'required_status_checks'
-                for c in r['parameters']['required_status_checks']]
+    CONTEXTS = ['Build App (xcode-27)', 'Build (windows-latest)', 'Build Samples (xcode-27)', 'Tests (iOS 26.5 Simulator)',
+                'Tests (Android API 36)', 'Device Tests']
 
     def test_xcode_27_is_found_in_both_xcode_checks(self):
         self.assertEqual(renamed_required_checks(change('xcode-27', 'xcode-28'), self.CONTEXTS), [
-            ('Build Sample App using Latest .NET SDK (xcode-27)', 'Build Sample App using Latest .NET SDK (xcode-28)'),
-            ('Build Library (xcode-27)', 'Build Library (xcode-28)')])
+            ('Build App (xcode-27)', 'Build App (xcode-28)'), ('Build Samples (xcode-27)', 'Build Samples (xcode-28)')])
 
     def test_the_ios_version_in_a_device_test_check(self):
         self.assertEqual(renamed_required_checks(change('26.5', '26.6'), self.CONTEXTS),
-                         [('Device Tests / Device Tests (iOS 26.5 Simulator)', 'Device Tests / Device Tests (iOS 26.6 Simulator)')])
+                         [('Tests (iOS 26.5 Simulator)', 'Tests (iOS 26.6 Simulator)')])
 
     def test_android_level_in_a_check_name(self):
         self.assertEqual(renamed_required_checks(change('36', '37'), self.CONTEXTS),
-                         [('Device Tests / Device Tests (Android API 36)', 'Device Tests / Device Tests (Android API 37)')])
+                         [('Tests (Android API 36)', 'Tests (Android API 37)')])
 
     def test_no_check_holds_the_pinned_xcode_value_today(self):
         self.assertEqual(renamed_required_checks(change('27.2', '27.3'), self.CONTEXTS), [])

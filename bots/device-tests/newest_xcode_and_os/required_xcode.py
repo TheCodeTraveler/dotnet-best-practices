@@ -4,14 +4,13 @@ from __future__ import annotations
 import gzip
 import io
 import json
-import re
 import zipfile
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from .errors import NotFoundError, UnreadableSourceError, WorkloadSetError
-from .pinned_versions import LIBRARY_BUILD, SAMPLE_BUILD
+from .pinned_versions import WORKLOAD_SET_KEY
 from .version_numbers import (
-    channel_of, feature_band, major_minor, numeric_key, parse_utc, parse_workload_set_band, workload_set_version)
+    feature_band, is_dotted_number, major_minor, numeric_key, parse_utc, parse_workload_set_band, workload_set_version)
 
 NUGET_PACKAGES = 'https://api.nuget.org/v3-flatcontainer'
 NUGET_REGISTRATION = 'https://api.nuget.org/v3/registration5-gz-semver2'
@@ -23,7 +22,6 @@ IOS_KEY = 'Microsoft.NET.Sdk.iOS'
 MAC_CATALYST_KEY = 'Microsoft.NET.Sdk.MacCatalyst'
 
 _GZIP_MAGIC = b'\x1f\x8b'
-_BAND = re.compile(r'(\d+)\.(\d+)\.(\d+)', re.ASCII)
 
 
 def parse_json_bytes(data: bytes, what: str) -> Any:
@@ -225,7 +223,7 @@ def _find_package_of_set_version(package_versions: Iterable[str], pinned_set_ver
     return None
 
 
-def resolve_band(downloader: Any, band: str, library_pin_floor: Tuple[int, ...] = (),
+def resolve_band(downloader: Any, band: str, pin_floor: Tuple[int, ...] = (),
                  pinned_set_versions: Iterable[str] = (), manifest_packages: Optional[Dict[str, bytes]] = None) -> Dict[str, Any]:
     """Reads every listed GA set at or above the floor, the pinned sets even when unlisted, and always the newest listed set."""
     manifest_packages = {} if manifest_packages is None else manifest_packages
@@ -241,7 +239,7 @@ def resolve_band(downloader: Any, band: str, library_pin_floor: Tuple[int, ...] 
     entries = _read_registration_entries(registration)
     published_by_package: Dict[str, str] = {}
     for package_version, published in listed_ga:
-        if package_version == newest_package_version or _is_at_or_above(package_version, library_pin_floor):
+        if package_version == newest_package_version or _is_at_or_above(package_version, pin_floor):
             published_by_package[package_version] = published
     pinned_sets_without_package: List[str] = []
     index_versions = _read_index_versions(index_json)
@@ -280,27 +278,11 @@ def _band_of_net_version(version: str, what: str) -> str:
         raise WorkloadSetError('%s %r is not a .NET SDK version' % (what, version))
 
 
-def _bands_from_to(library_pinned_band: str, sample_band: str) -> List[str]:
-    library = _BAND.fullmatch(library_pinned_band)
-    sample = _BAND.fullmatch(sample_band)
-    if library is None or sample is None or library.group(1, 2) != sample.group(1, 2):
-        return [library_pinned_band] if library_pinned_band == sample_band else [library_pinned_band, sample_band]
-    prefix = '%s.%s' % library.group(1, 2)
-    lower, higher = sorted((int(library.group(3)), int(sample.group(3))))
-    patches = sorted(set(range(lower, higher + 1, 100)) | {lower, higher})
-    return ['%s.%d' % (prefix, patch) for patch in patches]
-
-
-def _optional_env_value(pinned: Any, name: str) -> Optional[str]:
-    entry = pinned.shared_env.get(name)
-    return entry.value if entry is not None else None
-
-
-def _read_required_env_value(pinned: Any, name: str) -> str:
-    value = _optional_env_value(pinned, name)
-    if value is None:
-        raise WorkloadSetError('shared.env needs %s' % name)
-    return value
+def _bands_from_to(pinned_band: str, newest_band: str) -> List[str]:
+    """Both bands are of one .NET channel, so they differ only in the hundreds of their third number."""
+    prefix, pinned_patch = pinned_band.rsplit('.', 1)
+    lower, higher = sorted((int(pinned_patch), int(newest_band.rsplit('.', 1)[1])))
+    return ['%s.%d' % (prefix, patch) for patch in range(lower, higher + 1, 100)]
 
 
 def _parse_pinned_set_band(pinned_set_version: str) -> str:
@@ -311,37 +293,25 @@ def _parse_pinned_set_band(pinned_set_version: str) -> str:
 
 
 def read_required_xcode(downloader: Any, pinned: Any) -> Dict[str, Any]:
-    toolkit_net_version = _optional_env_value(pinned, 'TOOLKIT_NET_VERSION')
-    latest_net_version = _optional_env_value(pinned, 'LATEST_NET_VERSION')
-    if toolkit_net_version is None or latest_net_version is None:
-        raise WorkloadSetError('shared.env needs TOOLKIT_NET_VERSION and LATEST_NET_VERSION')
-    library_pinned_band = _band_of_net_version(toolkit_net_version, 'TOOLKIT_NET_VERSION')
-    channel = channel_of(latest_net_version)
-    latest_sdk: Optional[str] = None
-    if channel is not None:
-        latest_sdk = latest_sdk_of_channel(downloader.get(DOTNET_RELEASES_INDEX), channel)
-        sample_band = _band_of_net_version(latest_sdk, 'latest-sdk')
-    else:
-        sample_band = _band_of_net_version(latest_net_version, 'LATEST_NET_VERSION')
-    library_pinned_set = _read_required_env_value(pinned, LIBRARY_BUILD.workload_set_key)
-    sample_pinned_set = _read_required_env_value(pinned, SAMPLE_BUILD.workload_set_key)
-    band_of_pinned_set = {version: _parse_pinned_set_band(version) for version in (library_pinned_set, sample_pinned_set)}
-    library_pin_floor = _set_order_key(library_pinned_set)[0]
+    """No bands when the Xcode is not the bot's: no Apple job to update, or a preview set, which only a person changes."""
+    entry = pinned.shared_env.get(WORKLOAD_SET_KEY)
+    if entry is None:
+        raise WorkloadSetError('shared.env needs %s' % WORKLOAD_SET_KEY)
+    pinned_set = entry.value
+    result: Dict[str, Any] = {'status': 'ok', 'pinned_set': pinned_set, 'latest_sdk': None, 'bands': {}}
+    if pinned.apple_label is None:
+        return result
+    pinned_band = _parse_pinned_set_band(pinned_set)
+    if not is_dotted_number(pinned_set):
+        return result
+    result['latest_sdk'] = latest_sdk_of_channel(downloader.get(DOTNET_RELEASES_INDEX), major_minor(pinned_set))
+    newest_band = _band_of_net_version(result['latest_sdk'], 'latest-sdk')
+    pin_floor = _set_order_key(pinned_set)[0]
     manifest_packages: Dict[str, bytes] = {}
-    bands: Dict[str, Any] = {}
-    for band in _bands_from_to(library_pinned_band, sample_band):
-        result = resolve_band(
-            downloader, band, library_pin_floor, [version for version, pin_band in band_of_pinned_set.items() if pin_band == band],
-            manifest_packages)
-        if result['status'] == 'missing' and band == library_pinned_band:
-            raise WorkloadSetError('there is no workload set package for the library band %s' % band)
-        bands[band] = result
-    return {
-        'status': 'ok',
-        'toolkit_net_version': toolkit_net_version,
-        'latest_net_version': latest_net_version,
-        'latest_sdk': latest_sdk,
-        'library_pinned_band': library_pinned_band,
-        'sample_band': sample_band,
-        'bands': bands,
-    }
+    for band in _bands_from_to(pinned_band, newest_band):
+        band_result = resolve_band(
+            downloader, band, pin_floor, [pinned_set] if band == pinned_band else [], manifest_packages)
+        if band_result['status'] == 'missing' and band == pinned_band:
+            raise WorkloadSetError('there is no workload set package for the pinned band %s' % band)
+        result['bands'][band] = band_result
+    return result

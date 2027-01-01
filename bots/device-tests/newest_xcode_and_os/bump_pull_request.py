@@ -9,7 +9,7 @@ from .data_types import PULL_REQUEST_CHANGE_KINDS, AndroidLeg, PinnedVersions, S
 from .errors import GitHubApiError
 from .line_editor import android_leg_lines
 from .markdown_text import markdown_code
-from .pinned_versions import BUILDS, is_a_newer_label_of_the_same_family
+from .pinned_versions import WORKLOAD_SET_KEY, XCODE_VERSION_KEY, is_a_newer_label_of_the_same_family
 from .version_numbers import parse_android_level, parse_workload_set_with_xcode
 
 SOURCE_KEY = 'source:bump-pull-request'
@@ -209,17 +209,14 @@ def _carried(change: Dict[str, Any], line: int, old: Optional[str], new: str, in
 def _rebuild_workload_set_and_xcode(pinned: PinnedVersions, change: Dict[str, Any], pin: str, old: Optional[str], new: str,
                                     inserted_lines: List[str]) -> Optional[SafeChange]:
     """Carried only while main still holds both old values, so a pair is never half applied."""
-    key = pin.split(':', 1)[1] if pin.startswith('env:') else ''
-    build = next((build for build in BUILDS if build.workload_set_key == key), None)
-    if build is None or change['file'] != _SHARED_ENV_FILE:
+    if pin != 'env:' + WORKLOAD_SET_KEY or change['file'] != _SHARED_ENV_FILE:
         return None
-    current_set = pinned.shared_env[build.workload_set_key]
-    current_xcode = pinned.shared_env[build.xcode_key]
+    current_set = pinned.shared_env[WORKLOAD_SET_KEY]
+    current_xcode = pinned.shared_env[XCODE_VERSION_KEY]
     if (current_set.value, current_xcode.value) != parse_workload_set_with_xcode(old):
         return None
     new_set, new_xcode = parse_workload_set_with_xcode(new)
-    return _carried(change, current_set.line, old, new, [], pin,
-                    'Use workload set %s with Xcode %s for the %s build' % (new_set, new_xcode, build.name))
+    return _carried(change, current_set.line, old, new, [], pin, 'Use workload set %s with Xcode %s' % (new_set, new_xcode))
 
 
 def parse_android_pin(pin: str) -> Optional[Tuple[str, int]]:

@@ -10,7 +10,7 @@ from newest_xcode_and_os.token_owner import TokenStatus
 
 from .helpers import FakeGitHub
 
-REPO = 'CommunityToolkit/Maui'
+REPO = 'octo-org/my-app'
 BASE_SHA = 'a' * 40
 USABLE = TokenStatus(usable=True, reason='', login='repo-owner', user_id=1,
                      identity='repo-owner <1+repo-owner@users.noreply.github.com>')

@@ -19,16 +19,16 @@ from newest_xcode_and_os.pinned_versions import find_job_block, split_into_lines
 
 from .helpers import fixture
 from .test_android_levels import TODAY_RELEASED_FOUR_KB, TODAY_RELEASED_SIXTEEN_KB, android_json
-from .test_xcode_changes import (NOW, SAMPLE_XCODE_KEY, branch_rules, listing, listings, required_xcode,
+from .test_xcode_changes import (NOW, XCODE_KEY, branch_rules, listing, listings, required_xcode,
                                  required_xcode_with_a_set_for_xcode_28, runner_images, with_ga_xcode, xcode_28_listing)
 
 BASE = 'main'
 BASE_SHA = '0123456789abcdef0123456789abcdef01234567'
 BOT_BRANCH = 'automation/newest-xcode-and-os/main'
-RUN_URL = 'https://github.com/CommunityToolkit/Maui/actions/runs/42'
+RUN_URL = 'https://github.com/octo-org/my-app/actions/runs/42'
 BANNED_JARGON_WORD = 'fl' + 'ag'
 RUNNER_PIN_PREFIX = 'runner-label:.github/workflows/device-tests.yml:'
-UBUNTU_JOBS = ('device_tests_android', 'device_tests_android_app', 'device_tests_android_runtime')
+UBUNTU_JOBS = ('device_tests_android_runtime', 'device_tests_android_build')
 SIXTEEN_KB_PIN = 'android-leg:google_apis_ps16k:37'
 FOUR_KB_PIN = 'android-leg:google_apis:37'
 GIT_IS_MISSING = shutil.which('git') is None and not os.environ.get('CI')
@@ -52,12 +52,11 @@ def listed_change(family: str, kind: str, file: str, pin: str, old: Optional[str
 
 SIXTEEN_KB_37_3_IN_THE_PULL_REQUEST = listed_change(
     'android', 'replace-api-level', '.github/workflows/device-tests.yml', SIXTEEN_KB_PIN, '37.2', '37.3')
-SAMPLE_SET_PIN = 'env:CommunityToolkitSample_WorkloadSet_Version'
-SAMPLE_PAIR_BEFORE = '11.0.101.1 with Xcode 27.2'
-SAMPLE_PAIR_AFTER = '11.0.101.2 with Xcode 27.3'
+SET_PIN = 'env:DeviceTests_WorkloadSet_Version'
+PAIR_BEFORE = '11.0.101.1 with Xcode 27.2'
+PAIR_AFTER = '11.0.101.2 with Xcode 27.3'
 XCODE_27_3_IN_THE_PULL_REQUEST = listed_change(
-    'xcode', 'set-workload-set-and-xcode', '.github/workflows/shared.env', SAMPLE_SET_PIN, SAMPLE_PAIR_BEFORE, SAMPLE_PAIR_AFTER)
-
+    'xcode', 'set-workload-set-and-xcode', '.github/workflows/shared.env', SET_PIN, PAIR_BEFORE, PAIR_AFTER)
 
 def android_with_sixteen_kb_37_3() -> Dict[str, Any]:
     return android_json(TODAY_RELEASED_FOUR_KB, TODAY_RELEASED_SIXTEEN_KB | {'37.3'})
@@ -113,11 +112,11 @@ class Night:
         write_json(self.latest, 'required-xcode.json', required or required_xcode())
         write_json(self.latest, 'runner-images.json', images or todays_runner_images(with_ubuntu_26_04=False))
         write_json(self.latest, 'branch-rules.json', rules or branch_rules())
-        labels = labels_to_inspect if labels_to_inspect is not None else ['xcode-27', 'macos-26', 'macos-15']
+        labels = labels_to_inspect if labels_to_inspect is not None else ['xcode-27']
         write_json(self.latest, 'macos-labels-to-inspect.json', {'status': 'ok', 'labels': labels})
         for label, software_list in (software_lists or listings()).items():
             write_json(self.software, label + '.json', software_list)
-        for name in ('device-tests.yml', 'dotnet-build.yml', 'shared.env'):
+        for name in ('device-tests.yml', 'shared.env'):
             self.write_repo_file(name, fixture('repo/' + name))
 
     def write_repo_file(self, name: str, content: bytes) -> None:
@@ -129,6 +128,11 @@ class Night:
     def plan(self, bump_state: Optional[Dict[str, Any]] = None, reopen_rejected: bool = False) -> Plan:
         return build_plan(self.latest, self.software, self.repo, bump_state or NO_PULL_REQUEST, BASE, BASE_SHA, BOT_BRANCH,
                           reopen_rejected, RUN_URL, NOW)
+
+    def edit_device_tests(self, old: str, new: str) -> None:
+        text = read_file(os.path.join(self.repo, '.github', 'workflows', 'device-tests.yml'))
+        assert old in text, old
+        self.write_repo_file('device-tests.yml', text.replace(old, new).encode('utf-8'))
 
     def name_jobs_after_their_label(self, job_ids: List[str], label: str) -> None:
         path = os.path.join(self.repo, '.github', 'workflows', 'device-tests.yml')
@@ -176,7 +180,7 @@ class TodayTests(unittest.TestCase):
         self.assertEqual(plan.source_problems, [])
         self.assertTrue(plan.change_list_key)
         self.assertEqual({name: state['state'] for name, state in plan.families.items()},
-                         {'android': 'planned', 'xcode': 'planned', 'runner-labels': 'planned', 'older-ios-legs': 'planned'})
+                         {'android': 'planned', 'xcode': 'planned', 'runner-labels': 'planned'})
         self.assertEqual(plan.title, '%s: ubuntu-26.04 runners' % pull_request_text.OPERATING_SYSTEMS_TITLE_START)
         for job in UBUNTU_JOBS:
             self.assertIn('- Runner of job %s (device-tests.yml): ubuntu-24.04 -> ubuntu-26.04' % job, plan.commit_message)
@@ -201,7 +205,7 @@ class TodayTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
         head = apply_changes_to_texts(night.base_texts(), plan.safe_changes)
         self.assertEqual(validate_changes(night.base_texts(), head), [])
-        self.assertEqual(read_file(patch_path).count('\n+        runs-on: ubuntu-26.04'), 3)
+        self.assertEqual(read_file(patch_path).count('\n+        runs-on: ubuntu-26.04'), 2)
 
     def test_every_item_key_is_a_valid_marker_key(self) -> None:
         plan = Night(self).plan()
@@ -289,32 +293,23 @@ class FamilyIsolationTests(unittest.TestCase):
                       software_lists=listings(**{'xcode-27': deploying_build}))
         plan = night.plan(open_pull_request([XCODE_27_3_IN_THE_PULL_REQUEST]))
         self.assertEqual(plan.families['xcode']['state'], 'deferred')
-        self.assertEqual(pairs(plan), [(SIXTEEN_KB_PIN, '37.2', '37.3'), (SAMPLE_SET_PIN, SAMPLE_PAIR_BEFORE, SAMPLE_PAIR_AFTER)])
+        self.assertEqual(pairs(plan), [(SIXTEEN_KB_PIN, '37.2', '37.3'), (SET_PIN, PAIR_BEFORE, PAIR_AFTER)])
         self.assertEqual(plan.pull_request_action, OPEN_OR_UPDATE)
 
-    def night_with_a_set_only_move(self, is_rolling_out: bool, library_xcode: str) -> Night:
+    def night_with_a_set_only_move(self) -> Night:
         shared_env = fixture('repo/shared.env').decode('utf-8').replace(
-            'CommunityToolkitSample_WorkloadSet_Version=11.0.101.1', 'CommunityToolkitSample_WorkloadSet_Version=11.0.101')
-        shared_env = shared_env.replace('CommunityToolkitLibrary_Xcode_Version=27.2', 'CommunityToolkitLibrary_Xcode_Version=' + library_xcode)
-        night = Night(self, software_lists=listings(**{'xcode-27': listing('xcode-27-20261119' if is_rolling_out else 'xcode-27-20261104')}))
+            'DeviceTests_WorkloadSet_Version=11.0.101.1', 'DeviceTests_WorkloadSet_Version=11.0.101')
+        night = Night(self)
         night.write_repo_file('shared.env', shared_env.encode('utf-8'))
         return night
 
     def test_a_set_only_move_goes_into_the_pull_request_when_nothing_in_the_xcode_family_is_deferred(self) -> None:
         # Act
-        plan = self.night_with_a_set_only_move(is_rolling_out=False, library_xcode='27.2').plan()
+        plan = self.night_with_a_set_only_move().plan()
 
         # Assert
         self.assertEqual(plan.families['xcode']['state'], 'planned')
-        self.assertEqual(pairs(plan), [(SAMPLE_SET_PIN, '11.0.101 with Xcode 27.2', '11.0.101.1 with Xcode 27.2')])
-
-    def test_a_set_only_move_waits_while_the_other_builds_xcode_move_is_deferred_for_a_rollout(self) -> None:
-        # Act
-        plan = self.night_with_a_set_only_move(is_rolling_out=True, library_xcode='27.1').plan()
-
-        # Assert
-        self.assertEqual(plan.families['xcode']['state'], 'deferred')
-        self.assertEqual(plan.safe_changes, [])
+        self.assertEqual(pairs(plan), [(SET_PIN, '11.0.101 with Xcode 27.2', '11.0.101.1 with Xcode 27.2')])
 
     def test_a_readme_problem_does_not_stop_an_android_change(self) -> None:
         night = Night(self, android=android_with_sixteen_kb_37_3(),
@@ -332,7 +327,7 @@ class FamilyIsolationTests(unittest.TestCase):
                       rules={'status': 'error', 'error': 'no access', 'required_checks': []})
         carried = [SIXTEEN_KB_37_3_IN_THE_PULL_REQUEST, XCODE_27_3_IN_THE_PULL_REQUEST]
         plan = night.plan(open_pull_request(carried))
-        self.assertEqual(pairs(plan), [(SIXTEEN_KB_PIN, '37.2', '37.3'), (SAMPLE_SET_PIN, SAMPLE_PAIR_BEFORE, SAMPLE_PAIR_AFTER)])
+        self.assertEqual(pairs(plan), [(SIXTEEN_KB_PIN, '37.2', '37.3'), (SET_PIN, PAIR_BEFORE, PAIR_AFTER)])
         self.assertEqual({plan.families['android']['state'], plan.families['xcode']['state']}, {'frozen'})
         self.assertEqual(keys(plan.source_problems), ['source:branch-rules'])
         self.assertEqual(plan.pull_request_action, OPEN_OR_UPDATE)
@@ -444,7 +439,7 @@ class FamilyIsolationTests(unittest.TestCase):
     def test_an_old_set_xcode_version_entry_in_the_open_pull_request_is_dropped_with_a_note(self) -> None:
         # Arrange
         old_entry = listed_change('xcode', 'set-xcode-version', '.github/workflows/shared.env',
-                                  'env:' + SAMPLE_XCODE_KEY, '27.2', '27.3')
+                                  'env:' + XCODE_KEY, '27.2', '27.3')
 
         deploying_build = with_ga_xcode(listing('xcode-27-20261119'), '27.3')
         night = Night(self, software_lists=listings(**{'xcode-27': deploying_build}))
@@ -455,12 +450,12 @@ class FamilyIsolationTests(unittest.TestCase):
         # Assert
         dropped = [note for note in plan.notes if note.startswith('Dropped')]
         self.assertEqual(len(dropped), 1, plan.notes)
-        self.assertIn(SAMPLE_XCODE_KEY, dropped[0])
+        self.assertIn(XCODE_KEY, dropped[0])
 
     def test_a_dropped_pair_entry_shows_the_whole_pair_that_main_has_now(self) -> None:
         # Arrange
         pair_with_an_older_xcode = listed_change('xcode', 'set-workload-set-and-xcode', '.github/workflows/shared.env',
-                                                 SAMPLE_SET_PIN, '11.0.101.1 with Xcode 27.1', '11.0.101.2 with Xcode 27.3')
+                                                 SET_PIN, '11.0.101.1 with Xcode 27.1', '11.0.101.2 with Xcode 27.3')
         deploying_build = with_ga_xcode(listing('xcode-27-20261119'), '27.3')
         night = Night(self, software_lists=listings(**{'xcode-27': deploying_build}))
 
@@ -473,12 +468,12 @@ class FamilyIsolationTests(unittest.TestCase):
         self.assertIn('main now has `11.0.101.1 with Xcode 27.2`', dropped[0])
 
     def test_the_dropped_note_for_an_entry_without_an_old_value_says_new_leg(self) -> None:
-        ios_insert = listed_change('android', 'insert-ios-leg', '.github/workflows/device-tests.yml',
-                                   'ios-leg:27.3', '', '27.3', ['x'])
-        plan = Night(self, android={'status': 'error', 'error': 'gone'}).plan(open_pull_request([ios_insert]))
+        insert = listed_change('android', 'insert-android-leg', '.github/workflows/device-tests.yml',
+                               'android-leg:google_apis:37', '', '37.3', ['x'])
+        plan = Night(self, android={'status': 'error', 'error': 'gone'}).plan(open_pull_request([insert]))
         dropped = [note for note in plan.notes if note.startswith('Dropped')]
         self.assertEqual(len(dropped), 1, plan.notes)
-        self.assertIn('(new leg `27.3`)', dropped[0])
+        self.assertIn('(new leg `37.3`)', dropped[0])
 
     def test_two_carried_changes_that_only_collide_with_each_other_keep_the_first_and_drop_the_second(self) -> None:
         collides_with_the_first = listed_change(
@@ -493,7 +488,7 @@ class FamilyIsolationTests(unittest.TestCase):
         ready_build = with_ga_xcode(listing('xcode-27-20261104'), '27.3')
         night = Night(self, software_lists=listings(**{'xcode-27': ready_build}))
         plan = night.plan()
-        self.assertIn((SAMPLE_SET_PIN, SAMPLE_PAIR_BEFORE, SAMPLE_PAIR_AFTER), pairs(plan))
+        self.assertIn((SET_PIN, PAIR_BEFORE, PAIR_AFTER), pairs(plan))
         body = pull_request_text.render_pull_request_body(plan)
         row = [line for line in body.split('\n') if 'Xcode 27.3 GA on' in line][0]
         self.assertRegex(row, r'workload set `[0-9.]+`; Xcode 27\.3 GA on `xcode-27` `[0-9.]+`')
@@ -511,7 +506,7 @@ class FamilyIsolationTests(unittest.TestCase):
         plan = Night(self, software_lists=lists).plan(open_pull_request([XCODE_27_3_IN_THE_PULL_REQUEST]))
         self.assertIn('source:macos-runner-image:xcode-27', keys(plan.source_problems))
         self.assertEqual(plan.families['xcode']['state'], 'problem')
-        self.assertEqual(pairs(plan), [(SAMPLE_SET_PIN, SAMPLE_PAIR_BEFORE, SAMPLE_PAIR_AFTER)])
+        self.assertEqual(pairs(plan), [(SET_PIN, PAIR_BEFORE, PAIR_AFTER)])
 
     def test_unreadable_pinned_versions_leave_the_pull_request_alone_and_run_no_planner(self) -> None:
         night = Night(self, android=android_with_sixteen_kb_37_3())
@@ -538,21 +533,12 @@ class FamilyIsolationTests(unittest.TestCase):
         self.assertEqual(keys(plan.source_problems), ['source:change-validator'])
         self.assertEqual(plan.pull_request_action, LEAVE_ALONE)
 
-    def test_the_same_source_problem_from_two_planners_is_listed_once(self) -> None:
-        lists = listings()
-        del lists['macos-15']
-        plan = Night(self, software_lists=lists).plan()
-        self.assertEqual(keys(plan.source_problems).count('source:macos-runner-image:macos-15'), 1)
-        self.assertEqual(plan.families['older-ios-legs']['state'], 'problem')
-        self.assertEqual(plan.families['xcode']['state'], 'planned')
-
-
 def runner_move_in_the_pull_request(job: str, old: str = 'ubuntu-24.04', new: str = 'ubuntu-26.04') -> Dict[str, Any]:
     return listed_change('runner-labels', 'replace-runner-label', '.github/workflows/device-tests.yml', RUNNER_PIN_PREFIX + job,
                          old, new)
 
 
-def three_moves_in_the_pull_request() -> List[Dict[str, Any]]:
+def ubuntu_moves_in_the_pull_request() -> List[Dict[str, Any]]:
     return [runner_move_in_the_pull_request(job) for job in UBUNTU_JOBS]
 
 
@@ -574,11 +560,11 @@ class RunnerLabelMoveTests(unittest.TestCase):
     def test_a_readme_problem_carries_the_open_pull_requests_moves_and_says_so(self) -> None:
         night = Night(self, images={'status': 'error', 'error': 'the table moved', 'rows': [], 'rollout_states': {},
                                     'rollout_states_error': None})
-        plan = night.plan(open_pull_request(three_moves_in_the_pull_request()))
-        self.assertEqual(len(plan.safe_changes), 3)
+        plan = night.plan(open_pull_request(ubuntu_moves_in_the_pull_request()))
+        self.assertEqual(len(plan.safe_changes), 2)
         self.assertEqual(plan.families['runner-labels']['state'], 'problem')
         self.assertIn('source:runner-images-readme', keys(plan.source_problems))
-        self.assertTrue(any('The runner-labels changes are on hold tonight' in note and 'keeps its 3 runner-labels changes' in note
+        self.assertTrue(any('The runner-labels changes are on hold tonight' in note and 'keeps its 2 runner-labels changes' in note
                             for note in plan.notes), plan.notes)
         self.assertEqual(plan.pull_request_action, OPEN_OR_UPDATE)
 
@@ -594,7 +580,7 @@ class RunnerLabelMoveTests(unittest.TestCase):
                                     'rollout_states_error': None})
         text = night.base_texts()['.github/workflows/device-tests.yml'].replace('runs-on: ubuntu-24.04', 'runs-on: ubuntu-26.04', 1)
         night.write_repo_file('device-tests.yml', text.encode('utf-8'))
-        plan = night.plan(open_pull_request([runner_move_in_the_pull_request('device_tests_android')]))
+        plan = night.plan(open_pull_request([runner_move_in_the_pull_request('device_tests_android_runtime')]))
         dropped = [note for note in plan.notes if note.startswith('Dropped')]
         self.assertEqual(len(dropped), 1, plan.notes)
         self.assertIn('main now has `ubuntu-26.04`', dropped[0])
@@ -605,8 +591,8 @@ class RunnerLabelMoveTests(unittest.TestCase):
         plan = Night(self, images=todays_runner_images()).plan(state)
         self.assertEqual(plan.safe_changes, [])
         left_out = [note for note in plan.notes if note.startswith('Left out')]
-        self.assertEqual(len(left_out), 3, plan.notes)
-        self.assertIn('Move the job device_tests_android from ubuntu-24.04 to ubuntu-26.04', left_out[0])
+        self.assertEqual(len(left_out), 2, plan.notes)
+        self.assertIn('Move the job device_tests_android_runtime from ubuntu-24.04 to ubuntu-26.04', left_out[0])
         self.assertIn('#9', left_out[0])
         self.assertEqual(plan.things_to_check, [])
 
@@ -620,7 +606,7 @@ class RunnerLabelMoveTests(unittest.TestCase):
 
     def test_a_planned_move_of_a_deprecated_label_leaves_no_item(self) -> None:
         plan = Night(self, images=todays_images_with(ubuntu_24_04_badges=['deprecated'])).plan()
-        self.assertEqual(len(plan.safe_changes), 3)
+        self.assertEqual(len(plan.safe_changes), 2)
         self.assertEqual(plan.things_to_check, [])
 
     def test_a_required_check_that_names_the_old_label_routes_the_move_to_a_person(self) -> None:
@@ -630,7 +616,7 @@ class RunnerLabelMoveTests(unittest.TestCase):
         night.name_jobs_after_their_label(UBUNTU_JOBS, 'ubuntu-24.04')
         plan = night.plan()
         self.assertEqual(plan.safe_changes, [])
-        self.assertEqual(len(plan.changes_for_a_person), 3)
+        self.assertEqual(len(plan.changes_for_a_person), 2)
         self.assertTrue(all(key.startswith('required-check-rename:runner-label:') for key in keys(plan.changes_for_a_person)))
         for person_change in plan.changes_for_a_person:
             self.assertTrue(markers.is_valid_item_key(person_change.key), person_change.key)
@@ -639,13 +625,12 @@ class RunnerLabelMoveTests(unittest.TestCase):
         rules = branch_rules()
         rules['required_checks'] = rules['required_checks'] + ['Device Tests (ubuntu-24.04)']
         night = Night(self, images=todays_runner_images(), rules=rules)
-        night.name_jobs_after_their_label(['device_tests_android'], 'ubuntu-24.04')
+        night.name_jobs_after_their_label(['device_tests_android_build'], 'ubuntu-24.04')
         plan = night.plan()
         self.assertEqual([change.pin for change in plan.changes_for_a_person[0].changes],
-                         [RUNNER_PIN_PREFIX + 'device_tests_android'])
+                         [RUNNER_PIN_PREFIX + 'device_tests_android_build'])
         self.assertEqual(len(plan.changes_for_a_person), 1)
-        self.assertEqual(sorted(change.pin for change in plan.safe_changes),
-                         [RUNNER_PIN_PREFIX + 'device_tests_android_app', RUNNER_PIN_PREFIX + 'device_tests_android_runtime'])
+        self.assertEqual([change.pin for change in plan.safe_changes], [RUNNER_PIN_PREFIX + 'device_tests_android_runtime'])
 
     def test_a_block_scalar_job_name_that_holds_the_old_label_routes_the_move(self) -> None:
         for indicator in ('>', '|', '>-', '|+', '>2-', '|-  # folded'):
@@ -653,12 +638,12 @@ class RunnerLabelMoveTests(unittest.TestCase):
                 rules = branch_rules()
                 rules['required_checks'] = rules['required_checks'] + ['Device Tests (ubuntu-24.04)']
                 night = Night(self, images=todays_runner_images(), rules=rules)
-                night.replace_job_name_lines('device_tests_android',
+                night.replace_job_name_lines('device_tests_android_build',
                                              ['        name: ' + indicator, '          Device Tests (ubuntu-24.04)'])
                 plan = night.plan()
                 self.assertEqual([change.pin for change in plan.changes_for_a_person[0].changes],
-                                 [RUNNER_PIN_PREFIX + 'device_tests_android'])
-                self.assertEqual(len(plan.safe_changes), 2)
+                                 [RUNNER_PIN_PREFIX + 'device_tests_android_build'])
+                self.assertEqual(len(plan.safe_changes), 1)
 
     def test_a_continued_job_name_that_holds_the_old_label_routes_the_move(self) -> None:
         forms = {
@@ -671,27 +656,27 @@ class RunnerLabelMoveTests(unittest.TestCase):
                 rules = branch_rules()
                 rules['required_checks'] = rules['required_checks'] + ['Device Tests (ubuntu-24.04)']
                 night = Night(self, images=todays_runner_images(), rules=rules)
-                night.replace_job_name_lines('device_tests_android', name_lines)
+                night.replace_job_name_lines('device_tests_android_build', name_lines)
                 plan = night.plan()
                 self.assertEqual([change.pin for change in plan.changes_for_a_person[0].changes],
-                                 [RUNNER_PIN_PREFIX + 'device_tests_android'])
-                self.assertEqual(len(plan.safe_changes), 2)
+                                 [RUNNER_PIN_PREFIX + 'device_tests_android_build'])
+                self.assertEqual(len(plan.safe_changes), 1)
 
     def test_a_label_in_a_nested_key_below_a_one_line_job_name_does_not_route_the_move(self) -> None:
         rules = branch_rules()
         rules['required_checks'] = rules['required_checks'] + ['Device Tests (ubuntu-24.04)']
         night = Night(self, images=todays_runner_images(), rules=rules)
-        night.replace_job_name_lines('device_tests_android',
+        night.replace_job_name_lines('device_tests_android_build',
                                      ['        name: Device Tests', '        env:', '          RUNNER: ubuntu-24.04'])
         plan = night.plan()
         self.assertEqual(plan.changes_for_a_person, [])
-        self.assertEqual(len(plan.safe_changes), 3)
+        self.assertEqual(len(plan.safe_changes), 2)
 
     def test_a_body_entry_whose_family_does_not_match_its_kind_is_not_carried_forward(self) -> None:
         rules = {'status': 'error', 'error': 'no access', 'required_checks': []}
-        xcode_pin = SAMPLE_SET_PIN
+        xcode_pin = SET_PIN
         entries = [
-            ('xcode', 'set-workload-set-and-xcode', '.github/workflows/shared.env', xcode_pin, SAMPLE_PAIR_BEFORE, SAMPLE_PAIR_AFTER),
+            ('xcode', 'set-workload-set-and-xcode', '.github/workflows/shared.env', xcode_pin, PAIR_BEFORE, PAIR_AFTER),
             ('android', 'replace-api-level', '.github/workflows/device-tests.yml', SIXTEEN_KB_PIN, '37.2', '37.3'),
         ]
         for correct_family, kind, file, pin, old, new in entries:
@@ -712,7 +697,7 @@ class RunnerLabelMoveTests(unittest.TestCase):
 
     def test_a_required_check_of_another_job_that_names_the_old_label_does_not_stop_the_move(self) -> None:
         rules = branch_rules()
-        rules['required_checks'] = rules['required_checks'] + ['Build Library (windows-2025)']
+        rules['required_checks'] = rules['required_checks'] + ['Build (windows-2025)']
         images = todays_images_with([github_hosted_row('Windows Server 2028', 'windows-2028')])
         plan = Night(self, images=images, rules=rules).plan()
         self.assertIn((RUNNER_PIN_PREFIX + 'device_tests_windows', 'windows-2025', 'windows-2028'), pairs(plan))
@@ -733,12 +718,12 @@ class RunnerLabelMoveTests(unittest.TestCase):
         self.assertEqual(without_a_pull_request.safe_changes, [])
         self.assertEqual(without_a_pull_request.families['runner-labels']['state'], 'frozen')
         self.assertEqual(without_a_pull_request.pull_request_action, NOTHING)
-        carried = night.plan(open_pull_request(three_moves_in_the_pull_request()))
-        self.assertEqual(len(carried.safe_changes), 3)
+        carried = night.plan(open_pull_request(ubuntu_moves_in_the_pull_request()))
+        self.assertEqual(len(carried.safe_changes), 2)
 
     def test_the_moves_and_an_android_rise_share_one_pull_request_and_one_title(self) -> None:
         plan = Night(self, android=android_with_sixteen_kb_37_3(), images=todays_runner_images()).plan()
-        self.assertEqual(len(plan.safe_changes), 4)
+        self.assertEqual(len(plan.safe_changes), 3)
         self.assertEqual(plan.title, '%s: Android API 37.3 (16 KB), ubuntu-26.04 runners' % pull_request_text.OPERATING_SYSTEMS_TITLE_START)
         self.assertEqual(plan.pull_request_action, OPEN_OR_UPDATE)
 
@@ -748,13 +733,13 @@ class RunnerLabelMoveTests(unittest.TestCase):
         plan = Night(self, images=todays_images_with(ubuntu_24_04_badges=['deprecated'])).plan(state)
         self.assertEqual(plan.pull_request_action, LEAVE_ALONE)
         self.assertEqual(plan.safe_changes, [])
-        self.assertTrue(any('pushed nothing' in note and 'Move the job device_tests_android' in note for note in plan.notes),
+        self.assertTrue(any('pushed nothing' in note and 'Move the job device_tests_android_runtime' in note for note in plan.notes),
                         plan.notes)
         self.assertEqual(keys(plan.things_to_check), ['runner-label-deprecated:ubuntu-24.04'])
 
     def test_a_person_commit_on_a_pull_request_that_holds_the_moves_adds_no_deprecated_item(self) -> None:
         person_commit = {'sha': 'a' * 40, 'login': 'someone', 'subject': 'fix typo'}
-        state = open_pull_request(three_moves_in_the_pull_request(), person_commits=[person_commit])
+        state = open_pull_request(ubuntu_moves_in_the_pull_request(), person_commits=[person_commit])
         plan = Night(self, images=todays_images_with(ubuntu_24_04_badges=['deprecated'])).plan(state)
         self.assertEqual(plan.pull_request_action, LEAVE_ALONE)
         self.assertEqual(plan.safe_changes, [])
@@ -762,26 +747,26 @@ class RunnerLabelMoveTests(unittest.TestCase):
 
     def test_a_held_move_off_a_deprecated_label_adds_no_item_even_when_tonights_target_is_newer(self) -> None:
         person_commit = {'sha': 'a' * 40, 'login': 'someone', 'subject': 'fix typo'}
-        state = open_pull_request(three_moves_in_the_pull_request(), person_commits=[person_commit])
+        state = open_pull_request(ubuntu_moves_in_the_pull_request(), person_commits=[person_commit])
         images = todays_images_with([github_hosted_row('Ubuntu 28.04', 'ubuntu-28.04')], ubuntu_24_04_badges=['deprecated'])
         plan = Night(self, images=images).plan(state)
         self.assertEqual(plan.pull_request_action, LEAVE_ALONE)
         self.assertEqual(keys(plan.things_to_check), [])
 
     def test_a_pull_request_with_failed_checks_keeps_its_moves_and_shows_only_the_failed_checks_item(self) -> None:
-        state = open_pull_request(three_moves_in_the_pull_request())
+        state = open_pull_request(ubuntu_moves_in_the_pull_request())
         state['open']['checks_failed'] = True
         state['things_to_check'] = [{'key': 'pull-request-checks-failed:5', 'text': 'checks failed'}]
         plan = Night(self, images=todays_images_with(ubuntu_24_04_badges=['deprecated'])).plan(state)
         self.assertEqual(plan.pull_request_action, OPEN_OR_UPDATE)
-        self.assertEqual(len(plan.safe_changes), 3)
+        self.assertEqual(len(plan.safe_changes), 2)
         self.assertEqual(keys(plan.things_to_check), ['pull-request-checks-failed:5'])
 
     def test_a_newer_ga_ubuntu_moves_the_plan_to_it_and_does_not_carry_the_old_target(self) -> None:
         images = todays_images_with([github_hosted_row('Ubuntu 28.04', 'ubuntu-28.04')])
-        plan = Night(self, images=images).plan(open_pull_request(three_moves_in_the_pull_request()))
+        plan = Night(self, images=images).plan(open_pull_request(ubuntu_moves_in_the_pull_request()))
         self.assertEqual({new for _, _, new in pairs(plan)}, {'ubuntu-28.04'})
-        self.assertEqual(len(plan.safe_changes), 3)
+        self.assertEqual(len(plan.safe_changes), 2)
 
     def test_a_ga_windows_server_2028_moves_the_windows_job(self) -> None:
         images = todays_images_with([github_hosted_row('Windows Server 2028', 'windows-2028')])
@@ -979,12 +964,8 @@ class RequiredCheckRoutingTests(unittest.TestCase):
         self.assertEqual(plan.changes_for_a_person, [])
 
     def test_a_label_switch_stays_one_change_for_a_person_with_a_patch_that_applies(self) -> None:
-        old_image = listing('xcode-27-20261104')
-        old_image['runtimes'].append({'platform': 'iOS', 'version': '27.3', 'name': 'iOS 27.3', 'identifier': 'x',
-                                      'available': True})
         night = Night(self, required=required_xcode_with_a_set_for_xcode_28(), images=todays_runner_images(with_xcode_28=True, with_ubuntu_26_04=False),
-                      software_lists=listings(**{'xcode-27': old_image, 'xcode-28': xcode_28_listing()}),
-                      labels_to_inspect=['xcode-27', 'xcode-28', 'macos-26', 'macos-15'])
+                      software_lists=listings(**{'xcode-28': xcode_28_listing()}), labels_to_inspect=['xcode-27', 'xcode-28'])
         plan = night.plan()
         self.assertEqual(keys(plan.changes_for_a_person), ['xcode-label:xcode-27:xcode-28'])
         self.assertEqual(plan.safe_changes, [])
@@ -992,12 +973,10 @@ class RequiredCheckRoutingTests(unittest.TestCase):
 
         write_plan_files(plan, night.repo, night.out)
         patch_path = os.path.join(night.out, 'patches', 'xcode-label_xcode-27_xcode-28.patch')
-        patch = read_file(patch_path)
-        self.assertIn('+runs-on: xcode-28', patch.replace('    ', '').replace('        ', ''))
+        self.assertEqual(read_file(patch_path).count('\n+        runs-on: xcode-28'), 2)
         if not GIT_IS_MISSING:
             result = night.git_apply_check(patch_path)
             self.assertEqual(result.returncode, 0, result.stderr)
-
 
 class RejectionTests(unittest.TestCase):
     REJECTED = [{'pin': SIXTEEN_KB_PIN, 'new': '37.3', 'pull_request': 7}]
@@ -1113,6 +1092,129 @@ class FailedChecksItemTests(unittest.TestCase):
         self.assertEqual(keys(plan.things_to_check), ['pull-request-checks-failed:5'])
 
 
+class PartsThatAreOffTests(unittest.TestCase):
+    ANDROID_NEED = (' device_tests_android_runtime,', '')
+    MAC_CATALYST_NEED = (' device_tests_maccatalyst,', '')
+    NO_APPLE_JOBS = (('    device_tests_ios:\n', '    other_ios:\n'), ('    device_tests_maccatalyst:\n', '    other_catalyst:\n'),
+                     (' device_tests_ios, device_tests_maccatalyst,', ' other_ios, other_catalyst,'))
+
+    def test_an_android_job_that_device_tests_does_not_need_turns_android_off_and_the_issue_says_why(self) -> None:
+        # Arrange
+        night = Night(self, android=android_with_sixteen_kb_37_3())
+        night.edit_device_tests(*self.ANDROID_NEED)
+
+        # Act
+        plan = night.plan()
+
+        # Assert
+        self.assertEqual(plan.safe_changes, [])
+        self.assertEqual(plan.families['android'],
+                         {'state': 'off', 'reason': "device_tests doesn't need the job device_tests_android_runtime"})
+        self.assertIn("No Android updates: device_tests doesn't need the job device_tests_android_runtime.", plan.notes)
+        self.assertEqual(keys(plan.things_to_check), ['job-not-in-needs:device_tests_android_runtime'])
+        self.assertEqual(plan.things_to_check[0].text,
+                         "`device_tests` doesn't need the job `device_tests_android_runtime`, so CI can't judge a change to it, "
+                         'and the bot makes no Android updates. Add the job to the `needs` of `device_tests`.')
+
+    def test_an_off_family_does_not_carry_what_the_open_pull_request_holds(self) -> None:
+        for need, change in ((self.ANDROID_NEED, SIXTEEN_KB_37_3_IN_THE_PULL_REQUEST),
+                             (self.MAC_CATALYST_NEED, XCODE_27_3_IN_THE_PULL_REQUEST)):
+            with self.subTest(change['family']):
+                # Arrange
+                night = Night(self)
+                night.edit_device_tests(*need)
+
+                # Act
+                plan = night.plan(open_pull_request([change]))
+
+                # Assert
+                self.assertEqual(plan.safe_changes, [])
+                self.assertEqual(plan.pull_request_action, CLOSE)
+                self.assertEqual(plan.families[change['family']]['state'], 'off')
+
+    def test_one_apple_job_outside_needs_turns_xcode_off(self) -> None:
+        # Arrange
+        night = Night(self, software_lists=listings(**{'xcode-27': with_ga_xcode(listing('xcode-27-20261104'), '27.3')}))
+        night.edit_device_tests(*self.MAC_CATALYST_NEED)
+
+        # Act
+        plan = night.plan()
+
+        # Assert
+        self.assertEqual(plan.safe_changes, [])
+        self.assertEqual(plan.families['xcode']['state'], 'off')
+        self.assertEqual(keys(plan.things_to_check), ['job-not-in-needs:device_tests_maccatalyst'])
+        self.assertIn('makes no Xcode or workload set updates', plan.things_to_check[0].text)
+
+    def test_without_apple_jobs_xcode_is_off_and_nothing_about_it_is_a_problem(self) -> None:
+        # Arrange
+        night = Night(self, required={'status': 'error', 'error': 'nuget is down'}, software_lists={'none': {}})
+        for old, new in self.NO_APPLE_JOBS:
+            night.edit_device_tests(old, new)
+
+        # Act
+        plan = night.plan()
+
+        # Assert
+        self.assertEqual(plan.families['xcode']['state'], 'off')
+        self.assertIn('No Xcode or workload set updates: the workflow has no job device_tests_ios or device_tests_maccatalyst.',
+                      plan.notes)
+        self.assertEqual((plan.source_problems, plan.things_to_check), ([], []))
+
+    def test_without_an_android_job_a_broken_android_index_is_no_problem(self) -> None:
+        # Arrange
+        night = Night(self, android={'status': 'error', 'error': 'gone'})
+        night.edit_device_tests('    device_tests_android_runtime:\n', '    other_android:\n')
+        night.edit_device_tests(' device_tests_android_runtime,', ' other_android,')
+
+        # Act
+        plan = night.plan()
+
+        # Assert
+        self.assertEqual(plan.families['android'], {'state': 'off', 'reason': 'the workflow has no job device_tests_android_runtime'})
+        self.assertEqual(plan.source_problems, [])
+
+    def test_without_a_windows_job_the_run_summary_says_that_no_windows_label_moves(self) -> None:
+        # Arrange
+        night = Night(self)
+        night.edit_device_tests('    device_tests_windows:\n', '    other_desktop:\n')
+        night.edit_device_tests('device_tests_windows ]', 'other_desktop ]')
+        night.edit_device_tests('runs-on: windows-2025', 'runs-on: ubuntu-latest')
+
+        # Act
+        plan = night.plan()
+
+        # Assert
+        self.assertIn('No Windows runner label updates: the workflow has no job device_tests_windows.', plan.notes)
+        self.assertEqual(plan.things_to_check, [])
+
+    def test_a_windows_job_of_the_repos_own_still_moves_so_nothing_says_that_windows_is_off(self) -> None:
+        # Arrange
+        night = Night(self, images=todays_images_with([github_hosted_row('Windows Server 2028', 'windows-2028')]))
+        night.edit_device_tests('    device_tests_windows:\n', '    other_desktop:\n')
+        night.edit_device_tests('device_tests_windows ]', 'other_desktop ]')
+
+        # Act
+        plan = night.plan()
+
+        # Assert
+        self.assertIn((RUNNER_PIN_PREFIX + 'other_desktop', 'windows-2025', 'windows-2028'), pairs(plan))
+        self.assertEqual([note for note in plan.notes if note.startswith('No ')], [])
+
+    def test_a_windows_job_outside_needs_is_not_moved_and_the_issue_says_why(self) -> None:
+        # Arrange
+        night = Night(self, images=todays_images_with([github_hosted_row('Windows Server 2028', 'windows-2028')]))
+        night.edit_device_tests(', device_tests_windows ]', ' ]')
+
+        # Act
+        plan = night.plan()
+
+        # Assert
+        self.assertNotIn('windows-2028', [change.new for change in plan.safe_changes])
+        self.assertEqual(keys(plan.things_to_check), ['job-not-in-needs:device_tests_windows'])
+        self.assertIn("doesn't move its runner label", plan.things_to_check[0].text)
+
+
 class WritePlanFilesTests(unittest.TestCase):
     def test_every_file_is_written_and_a_source_problem_is_reported_in_the_outputs(self) -> None:
         night = Night(self, android={'status': 'error', 'error': 'gone'})
@@ -1132,7 +1234,7 @@ class WritePlanFilesTests(unittest.TestCase):
         write_plan_files(plan, night.repo, night.out)
         summary = read_file(os.path.join(night.out, 'summary.md'))
         for text in ('Pull request action: `open-or-update`', '| android | planned |',
-                     '| `Runner of job device_tests_android` | `device-tests.yml` | `ubuntu-24.04` | `ubuntu-26.04` |',
+                     '| `Runner of job device_tests_android_build` | `device-tests.yml` | `ubuntu-24.04` | `ubuntu-26.04` |',
                      '<details><summary>changes.patch</summary>', '<details><summary>Pull request body</summary>'):
             self.assertIn(text, summary)
 

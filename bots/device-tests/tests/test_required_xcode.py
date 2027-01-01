@@ -49,11 +49,10 @@ def downloads_for_band_11():
     return mapping
 
 
-def pinned_with(toolkit_net_version, latest_net_version, library_set='11.0.100', sample_set='11.0.101.1'):
-    values = {'TOOLKIT_NET_VERSION': toolkit_net_version, 'LATEST_NET_VERSION': latest_net_version,
-              'CommunityToolkitLibrary_WorkloadSet_Version': library_set, 'CommunityToolkitSample_WorkloadSet_Version': sample_set}
-    return SimpleNamespace(shared_env={
-        name: SimpleNamespace(value=value, line=number) for number, (name, value) in enumerate(values.items(), start=1)})
+def pinned_with(pinned_set='11.0.101.1', apple_label='xcode-27'):
+    return SimpleNamespace(
+        shared_env={'DeviceTests_WorkloadSet_Version': SimpleNamespace(value=pinned_set, line=1)},
+        apple_label=None if apple_label is None else SimpleNamespace(label=apple_label))
 
 
 def downloads_of_set_packages(downloader):
@@ -273,16 +272,16 @@ class ResolveBandTests(unittest.TestCase):
         downloader = FakeDownloader(downloads_for_band_11())
 
         # Act
-        result = resolve_band(downloader, '11.0.100', library_pin_floor=(11, 0, 101))
+        result = resolve_band(downloader, '11.0.100', pin_floor=(11, 0, 101))
 
         # Assert
         self.assertEqual(['11.0.101.2', '11.0.101.1', '11.0.101'], [entry['set_version'] for entry in result['sets']])
         self.assertEqual([package_url(SET_11, version) for version in ('11.101.2', '11.101.1', '11.101.0')],
                          [url for url in downloads_of_set_packages(downloader)])
 
-    def test_the_library_pin_itself_is_read_with_the_sets_above_it(self):
+    def test_the_pin_itself_is_read_with_the_sets_above_it(self):
         # Act
-        result = resolve_band(FakeDownloader(downloads_for_band_11()), '11.0.100', library_pin_floor=(11, 0, 100, 1))
+        result = resolve_band(FakeDownloader(downloads_for_band_11()), '11.0.100', pin_floor=(11, 0, 100, 1))
 
         # Assert
         self.assertEqual(['11.0.101.2', '11.0.101.1', '11.0.101', '11.0.100.1'], [entry['set_version'] for entry in result['sets']])
@@ -297,7 +296,7 @@ class ResolveBandTests(unittest.TestCase):
         mapping['%s/%s/index.json' % (NUGET_REGISTRATION, SET_11)] = gzip.compress(json.dumps(registration).encode('utf-8'))
 
         # Act
-        result = resolve_band(FakeDownloader(mapping), '11.0.100', library_pin_floor=(11, 0, 101, 1), pinned_set_versions=['11.0.101'])
+        result = resolve_band(FakeDownloader(mapping), '11.0.100', pin_floor=(11, 0, 101, 1), pinned_set_versions=['11.0.101'])
 
         # Assert
         self.assertEqual(['11.0.101.2', '11.0.101.1', '11.0.101'], [entry['set_version'] for entry in result['sets']])
@@ -323,7 +322,7 @@ class ResolveBandTests(unittest.TestCase):
 
     def test_a_pinned_set_without_a_package_becomes_an_error_entry(self):
         # Act
-        result = resolve_band(FakeDownloader(downloads_for_band_11()), '11.0.100', library_pin_floor=(11, 0, 101, 1),
+        result = resolve_band(FakeDownloader(downloads_for_band_11()), '11.0.100', pin_floor=(11, 0, 101, 1),
                               pinned_set_versions=['11.0.150'])
 
         # Assert
@@ -416,14 +415,13 @@ class ReadRequiredXcodeTests(unittest.TestCase):
         mapping[DOTNET_RELEASES_INDEX] = fixture('xcode/releases-index.json')
         return mapping
 
-    def test_library_and_sample_band_11_0_100_need_xcode_27_3_for_the_newest_set(self):
+    def test_band_11_0_100_needs_xcode_27_3_for_the_newest_set(self):
         # Act
-        result = read_required_xcode(FakeDownloader(self.downloads_with_releases_index()), pinned_with('11.0.100', '11.0.x'))
+        result = read_required_xcode(FakeDownloader(self.downloads_with_releases_index()), pinned_with('11.0.100'))
 
         # Assert
         self.assertEqual('ok', result['status'])
-        self.assertEqual('11.0.100', result['library_pinned_band'])
-        self.assertEqual('11.0.100', result['sample_band'])
+        self.assertEqual('11.0.100', result['pinned_set'])
         self.assertEqual('11.0.100', result['latest_sdk'])
         self.assertEqual(['11.0.100'], list(result['bands']))
         self.assertEqual('27.3', result['bands']['11.0.100']['ios']['xcode'])
@@ -431,46 +429,43 @@ class ReadRequiredXcodeTests(unittest.TestCase):
         self.assertEqual(5, len(result['bands']['11.0.100']['sets']))
         json.dumps(result)
 
-    def test_a_library_pin_above_the_oldest_sets_keeps_the_sets_below_it_unread(self):
+    def test_a_pin_above_the_oldest_sets_keeps_the_sets_below_it_unread(self):
         # Arrange
         downloader = FakeDownloader(self.downloads_with_releases_index())
 
         # Act
-        result = read_required_xcode(downloader, pinned_with('11.0.100', '11.0.x', library_set='11.0.101', sample_set='11.0.101.1'))
+        result = read_required_xcode(downloader, pinned_with('11.0.101'))
 
         # Assert
         self.assertEqual(['11.0.101.2', '11.0.101.1', '11.0.101'], [entry['set_version'] for entry in result['bands']['11.0.100']['sets']])
         self.assertEqual(3, len(downloads_of_set_packages(downloader)))
 
-    def test_a_sample_pin_below_the_library_pin_is_still_read(self):
+    def test_a_preview_pin_is_a_persons_so_nothing_is_downloaded(self):
         # Arrange
-        mapping = self.downloads_with_releases_index()
+        downloader = FakeDownloader({})
 
         # Act
-        result = read_required_xcode(FakeDownloader(mapping), pinned_with('11.0.100', '11.0.x', library_set='11.0.101.1', sample_set='11.0.100'))
+        result = read_required_xcode(downloader, pinned_with('12.0.100-preview.1.25555.1'))
 
         # Assert
-        self.assertEqual(['11.0.101.2', '11.0.101.1', '11.0.100'], [entry['set_version'] for entry in result['bands']['11.0.100']['sets']])
+        self.assertEqual(('ok', {}), (result['status'], result['bands']))
+        self.assertEqual([], downloader.urls_requested())
 
-    def test_a_pinned_preview_set_has_no_package_in_the_ga_band_and_becomes_an_error_entry(self):
+    def test_without_an_apple_job_to_update_nothing_is_downloaded(self):
         # Arrange
-        preview_pin = '11.0.100-rc.2.26513.4'
-        downloader = FakeDownloader(self.downloads_with_releases_index())
+        downloader = FakeDownloader({})
 
         # Act
-        result = read_required_xcode(downloader, pinned_with('11.0.100', '11.0.x', library_set='11.0.101.1', sample_set=preview_pin))
+        result = read_required_xcode(downloader, pinned_with(apple_label=None))
 
         # Assert
-        sets = result['bands']['11.0.100']['sets']
-        self.assertEqual('ok', result['status'])
-        self.assertEqual(preview_pin, sets[-1]['set_version'])
-        self.assertEqual('error', sets[-1]['status'])
-        self.assertIn('microsoft.net.workloads.11.0.100', sets[-1]['error'])
+        self.assertEqual(('ok', {}), (result['status'], result['bands']))
+        self.assertEqual([], downloader.urls_requested())
 
     def test_a_missing_set_key_in_shared_env_is_an_error(self):
         # Arrange
-        pinned = pinned_with('11.0.100', '11.0.x')
-        del pinned.shared_env['CommunityToolkitSample_WorkloadSet_Version']
+        pinned = pinned_with()
+        del pinned.shared_env['DeviceTests_WorkloadSet_Version']
 
         # Act & Assert
         with self.assertRaises(WorkloadSetError):
@@ -479,15 +474,9 @@ class ReadRequiredXcodeTests(unittest.TestCase):
     def test_a_pinned_set_version_that_is_not_a_workload_set_is_an_error(self):
         # Act & Assert
         with self.assertRaises(WorkloadSetError):
-            read_required_xcode(FakeDownloader(self.downloads_with_releases_index()),
-                                pinned_with('11.0.100', '11.0.x', sample_set='11.0.1xx'))
+            read_required_xcode(FakeDownloader(self.downloads_with_releases_index()), pinned_with('11.0.1xx'))
 
-    def test_a_full_latest_version_needs_no_releases_index(self):
-        result = read_required_xcode(FakeDownloader(downloads_for_band_11()), pinned_with('11.0.103', '11.0.100'))
-        self.assertIsNone(result['latest_sdk'])
-        self.assertEqual('11.0.100', result['sample_band'])
-
-    def test_every_band_between_the_library_and_the_sample_is_resolved(self):
+    def test_every_band_from_the_pin_to_the_newest_sdk_is_resolved(self):
         mapping = self.downloads_with_releases_index()
         url = '%s/microsoft.net.workloads.11.0.100/index.json' % NUGET_PACKAGES
         index = json.loads(fixture('xcode/releases-index.json'))
@@ -496,7 +485,7 @@ class ReadRequiredXcodeTests(unittest.TestCase):
         missing_url = '%s/microsoft.net.workloads.11.0.200/index.json' % NUGET_PACKAGES
         mapping[missing_url] = NotFoundError(missing_url)
         downloader = FakeDownloader(mapping)
-        result = read_required_xcode(downloader, pinned_with('11.0.100', '11.0.x'))
+        result = read_required_xcode(downloader, pinned_with('11.0.100'))
         self.assertEqual(['11.0.100', '11.0.200'], list(result['bands']))
         self.assertEqual('missing', result['bands']['11.0.200']['status'])
         self.assertIn(url, downloader.urls_requested())
@@ -515,25 +504,25 @@ class ReadRequiredXcodeTests(unittest.TestCase):
         downloader = FakeDownloader(mapping)
 
         # Act
-        result = read_required_xcode(downloader, pinned_with('11.0.100', '11.0.x'))
+        result = read_required_xcode(downloader, pinned_with('11.0.100'))
 
         # Assert
         requested = downloader.urls_requested()
         self.assertEqual('ok', result['bands']['11.0.200']['status'])
         self.assertEqual(len(requested), len(set(requested)))
 
-    def test_a_sample_band_below_the_library_band_still_resolves_both(self):
+    def test_the_bands_run_from_the_lower_to_the_higher(self):
         from newest_xcode_and_os.required_xcode import _bands_from_to
         self.assertEqual(['11.0.100', '11.0.200'], _bands_from_to('11.0.200', '11.0.100'))
         self.assertEqual(['11.0.100', '11.0.200', '11.0.300'], _bands_from_to('11.0.100', '11.0.300'))
         self.assertEqual(['11.0.100'], _bands_from_to('11.0.100', '11.0.100'))
 
-    def test_a_missing_library_band_is_an_error(self):
+    def test_a_missing_pinned_band_is_an_error(self):
         url = '%s/microsoft.net.workloads.11.0.100/index.json' % NUGET_PACKAGES
         mapping = self.downloads_with_releases_index()
         mapping[url] = NotFoundError(url)
         with self.assertRaises(WorkloadSetError):
-            read_required_xcode(FakeDownloader(mapping), pinned_with('11.0.100', '11.0.x'))
+            read_required_xcode(FakeDownloader(mapping), pinned_with('11.0.100'))
 
     def test_a_preview_latest_sdk_is_an_error(self):
         index = json.loads(fixture('xcode/releases-index.json'))
@@ -541,7 +530,7 @@ class ReadRequiredXcodeTests(unittest.TestCase):
         mapping = self.downloads_with_releases_index()
         mapping[DOTNET_RELEASES_INDEX] = json.dumps(index)
         with self.assertRaises(WorkloadSetError):
-            read_required_xcode(FakeDownloader(mapping), pinned_with('11.0.100', '11.0.x'))
+            read_required_xcode(FakeDownloader(mapping), pinned_with('11.0.100'))
 
     def test_the_constants_name_the_documented_hosts(self):
         self.assertTrue(required_xcode.NUGET_PACKAGES.startswith('https://api.nuget.org/'))

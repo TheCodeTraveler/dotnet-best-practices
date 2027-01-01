@@ -8,12 +8,12 @@ from newest_xcode_and_os import issue_for_a_person as module
 from newest_xcode_and_os import token_owner
 from newest_xcode_and_os.errors import GitHubApiError
 from newest_xcode_and_os.markers import (CLOSED_BY_BOT_MARKER, ISSUE_MARKER, ISSUE_TITLE,
-                                                                     LABELS, PULL_REQUEST_JOB_NAME, item_marker,
+                                                                     PULL_REQUEST_JOB_NAME, item_marker,
                                                                      read_item_keys)
 from tests.helpers import FakeGitHub
 
 NOW = datetime(2026, 11, 22, 3, 7, tzinfo=timezone.utc)
-RUN_URL = 'https://github.com/CommunityToolkit/Maui/actions/runs/4242'
+RUN_URL = 'https://github.com/octo-org/my-app/actions/runs/4242'
 ISSUES = '/repos/o/r/issues'
 
 
@@ -114,11 +114,11 @@ class CollectItemsTests(unittest.TestCase):
         self.assertIn('see the job log', items.changes_for_a_person[0].text)
 
     def test_only_failures_count_not_cancelled_or_skipped(self) -> None:
-        results = {'run-unit-tests': {'result': 'failure'}, 'read-latest-versions': {'result': 'cancelled'},
+        results = {'plan-changes-extra': {'result': 'failure'}, 'read-latest-versions': {'result': 'cancelled'},
                    'plan-changes': {'result': 'skipped'}, 'inspect-macos-runner-image': {'result': 'success'}}
         outcomes = {'decide': 'cancelled', 'apply': 'skipped', 'open_or_update': '', 'approve': 'failure'}
         items = module.collect_items(None, None, None, outcomes, results, None)
-        self.assertEqual([i.key for i in items.failures], ['failed-job:run-unit-tests', 'failed-step:approve'])
+        self.assertEqual([i.key for i in items.failures], ['failed-job:plan-changes-extra', 'failed-step:approve'])
         self.assertFalse(items.plan_available)
 
 
@@ -233,13 +233,13 @@ class SyncIssueTests(unittest.TestCase):
         return module.Items(things_to_check=[module.IssueItem(k, module.SECTION_THINGS_TO_CHECK, 'Check %s.' % k)
                                              for k in keys])
 
-    def test_creates_the_issue_with_title_and_labels(self) -> None:
+    def test_creates_the_issue_with_its_title_and_no_label(self) -> None:
         github = fake([])
         result = module.sync_issue(github, self.things('a'), RUN_URL, NOW)
         post = github.write_calls()[0]
         self.assertEqual((post.method, post.path), ('POST', ISSUES))
         self.assertEqual(post.body['title'], ISSUE_TITLE)
-        self.assertEqual(post.body['labels'], list(LABELS))
+        self.assertEqual(sorted(post.body), ['body', 'title'])
         self.assertEqual((result['action'], result['number'], result['exit_code']), ('created', 77, 0))
 
     def test_nothing_to_report_and_no_open_issue_writes_nothing(self) -> None:
@@ -254,8 +254,7 @@ class SyncIssueTests(unittest.TestCase):
         module.sync_issue(github, self.things('a'), RUN_URL, NOW)
         first = github.calls[0]
         self.assertEqual(first.path, ISSUES)
-        self.assertEqual(first.params, {'state': 'all', 'labels': 'requirements updated',
-                                        'creator': 'github-actions[bot]', 'per_page': 100})
+        self.assertEqual(first.params, {'state': 'all', 'creator': 'github-actions[bot]', 'per_page': 100})
         self.assertEqual([c.path for c in github.write_calls()], ['%s/5' % ISSUES])
 
     def test_update_without_new_keys_posts_no_comment(self) -> None:

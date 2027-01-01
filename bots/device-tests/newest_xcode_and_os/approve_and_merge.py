@@ -37,7 +37,7 @@ REFUSAL_REASONS: Dict[str, str] = {
     'head': "the pull request's newest commit is not the one the push step reported",
     'commits': 'the pull request does not hold exactly one commit made by the bot with its trailer',
     'base': 'the commit is not built directly on the base commit this run planned from',
-    'files': 'the pull request changes a file that is not one of the three version files',
+    'files': 'the pull request changes a file that is not one of the two version files',
     'exact-changes': 'the files differ from the planned version changes',
     'validator': 'an edit is not one the bot is allowed to make on its own',
     'levels-rise': 'an Android API level does not rise above the existing ones, or a removed leg is not a 16 KB leg',

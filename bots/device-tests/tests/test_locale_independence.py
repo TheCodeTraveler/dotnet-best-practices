@@ -187,12 +187,11 @@ def parse_every_machine_text() -> Dict[str, Any]:
     images = android_levels.parse_system_images(fixture('android/google_apis-sys-img2-4.xml'))
     results['images'] = [image.to_json() for image in images]
     results['platforms'] = sorted(android_levels.parse_platforms(fixture('android/repository2-3.xml')))
-    pinned = read_pinned_versions_from_texts(
-        repo_text('device-tests.yml'), repo_text('dotnet-build.yml'), repo_text('shared.env'))
+    pinned = read_pinned_versions_from_texts(repo_text('device-tests.yml'), repo_text('shared.env'))
     results['pinned'] = pinned.to_json()
     downloader = FakeDownloader(dict(downloads_for_band_11(), **{
         required_xcode.DOTNET_RELEASES_INDEX: fixture('xcode/releases-index.json')}))
-    results['required-xcode'] = required_xcode.read_required_xcode(downloader, pinned_with('11.0.100', '11.0.x'))
+    results['required-xcode'] = required_xcode.read_required_xcode(downloader, pinned_with('11.0.100'))
     results['versions'] = [
         list(parse_android_level('37.2')), feature_band('11.0.103'), parse_utc('2026-11-21T02:17:05.1234567Z').isoformat(),
         parse_utc('2026-11-21T04:17:05+02:00').isoformat(),
@@ -259,7 +258,7 @@ class SameResultsInEveryLocaleTests(unittest.TestCase):
         for expected in ('"readme"', '"images"', '"platforms"', '"pinned"', '"required-xcode"', '"night-today"',
                          '"android-change"', '"replace-runner-label"', '"xcode-release-candidate-night"',
                          'Xcode_27.3_Release_Candidate.app', 'set-workload-set-and-xcode',
-                         'runner-label:.github/workflows/device-tests.yml:device_tests_android'):
+                         'runner-label:.github/workflows/device-tests.yml:device_tests_android_runtime'):
             self.assertIn(expected, text)
 
     def test_the_turkish_dotted_capital_i_stays_inside_the_code_span_unchanged(self) -> None:

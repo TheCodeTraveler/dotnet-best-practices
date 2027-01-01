@@ -184,7 +184,7 @@ class ChecksTests(unittest.TestCase):
 
 class RejectedChangesTests(unittest.TestCase):
     LEG = change('android-leg:google_apis_ps16k:37', '37.3', '37.2')
-    LABEL = change('env:CommunityToolkitLibrary_WorkloadSet_Version', '11.0.100.1 with Xcode 27.3', '11.0.100 with Xcode 27.2',
+    LABEL = change('env:DeviceTests_WorkloadSet_Version', '11.0.101.2 with Xcode 27.3', '11.0.101.1 with Xcode 27.2',
                    'set-workload-set-and-xcode', 'xcode', '.github/workflows/shared.env')
 
     def rejected_by(self, closed: List[Dict[str, Any]], open_pulls: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
@@ -195,7 +195,7 @@ class RejectedChangesTests(unittest.TestCase):
         closed = [pull(7, body_of(self.LEG, self.LABEL), state='closed')]
         self.assertEqual(self.rejected_by(closed), [
             {'pin': 'android-leg:google_apis_ps16k:37', 'new': '37.3', 'pull_request': 7},
-            {'pin': 'env:CommunityToolkitLibrary_WorkloadSet_Version', 'new': '11.0.100.1 with Xcode 27.3', 'pull_request': 7}])
+            {'pin': 'env:DeviceTests_WorkloadSet_Version', 'new': '11.0.101.2 with Xcode 27.3', 'pull_request': 7}])
 
     def test_bot_closed_pull_request_rejects_nothing(self) -> None:
         self.assertEqual(self.rejected_by([pull(7, body_of(self.LEG, closed_by_bot=True), state='closed')]), [])
@@ -211,7 +211,7 @@ class RejectedChangesTests(unittest.TestCase):
         closed = [pull(7, body_of(self.LEG, self.LABEL), state='closed'),
                   pull(9, body_of(self.LEG, closed_by_bot=True), state='closed')]
         self.assertEqual(self.rejected_by(closed), [
-            {'pin': 'env:CommunityToolkitLibrary_WorkloadSet_Version', 'new': '11.0.100.1 with Xcode 27.3', 'pull_request': 7}])
+            {'pin': 'env:DeviceTests_WorkloadSet_Version', 'new': '11.0.101.2 with Xcode 27.3', 'pull_request': 7}])
 
     def test_an_open_higher_numbered_pull_request_clears_it_too(self) -> None:
         closed = [pull(7, body_of(self.LEG), state='closed')]
@@ -266,18 +266,18 @@ class RebuildChangeTests(unittest.TestCase):
     def test_api_level_follows_its_line_after_lines_moved(self) -> None:
         listed = change('android-leg:google_apis_ps16k:37', '37.3', '37.2')
         rebuilt = module.rebuild_change(self.pinned, listed)
-        self.assertEqual((rebuilt.line, rebuilt.old, rebuilt.new, rebuilt.kind), (415, '37.2', '37.3', 'replace-api-level'))
+        self.assertEqual((rebuilt.line, rebuilt.old, rebuilt.new, rebuilt.kind), (79, '37.2', '37.3', 'replace-api-level'))
         self.assertEqual(rebuilt.pin, 'android-leg:google_apis_ps16k:37')
         self.assertEqual(rebuilt.family, 'android')
 
     def test_a_line_that_moved_on_main_is_found_where_it_is_now(self) -> None:
         text = fixture('repo/device-tests.yml').decode('utf-8')
-        moved = replaced_once(text, "                    # Android 17 with 4 KB pages.\n",
+        moved = replaced_once(text, "                    -   api-level: '37.0'\n",
                               "                    # a\n                    # b\n                    # c\n"
-                              "                    # Android 17 with 4 KB pages.\n")
+                              "                    -   api-level: '37.0'\n")
         rebuilt = module.rebuild_change(read_with(device_tests=moved),
                                         change('android-leg:google_apis_ps16k:37', '37.3', '37.2'))
-        self.assertEqual(rebuilt.line, 415 + 3)
+        self.assertEqual(rebuilt.line, 79 + 3)
 
     def test_a_carried_insert_is_dropped_when_main_already_has_a_leg_of_that_major_for_the_target(self) -> None:
         listed = change('android-leg:google_apis_ps16k:37', '37.5', '', 'insert-android-leg', inserted_lines=['x'])
@@ -296,12 +296,12 @@ class RebuildChangeTests(unittest.TestCase):
 
     def test_a_carried_four_kb_move_onto_the_level_of_the_sixteen_kb_leg_is_rebuilt(self) -> None:
         rebuilt = module.rebuild_change(self.pinned, change('android-leg:google_apis:37', '37.2', '37.0'))
-        self.assertEqual((rebuilt.line, rebuilt.old, rebuilt.new), (411, '37.0', '37.2'))
+        self.assertEqual((rebuilt.line, rebuilt.old, rebuilt.new), (75, '37.0', '37.2'))
 
     def test_a_carried_four_kb_insert_onto_the_level_of_the_sixteen_kb_leg_is_rebuilt(self) -> None:
         # Arrange
         lines = fixture('repo/device-tests.yml').decode('utf-8').split('\n')
-        pinned = read_with('\n'.join(lines[:407] + lines[412:]))
+        pinned = read_with('\n'.join(lines[:71] + lines[76:]))
         listed = change('android-leg:google_apis:37', '37.2', '', 'insert-android-leg', inserted_lines=['x'])
 
         # Act
@@ -332,16 +332,16 @@ class RebuildChangeTests(unittest.TestCase):
         listed = change('android-leg:google_apis_ps16k:37', 'removed', '37.2', 'remove-android-leg')
         rebuilt = module.rebuild_change(self.pinned, listed)
         self.assertEqual((rebuilt.kind, rebuilt.line, rebuilt.old, rebuilt.new, rebuilt.inserted_lines),
-                         ('remove-android-leg', 415, '37.2', 'removed', []))
+                         ('remove-android-leg', 79, '37.2', 'removed', []))
         self.assertEqual((rebuilt.pin, rebuilt.family), ('android-leg:google_apis_ps16k:37', 'android'))
 
     def test_a_carried_removal_is_found_where_the_leg_is_now(self) -> None:
         text = fixture('repo/device-tests.yml').decode('utf-8')
-        moved = replaced_once(text, "                    # Android 17 with 4 KB pages.\n",
-                              "                    # a\n                    # Android 17 with 4 KB pages.\n")
+        moved = replaced_once(text, "                    -   api-level: '37.0'\n",
+                              "                    # a\n                    -   api-level: '37.0'\n")
         rebuilt = module.rebuild_change(read_with(device_tests=moved),
                                         change('android-leg:google_apis_ps16k:37', 'removed', '37.2', 'remove-android-leg'))
-        self.assertEqual(rebuilt.line, 416)
+        self.assertEqual(rebuilt.line, 80)
 
     def test_a_carried_removal_is_dropped_when_main_changed_or_lost_the_leg(self) -> None:
         for pin, old in (('android-leg:google_apis_ps16k:37', '37.3'), ('android-leg:google_apis_ps16k:38', '38.0'),
@@ -359,7 +359,7 @@ class RebuildChangeTests(unittest.TestCase):
         for listed in (change(pin, 'removed', '', 'remove-android-leg'), change(pin, 'removed', '37.x', 'remove-android-leg'),
                        change(pin, '37.3', '37.2', 'remove-android-leg'), change(pin, '', '37.2', 'remove-android-leg'),
                        change('android-leg:google_apis_ps16k', 'removed', '37.2', 'remove-android-leg'),
-                       change(pin, 'removed', '37.2', 'remove-android-leg', file='.github/workflows/dotnet-build.yml')):
+                       change(pin, 'removed', '37.2', 'remove-android-leg', file='.github/workflows/other.yml')):
             with self.subTest(listed):
                 self.assertIsNone(module.rebuild_change(self.pinned, listed))
 
@@ -373,17 +373,18 @@ class RebuildChangeTests(unittest.TestCase):
                                     ('insert-android-leg', 'android-leg:google_apis:38', '', '38.x')):
             with self.subTest(new=new):
                 self.assertIsNone(module.rebuild_change(self.pinned, change(pin, new, old, kind, inserted_lines=['x'])))
-        for new, old in (('11.0.100.x with Xcode 27.3', '11.0.100 with Xcode 27.2'), ('11.0.100.1 with Xcode 27.x', '11.0.100 with Xcode 27.2'),
-                         ('27.3', '27.2'), ('11.0.100.1 with Xcode 27.3', ''), ('11.0.100.1 with Xcode 27.3', '11.0.100')):
+        good_old, good_new = '11.0.101.1 with Xcode 27.2', '11.0.101.2 with Xcode 27.3'
+        for new, old in (('11.0.101.x with Xcode 27.3', good_old), ('11.0.101.2 with Xcode 27.x', good_old),
+                         ('27.3', '27.2'), (good_new, ''), (good_new, '11.0.101.1')):
             with self.subTest(new=new, old=old):
-                pair = change('env:CommunityToolkitLibrary_WorkloadSet_Version', new, old, 'set-workload-set-and-xcode', 'xcode',
+                pair = change('env:DeviceTests_WorkloadSet_Version', new, old, 'set-workload-set-and-xcode', 'xcode',
                               '.github/workflows/shared.env')
                 self.assertIsNone(module.rebuild_change(self.pinned, pair))
 
     def test_api_level_line_is_read_from_main_not_from_the_pull_request(self) -> None:
         listed = change('android-leg:google_apis:37', '37.1', '37.0')
         listed['line'] = 1
-        self.assertEqual(module.rebuild_change(self.pinned, listed).line, 411)
+        self.assertEqual(module.rebuild_change(self.pinned, listed).line, 75)
 
     def test_none_when_the_old_value_changed_on_main(self) -> None:
         self.assertIsNone(module.rebuild_change(self.pinned, change('android-leg:google_apis_ps16k:37', '37.4', '37.1')))
@@ -394,11 +395,11 @@ class RebuildChangeTests(unittest.TestCase):
     def test_none_when_the_leg_is_gone(self) -> None:
         self.assertIsNone(module.rebuild_change(self.pinned, change('android-leg:google_apis_ps16k:99', '99.1', '99.0')))
 
-    def pair_change(self, key: str = 'CommunityToolkitLibrary_WorkloadSet_Version', new: str = '11.0.100.1 with Xcode 27.3',
-                    old: str = '11.0.100 with Xcode 27.2') -> Dict[str, Any]:
+    def pair_change(self, key: str = 'DeviceTests_WorkloadSet_Version', new: str = '11.0.101.2 with Xcode 27.3',
+                    old: str = '11.0.101.1 with Xcode 27.2') -> Dict[str, Any]:
         return change('env:' + key, new, old, 'set-workload-set-and-xcode', 'xcode', '.github/workflows/shared.env')
 
-    def test_a_pair_follows_the_line_of_its_set_on_main(self) -> None:
+    def test_a_pair_is_carried_on_the_line_of_its_set_on_main(self) -> None:
         # Arrange
         listed = self.pair_change()
         listed['line'] = 1
@@ -407,34 +408,22 @@ class RebuildChangeTests(unittest.TestCase):
         rebuilt = module.rebuild_change(self.pinned, listed)
 
         # Assert
-        self.assertEqual((rebuilt.line, rebuilt.old, rebuilt.new), (22, '11.0.100 with Xcode 27.2', '11.0.100.1 with Xcode 27.3'))
-        self.assertEqual(rebuilt.description, 'Use workload set 11.0.100.1 with Xcode 27.3 for the library build')
-
-    def test_a_pair_of_the_sample_is_carried_while_main_holds_both_old_values(self) -> None:
-        # Arrange
-        listed = self.pair_change('CommunityToolkitSample_WorkloadSet_Version', '11.0.101.2 with Xcode 27.3', '11.0.101.1 with Xcode 27.2')
-
-        # Act
-        rebuilt = module.rebuild_change(self.pinned, listed)
-
-        # Assert
-        self.assertEqual((rebuilt.line, rebuilt.new), (27, '11.0.101.2 with Xcode 27.3'))
+        self.assertEqual((rebuilt.line, rebuilt.old, rebuilt.new), (6, '11.0.101.1 with Xcode 27.2', '11.0.101.2 with Xcode 27.3'))
+        self.assertEqual(rebuilt.description, 'Use workload set 11.0.101.2 with Xcode 27.3')
 
     def test_a_pair_is_dropped_when_main_changed_either_old_value(self) -> None:
-        for old in ('11.0.100.1 with Xcode 27.2', '11.0.100 with Xcode 27.1'):
+        for old in ('11.0.101 with Xcode 27.2', '11.0.101.1 with Xcode 27.1'):
             with self.subTest(old):
                 # Act & Assert
                 self.assertIsNone(module.rebuild_change(self.pinned, self.pair_change(old=old)))
 
-    def test_a_pair_is_dropped_for_a_key_that_is_not_a_workload_set(self) -> None:
-        for key in ('TOOLKIT_NET_VERSION', 'CommunityToolkitLibrary_Xcode_Version'):
-            with self.subTest(key):
-                # Act & Assert
-                self.assertIsNone(module.rebuild_change(self.pinned, self.pair_change(key)))
+    def test_a_pair_is_dropped_for_a_key_that_is_not_the_workload_set(self) -> None:
+        # Act & Assert
+        self.assertIsNone(module.rebuild_change(self.pinned, self.pair_change('DeviceTests_Xcode_Version')))
 
     def test_an_old_set_xcode_version_entry_is_dropped(self) -> None:
         # Arrange
-        old_entry = change('env:CommunityToolkitLibrary_Xcode_Version', '27.3', '27.2', 'set-xcode-version', 'xcode',
+        old_entry = change('env:DeviceTests_Xcode_Version', '27.3', '27.2', 'set-xcode-version', 'xcode',
                            '.github/workflows/shared.env')
 
         # Act & Assert
@@ -443,7 +432,7 @@ class RebuildChangeTests(unittest.TestCase):
     def test_android_leg_insert_goes_after_the_highest_lower_leg(self) -> None:
         listed = change('android-leg:google_apis_ps16k:38', '38.0', '', 'insert-android-leg', inserted_lines=['stale'])
         rebuilt = module.rebuild_change(self.pinned, listed)
-        self.assertEqual((rebuilt.line, rebuilt.old, rebuilt.new), (417, None, '38.0'))
+        self.assertEqual((rebuilt.line, rebuilt.old, rebuilt.new), (81, None, '38.0'))
         self.assertEqual(rebuilt.inserted_lines, ["                    -   api-level: '38.0'",
                                                   '                        target: google_apis_ps16k'])
 
@@ -455,15 +444,14 @@ class RebuildChangeTests(unittest.TestCase):
         self.assertIsNone(module.rebuild_change(self.pinned, change('android-leg:google_apis:38', '38.0', '', 'insert-android-leg')))
 
     def test_the_kinds_that_only_a_change_for_a_person_holds_are_dropped_when_read_from_a_body(self) -> None:
-        lines = ["            -   ios-version: '27.3'"]
-        ios_leg = change('ios-leg:27', '27.3', '', 'insert-ios-leg', 'xcode', inserted_lines=lines)
-        pin = 'apple-label:.github/workflows/dotnet-build.yml:build_library'
-        runner_label = change(pin, 'xcode-28', 'xcode-27', 'replace-runner-label', 'xcode', '.github/workflows/dotnet-build.yml')
-        for listed in (ios_leg, runner_label):
+        unknown_kind = change('other:27', '27.3', '', 'insert-other-entry', 'xcode', inserted_lines=['x'])
+        pin = 'apple-label:.github/workflows/device-tests.yml:device_tests_ios'
+        apple_label = change(pin, 'xcode-28', 'xcode-27', 'replace-runner-label', 'xcode')
+        for listed in (unknown_kind, apple_label):
             with self.subTest(kind=listed['kind']):
                 self.assertIsNone(module.rebuild_change(self.pinned, listed))
 
-    def runner_change(self, pin_job: str = 'device_tests_android', old: str = 'ubuntu-24.04', new: str = 'ubuntu-26.04', **overrides):
+    def runner_change(self, pin_job: str = 'device_tests_android_build', old: str = 'ubuntu-24.04', new: str = 'ubuntu-26.04', **overrides):
         file = '.github/workflows/device-tests.yml'
         listed = change('runner-label:%s:%s' % (file, pin_job), new, old, 'replace-runner-label', 'runner-labels', file)
         listed.update(overrides)
@@ -474,20 +462,20 @@ class RebuildChangeTests(unittest.TestCase):
         pinned = read_with(device_tests='# one line more above\n' + text)
         rebuilt = module.rebuild_change(pinned, self.runner_change('device_tests_android_runtime'))
         self.assertEqual((rebuilt.line, rebuilt.old, rebuilt.new, rebuilt.kind, rebuilt.family),
-                         (379 + 1, 'ubuntu-24.04', 'ubuntu-26.04', 'replace-runner-label', 'runner-labels'))
+                         (44 + 1, 'ubuntu-24.04', 'ubuntu-26.04', 'replace-runner-label', 'runner-labels'))
         self.assertEqual(rebuilt.source, 'carried-forward-from-the-open-pull-request')
         self.assertEqual(rebuilt.description, 'Move the job device_tests_android_runtime from ubuntu-24.04 to ubuntu-26.04')
         self.assertEqual(SafeChange.from_json(rebuilt.to_json()), rebuilt)
 
     def test_an_entry_whose_family_does_not_match_its_kind_is_dropped(self) -> None:
         shared_env = '.github/workflows/shared.env'
-        xcode = change('env:CommunityToolkitLibrary_WorkloadSet_Version', '11.0.100.1 with Xcode 27.3', '11.0.100 with Xcode 27.2',
+        xcode = change('env:DeviceTests_WorkloadSet_Version', '11.0.101.2 with Xcode 27.3', '11.0.101.1 with Xcode 27.2',
                        'set-workload-set-and-xcode', 'xcode', shared_env)
         api_level = change('android-leg:google_apis_ps16k:37', '37.3', '37.2')
         runner = self.runner_change()
         for correct in (xcode, api_level, runner):
             self.assertIsNotNone(module.rebuild_change(self.pinned, correct))
-            for wrong_family in ('xcode', 'android', 'runner-labels', 'older-ios-legs'):
+            for wrong_family in ('xcode', 'android', 'runner-labels', 'another-family'):
                 if wrong_family == correct['family']:
                     continue
                 with self.subTest(kind=correct['kind'], family=wrong_family):
@@ -495,20 +483,19 @@ class RebuildChangeTests(unittest.TestCase):
 
     def test_a_runner_label_move_that_no_longer_applies_is_dropped(self) -> None:
         file = '.github/workflows/device-tests.yml'
-        sign_text = fixture('repo/dotnet-build.yml').decode('utf-8') + '\n    sign:\n        runs-on: windows-2025\n'
-        sign_pin = 'runner-label:.github/workflows/dotnet-build.yml:sign'
+        sign_text = fixture('repo/device-tests.yml').decode('utf-8') + '\n    sign:\n        runs-on: windows-2025\n'
+        sign_pin = 'runner-label:.github/workflows/device-tests.yml:sign'
         main_already_on_ubuntu_26_04 = read_with(device_tests=fixture('repo/device-tests.yml').decode('utf-8').replace(
             'runs-on: ubuntu-24.04', 'runs-on: ubuntu-26.04'))
         cases = {
             'main already has the new label': (main_already_on_ubuntu_26_04, self.runner_change()),
             'old differs from main': (self.pinned, self.runner_change(old='ubuntu-20.04')),
             'the job is gone': (self.pinned, self.runner_change('device_tests_gone')),
-            'a job that is not movable': (read_with(dotnet_build=sign_text),
-                                          change(sign_pin, 'windows-2028', 'windows-2025', 'replace-runner-label', 'runner-labels',
-                                                 '.github/workflows/dotnet-build.yml')),
+            'a job that is not movable': (read_with(device_tests=sign_text),
+                                          change(sign_pin, 'windows-2028', 'windows-2025', 'replace-runner-label', 'runner-labels')),
             'the xcode family': (self.pinned, self.runner_change(family='xcode')),
-            'a pin of another file': (self.pinned, self.runner_change(file='.github/workflows/dotnet-build.yml')),
-            'a malformed pin': (self.pinned, self.runner_change(pin='runner-label:device_tests_android')),
+            'a pin of another file': (self.pinned, self.runner_change(file='.github/workflows/shared.env')),
+            'a malformed pin': (self.pinned, self.runner_change(pin='runner-label:device_tests_android_runtime')),
             'an apple pin': (self.pinned, self.runner_change(pin='apple-label:%s:device_tests_ios' % file)),
             'an equal label': (self.pinned, self.runner_change(new='ubuntu-24.04')),
             'a lower label': (self.pinned, self.runner_change(old='ubuntu-26.04', new='ubuntu-24.04')),

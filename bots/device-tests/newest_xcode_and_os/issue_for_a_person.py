@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Mapping, Optional, Set
 
 from .errors import GitHubApiError
 from .markdown_text import markdown_code
-from .markers import (CLOSED_BY_BOT_MARKER, ISSUE_MARKER, ISSUE_TITLE, LABELS, PULL_REQUEST_JOB_NAME, TOKEN_ENVIRONMENT,
+from .markers import (CLOSED_BY_BOT_MARKER, ISSUE_MARKER, ISSUE_TITLE, PULL_REQUEST_JOB_NAME, TOKEN_ENVIRONMENT,
                       TOKEN_SECRET_NAME, WORKFLOW_FILE, clean_item_key_part, has_marker, item_marker, read_item_keys)
 from .pull_request_text import MAX_BODY
 
@@ -21,7 +21,6 @@ MAX_PUSH_ERROR_LENGTH = 300
 PATCH_NOTICE = 'Too long for the issue: download the `plan` artifact of [run %s](%s)'
 
 JOB_NAMES = {
-    'run-unit-tests': 'Run the unit tests of the scripts',
     'read-latest-versions': 'Read the newest Android, Xcode and runner versions',
     'inspect-macos-runner-image': 'Inspect the macOS runner image',
     'plan-changes': 'Plan the version changes',
@@ -49,13 +48,13 @@ TOKEN_PROBLEMS = {
     'rejected': 'was rejected',
     'missing-scope': 'lacks the `workflow` or `public_repo` scope',
     'no-push-access': 'has no push access',
-    'organization-forbids-classic-tokens': "is a classic token, which CommunityToolkit doesn't accept",
+    'organization-forbids-classic-tokens': "is a classic token, which the organization doesn't accept",
 }
 PATCH_FILE_OF_UNOPENED_BUMP = 'changes.patch'
 # A person's close must never turn the bot off, so these stay listed (and the run red) while the problem lasts.
 KEY_PREFIXES_THAT_TURN_THE_RUN_RED = ('source:', 'failed-', 'token-unusable:')
-# The sample can't reach the newest workload set until the move to the new Xcode label happens, so a close that dismissed
-# it would leave the sample behind silently. It is a reminder, not a failure, so it doesn't turn the run red.
+# CI can't reach the newest workload set until the move to the new Xcode label happens, so a close that dismissed it would
+# leave CI behind silently. It is a reminder, not a failure, so it doesn't turn the run red.
 KEY_PREFIXES_A_CLOSE_NEVER_DISMISSES = KEY_PREFIXES_THAT_TURN_THE_RUN_RED + ('xcode-label:',)
 _UPDATED_BY_LINE = re.compile(r'Updated by \[run [^\]]*\]\([^)]*\) on [^\n]*? UTC\.')
 _FAILURES_SECTION = re.compile(r'\n*### ' + re.escape(SECTION_FAILURES) + r' ###\n.*\Z', re.DOTALL)
@@ -124,7 +123,7 @@ def _unopened_bump_item(plan: Mapping[str, Any], key_prefix: str, title: str, ca
     why = '%s, so these changes didn\'t become a pull request:\n\n%s' % (cause, '\n'.join(rows))
     steps = [
         'Renew the token: a classic personal access token with the scopes `public_repo` and `workflow`. Store it with '
-        '`gh secret set %s -R CommunityToolkit/Maui --env %s`, then run the workflow again '
+        '`gh secret set %s --env %s`, then run the workflow again '
         '(Actions > Nightly newest Xcode and OS > Run workflow).' % (TOKEN_SECRET_NAME,
                                                                                        TOKEN_ENVIRONMENT),
         'Or apply the patch by hand, open a pull request, and have another maintainer approve it.',
@@ -333,8 +332,7 @@ def _issues_path(github: Any) -> str:
 
 
 def _find_candidates(github: Any) -> List[Dict[str, Any]]:
-    entries = github.paginate(_issues_path(github), {
-        'state': 'all', 'labels': LABELS[0], 'creator': 'github-actions[bot]', 'per_page': 100})
+    entries = github.paginate(_issues_path(github), {'state': 'all', 'creator': BOT_LOGIN, 'per_page': 100})
     return [entry for entry in entries
             if 'pull_request' not in entry and has_marker(entry.get('body'), ISSUE_MARKER)]
 
@@ -377,7 +375,7 @@ def sync_issue(github: Any, items: Items, run_url: str, now: datetime) -> Dict[s
     if not open_candidates:
         if current.everything():
             body = render_issue_body(current, run_url, now)
-            _, _, created = github.post(issues_path, {'title': ISSUE_TITLE, 'body': body, 'labels': list(LABELS)})
+            _, _, created = github.post(issues_path, {'title': ISSUE_TITLE, 'body': body})
             result.update(action='created', number=(created or {}).get('number'))
         return result
 

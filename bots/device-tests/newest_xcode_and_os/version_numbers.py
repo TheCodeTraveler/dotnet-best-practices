@@ -14,7 +14,6 @@ _WORKLOAD_SET_VERSION = re.compile(
     r'(\d+)\.(\d+)\.(\d{3})(?:\.\d+)?(?:-(?:preview|rc)\.\d+(?:\.\d+)*)?', re.ASCII)
 GA_WORKLOAD_SET_PATTERN = r'[0-9]+\.[0-9]+\.[0-9]{3}(?:\.[0-9]+)?'
 _WORKLOAD_SET_WITH_XCODE = re.compile(r'(%s) with Xcode ([0-9]+\.[0-9]+)' % GA_WORKLOAD_SET_PATTERN, re.ASCII)
-_CHANNEL = re.compile(r'(\d+)\.(\d+)\.x', re.ASCII)
 _UTC_TIMESTAMP = re.compile(
     r'(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,7}))?(Z|[+-]\d{2}:\d{2})?', re.ASCII)
 
@@ -97,13 +96,6 @@ def format_workload_set_with_xcode(workload_set: str, xcode: str) -> str:
     if parse_workload_set_with_xcode(text) is None:
         raise ValueError('not a GA workload set with an Xcode version: %r' % text)
     return text
-
-
-def channel_of(latest_net_version: str) -> Optional[str]:
-    match = _CHANNEL.fullmatch(latest_net_version) if isinstance(latest_net_version, str) else None
-    if match is None:
-        return None
-    return '%s.%s' % (match.group(1), match.group(2))
 
 
 def workload_set_version(package_version: str) -> str:

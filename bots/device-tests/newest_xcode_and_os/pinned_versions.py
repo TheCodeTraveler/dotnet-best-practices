@@ -1,4 +1,4 @@
-"""Reads the OS and Xcode versions and the workload sets that the three pin files hold, line by line, without a YAML library.
+"""Reads the jobs of device-tests.yml and the versions in it and in shared.env, line by line, without a YAML library.
 
 The reader fails loudly (PinnedVersionsFormatError) instead of guessing: a layout it doesn't understand is a source problem a person
 fixes, never an input for an edit. Line numbers are 1-based everywhere, as in the editor and the validator.
@@ -8,44 +8,33 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass, field
-from typing import Dict, List, Mapping, NamedTuple, Optional, Tuple
+from typing import Dict, List, NamedTuple, Optional, Tuple
 
-from .data_types import AndroidLeg, AppleLabel, EnvValue, IosLeg, LabelOccurrence, PinnedVersions, RunnerLabelOccurrence
+from .data_types import AndroidLeg, AppleLabel, EnvValue, LabelOccurrence, PinnedVersions, RunnerLabelOccurrence
 from .errors import PinnedVersionsFormatError
 from .markers import PIN_FILES
-from .version_numbers import AndroidLevel, channel_of, feature_band, major_minor, parse_android_level, parse_workload_set_band
+from .version_numbers import AndroidLevel, parse_android_level, parse_workload_set_band
 
 SHARED_ENV_FILE = PIN_FILES[0]
 DEVICE_TESTS_FILE = PIN_FILES[1]
-DOTNET_BUILD_FILE = PIN_FILES[2]
 
-ANDROID_RUNTIME_JOB = 'device_tests_android_runtime'
-ANDROID_COVERAGE_JOB = 'device_tests_android'
-IOS_RUNTIME_JOB = 'device_tests_ios_runtime'
-DEVICE_TESTS_APPLE_JOBS = ('device_tests_ios', 'device_tests_ios_app', 'device_tests_maccatalyst')
-DOTNET_BUILD_APPLE_JOBS = ('build_sample', 'build_library')
+ANDROID_JOB = 'device_tests_android_runtime'
+IOS_JOB = 'device_tests_ios'
+MAC_CATALYST_JOB = 'device_tests_maccatalyst'
+WINDOWS_JOB = 'device_tests_windows'
+APPLE_JOBS = (IOS_JOB, MAC_CATALYST_JOB)
+LAYER_JOBS = (ANDROID_JOB,) + APPLE_JOBS + (WINDOWS_JOB,)
 
-# Its check is required and fails when any job it needs fails, so CI judges a runner label move before it merges.
+# Its check is required and fails when any job it needs fails, so CI judges a change to one of those jobs before it merges.
 REQUIRED_DEVICE_TESTS_JOB = 'device_tests'
+REQUIRED_CHECK_NAME = 'Device Tests'  # that job's name, which the ruleset requires
 
 DEFAULT_ANDROID_TARGET = 'google_apis'
 SIXTEEN_KB_TARGET = 'google_apis_ps16k'
 
-
-class BuildPins(NamedTuple):
-    name: str
-    workload_set_key: str
-    xcode_key: str
-
-
-BUILDS = (
-    BuildPins('library', 'CommunityToolkitLibrary_WorkloadSet_Version', 'CommunityToolkitLibrary_Xcode_Version'),
-    BuildPins('sample', 'CommunityToolkitSample_WorkloadSet_Version', 'CommunityToolkitSample_Xcode_Version'),
-)
-LIBRARY_BUILD, SAMPLE_BUILD = BUILDS
-WORKLOAD_SET_KEYS = tuple(build.workload_set_key for build in BUILDS)
-XCODE_VERSION_KEYS = tuple(build.xcode_key for build in BUILDS)
-REQUIRED_ENV_KEYS = ('TOOLKIT_NET_VERSION', 'LATEST_NET_VERSION') + WORKLOAD_SET_KEYS + XCODE_VERSION_KEYS
+WORKLOAD_SET_KEY = 'DeviceTests_WorkloadSet_Version'
+XCODE_VERSION_KEY = 'DeviceTests_Xcode_Version'
+REQUIRED_ENV_KEYS = (WORKLOAD_SET_KEY, XCODE_VERSION_KEY)
 
 _JOBS_HEADER = re.compile(r'^jobs:\s*$')
 _JOB_HEADER = re.compile(r'^    ([A-Za-z0-9_-]+):\s*$')
@@ -55,12 +44,9 @@ _KEY_AND_VALUE = re.compile(r'^\s*([A-Za-z0-9_-]+):[ \t]*(.*?)\s*$')
 _SINGLE_QUOTED = re.compile(r"^'((?:[^']|'')*)'\s*(?:#.*)?$")
 _TRAILING_COMMENT = re.compile(r'\s+#.*$')
 _ANDROID_LEVEL_TEXT = re.compile(r'\d+(?:\.\d+)?', re.ASCII)
-_COVERAGE_LEVEL = re.compile(r'"api-level"\s*:\s*"(\d+(?:\.\d+)?)"', re.ASCII)
 _XCODE_VERSION = re.compile(r'\d+\.\d+', re.ASCII)
 _APPLE_LABEL = re.compile(r'(?:xcode|macos)-\d+', re.ASCII)
 _RUNS_ON_VALUE = re.compile(r'^\s*runs-on:[ \t]*(.+?)\s*$')
-_RUNNER_VALUE = re.compile(r'^\s*(?:-\s+)?runner:[ \t]*(.+?)\s*$')
-_OS_FLOW_LIST = re.compile(r'^\s*(?:-\s+)?os:[ \t]*\[(.*)\]\s*(?:#.*)?$')
 _UBUNTU_LABEL = re.compile(r'ubuntu-(\d+)\.(\d+)', re.ASCII)
 _WINDOWS_LABEL = re.compile(r'windows-(\d{4})', re.ASCII)
 _DEVICE_TESTS_NEEDS = re.compile(r'^        needs:[ \t]*\[([^\]]*)\][ \t]*(?:#.*)?$', re.ASCII)
@@ -114,10 +100,19 @@ class AndroidLegsRead(NamedTuple):
     dash_prefix: str
 
 
-class IosLegsRead(NamedTuple):
-    legs: List[IosLeg]
-    include_line: int
-    dash_prefix: str
+class DeviceTestJobs(NamedTuple):
+    needed: List[str]  # every job that device_tests needs
+    missing: List[str]  # jobs of the layer that the workflow doesn't have
+    not_needed: List[str]  # jobs of the layer that it has and device_tests doesn't need
+
+    def can_update(self, job_id: str) -> bool:
+        return job_id not in self.missing and job_id not in self.not_needed
+
+    def list_apple_jobs_to_update(self) -> List[str]:
+        """Both jobs build with the one Xcode of shared.env, so one that CI can't judge holds that Xcode for both."""
+        if any(job_id in self.not_needed for job_id in APPLE_JOBS):
+            return []
+        return [job_id for job_id in APPLE_JOBS if job_id not in self.missing]
 
 
 def split_into_lines(text: str) -> List[str]:
@@ -278,9 +273,12 @@ def _android_level_of(entry: MatrixEntry, where: str) -> AndroidLevel:
 
 
 def read_android_legs(device_tests_text: str) -> AndroidLegsRead:
-    where = '%s job %s' % (DEVICE_TESTS_FILE, ANDROID_RUNTIME_JOB)
+    """No entries when the bot leaves Android alone: the job is missing or device_tests doesn't need it."""
+    where = '%s job %s' % (DEVICE_TESTS_FILE, ANDROID_JOB)
     lines = split_into_lines(device_tests_text)
-    include_line, dash_prefix, entries = read_matrix_include(lines, find_job_block(lines, ANDROID_RUNTIME_JOB), where)
+    if not read_device_test_jobs(lines).can_update(ANDROID_JOB):
+        return AndroidLegsRead([], 0, '')
+    include_line, dash_prefix, entries = read_matrix_include(lines, find_job_block(lines, ANDROID_JOB), where)
     legs = []
     for entry in entries:
         legs.append(AndroidLeg(level=_android_level_of(entry, where),
@@ -313,86 +311,29 @@ def _reject_duplicate_legs(legs: List[AndroidLeg], where: str) -> None:
             seen_majors[major_key] = leg.api_level_line
 
 
-def read_coverage_levels(device_tests_text: str) -> List[AndroidLevel]:
-    """The levels that job device_tests_android lists in its JSON 'include:' line; they count for collisions and are never edited."""
-    lines = split_into_lines(device_tests_text)
-    first, last = find_job_block(lines, ANDROID_COVERAGE_JOB)
-    for number in range(first, last + 1):
-        line = lines[number - 1]
-        if re.match(r'^\s+include:', line) and not _is_comment(line):
-            levels = [parse_android_level(text) for text in _COVERAGE_LEVEL.findall(line)]
-            if not levels:
-                raise PinnedVersionsFormatError(
-                    '%s line %d: the include line of job %s lists no "api-level":"..." values'
-                    % (DEVICE_TESTS_FILE, number, ANDROID_COVERAGE_JOB))
-            return levels
-    raise PinnedVersionsFormatError(
-        '%s: job %s has no include line' % (DEVICE_TESTS_FILE, ANDROID_COVERAGE_JOB))
+def _read_runs_on_label(lines: List[str], job_id: str) -> Tuple[int, str]:
+    first, last = find_job_block(lines, job_id)
+    numbers = [number for number in range(first, last + 1) if lines[number - 1].startswith('        runs-on:')]
+    if len(numbers) != 1:
+        raise PinnedVersionsFormatError(
+            '%s job %s: expected one runs-on line, found %d' % (DEVICE_TESTS_FILE, job_id, len(numbers)))
+    match = MOVABLE_RUNS_ON_LINE.fullmatch(lines[numbers[0] - 1])
+    if match is None:
+        raise PinnedVersionsFormatError(
+            '%s line %d: runs-on of job %s must be a plain label, without quotes or a comment'
+            % (DEVICE_TESTS_FILE, numbers[0], job_id))
+    return numbers[0], match.group('label')
 
 
-def _read_ios_legs(device_tests_text: str) -> IosLegsRead:
-    where = '%s job %s' % (DEVICE_TESTS_FILE, IOS_RUNTIME_JOB)
-    lines = split_into_lines(device_tests_text)
-    include_line, dash_prefix, entries = read_matrix_include(lines, find_job_block(lines, IOS_RUNTIME_JOB), where)
-    legs = []
-    for entry in entries:
-        for key in ('ios-version', 'runner', 'xcode'):
-            if key not in entry.values:
-                raise PinnedVersionsFormatError('%s line %d: the entry has no %s' % (where, entry.start, key))
-        install_text = entry.values.get('install-runtime', 'false').lower()
-        if install_text not in ('true', 'false'):
-            raise PinnedVersionsFormatError(
-                '%s line %d: install-runtime must be true or false' % (where, entry.value_lines['install-runtime']))
-        legs.append(IosLeg(ios_version=entry.values['ios-version'], runner=entry.values['runner'],
-                           xcode=entry.values['xcode'], install_runtime=install_text == 'true',
-                           entry_start=entry.start, entry_end=entry.end))
-    if not legs:
-        raise PinnedVersionsFormatError('%s: the include list has no entries' % where)
-    return IosLegsRead(legs, include_line, dash_prefix)
-
-
-def _device_tests_apple_labels(lines: List[str]) -> Tuple[List[LabelOccurrence], List[str]]:
-    found = []
-    for job_id in DEVICE_TESTS_APPLE_JOBS:
-        first, last = find_job_block(lines, job_id)
-        matches = []
-        for number in range(first, last + 1):
-            line = lines[number - 1]
-            match = re.match(r'^        runs-on:[ \t]*(\S+?)[ \t]*(?:#.*)?$', line)
-            if match is not None:
-                matches.append((number, match.group(1)))
-        if len(matches) != 1:
-            raise PinnedVersionsFormatError(
-                '%s job %s: expected one runs-on line, found %d' % (DEVICE_TESTS_FILE, job_id, len(matches)))
-        found.append((DEVICE_TESTS_FILE, matches[0][0], job_id, matches[0][1]))
-    return [LabelOccurrence(file, number, job_id) for file, number, job_id, _ in found], [label for *_, label in found]
-
-
-def _dotnet_build_apple_labels(lines: List[str]) -> Tuple[List[LabelOccurrence], List[str]]:
+def _read_apple_label(lines: List[str], apple_jobs: List[str]) -> Optional[AppleLabel]:
+    if not apple_jobs:
+        return None
     occurrences = []
     labels = []
-    for job_id in DOTNET_BUILD_APPLE_JOBS:
-        first, last = find_job_block(lines, job_id)
-        matches = []
-        for number in range(first, last + 1):
-            match = _OS_FLOW_LIST.match(lines[number - 1])
-            if match is not None:
-                tokens = [token.strip().strip('\'"') for token in match.group(1).split(',')]
-                apple = [token for token in tokens if token != '' and not token.startswith('windows-')]
-                matches.append((number, apple))
-        if len(matches) != 1 or len(matches[0][1]) != 1:
-            raise PinnedVersionsFormatError(
-                '%s job %s: expected one os list with one non-Windows label' % (DOTNET_BUILD_FILE, job_id))
-        occurrences.append(LabelOccurrence(DOTNET_BUILD_FILE, matches[0][0], job_id))
-        labels.append(matches[0][1][0])
-    return occurrences, labels
-
-
-def _read_apple_label(device_tests_text: str, dotnet_build_text: str) -> AppleLabel:
-    device_occurrences, device_labels = _device_tests_apple_labels(split_into_lines(device_tests_text))
-    build_occurrences, build_labels = _dotnet_build_apple_labels(split_into_lines(dotnet_build_text))
-    occurrences = device_occurrences + build_occurrences
-    labels = device_labels + build_labels
+    for job_id in apple_jobs:
+        number, label = _read_runs_on_label(lines, job_id)
+        occurrences.append(LabelOccurrence(DEVICE_TESTS_FILE, number, job_id))
+        labels.append(label)
     if len(set(labels)) != 1:
         raise PinnedVersionsFormatError(
             'the Apple jobs must all use one label, found %s' % ', '.join(sorted(set(labels))))
@@ -431,60 +372,70 @@ def read_jobs_that_device_tests_needs(lines: List[str]) -> List[str]:
     return job_ids
 
 
-def _read_runner_labels(texts_by_path: Mapping[str, str]) -> Tuple[Dict[str, List[str]], List[RunnerLabelOccurrence]]:
+def _has_job(lines: List[str], job_id: str) -> bool:
+    """A job that is there but written another way must not pass for a missing one, which the bot silently leaves alone."""
+    header = re.compile(r'^    [\'"]?%s[\'"]?[ \t]*:' % re.escape(job_id))
+    if not any(header.match(line) for line in lines):
+        return False
+    if not any(_JOB_HEADER.match(line) and line.strip() == job_id + ':' for line in lines):
+        raise PinnedVersionsFormatError(
+            '%s: write the header of job %s as "    %s:" with nothing after it' % (DEVICE_TESTS_FILE, job_id, job_id))
+    return True
+
+
+def read_device_test_jobs(lines: List[str]) -> DeviceTestJobs:
+    present = [job_id for job_id in LAYER_JOBS if _has_job(lines, job_id)]
+    needed = read_jobs_that_device_tests_needs(lines)
+    return DeviceTestJobs(needed=needed,
+                          missing=[job_id for job_id in LAYER_JOBS if job_id not in present],
+                          not_needed=[job_id for job_id in present if job_id not in needed])
+
+
+def _read_runner_labels(lines: List[str]) -> Tuple[Dict[str, List[str]], List[RunnerLabelOccurrence]]:
     families: Dict[str, List[str]] = {name: [] for name, _ in _RUNNER_FAMILIES}
     occurrences: List[RunnerLabelOccurrence] = []
+    needed_jobs = read_jobs_that_device_tests_needs(lines)
+    job_id = ''
+    is_in_jobs = False
+    for number, line in enumerate(lines, start=1):
+        if _is_comment(line):
+            continue
+        if _JOBS_HEADER.match(line):
+            is_in_jobs = True
+        elif not _is_blank(line) and _indent_of(line) == 0:
+            is_in_jobs = False
+            job_id = ''
+        job_match = _JOB_HEADER.match(line) if is_in_jobs else None
+        if job_match is not None:
+            job_id = job_match.group(1)
+        elif is_in_jobs and not _is_blank(line) and _indent_of(line) <= 4:
+            # A job header written some other way (comment, quotes, anchor) must not leave its lines credited to the job above.
+            job_id = ''
 
-    for path, text in texts_by_path.items():
-        lines = split_into_lines(text)
-        needed_jobs = read_jobs_that_device_tests_needs(lines) if path == DEVICE_TESTS_FILE else []
-        job_id = ''
-        is_in_jobs = False
-        for number, line in enumerate(lines, start=1):
-            if _is_comment(line):
-                continue
-            if _JOBS_HEADER.match(line):
-                is_in_jobs = True
-            elif not _is_blank(line) and _indent_of(line) == 0:
-                is_in_jobs = False
-                job_id = ''
-            job_match = _JOB_HEADER.match(line) if is_in_jobs else None
-            if job_match is not None:
-                job_id = job_match.group(1)
-            elif is_in_jobs and not _is_blank(line) and _indent_of(line) <= 4:
-                # A job header written some other way (comment, quotes, anchor) must not leave its lines credited to the job above.
-                job_id = ''
-
-            match = _OS_FLOW_LIST.match(line)
-            if match is not None:
-                tokens = match.group(1).split(',')
-            else:
-                match = _RUNS_ON_VALUE.match(line) or _RUNNER_VALUE.match(line)
-                tokens = [_TRAILING_COMMENT.sub('', match.group(1))] if match is not None and '${{' not in match.group(1) else []
+        match = _RUNS_ON_VALUE.match(line)
+        if match is None or '${{' in match.group(1):
+            continue
+        label = _TRAILING_COMMENT.sub('', match.group(1)).strip().strip('\'"')
+        for name, pattern in _RUNNER_FAMILIES:
+            if pattern.fullmatch(label) is not None and label not in families[name]:
+                families[name].append(label)
+        if parse_ubuntu_or_windows_label(label) is not None:
             movable_match = MOVABLE_RUNS_ON_LINE.fullmatch(line)
-            for token in tokens:
-                label = token.strip().strip('\'"')
-                for name, pattern in _RUNNER_FAMILIES:
-                    if pattern.fullmatch(label) is not None and label not in families[name]:
-                        families[name].append(label)
-                if parse_ubuntu_or_windows_label(label) is not None:
-                    is_movable = (path == DEVICE_TESTS_FILE and job_id in needed_jobs and movable_match is not None
-                                  and movable_match.group('label') == label)
-                    occurrences.append(RunnerLabelOccurrence(path, number, job_id, label, is_movable))
+            is_movable = job_id in needed_jobs and movable_match is not None and movable_match.group('label') == label
+            occurrences.append(RunnerLabelOccurrence(DEVICE_TESTS_FILE, number, job_id, label, is_movable))
 
-    movable_per_job: Dict[Tuple[str, str], int] = {}
+    movable_per_job: Dict[str, int] = {}
     for occurrence in occurrences:
         if occurrence.is_movable:
-            key = (occurrence.file, occurrence.job_id)
-            movable_per_job[key] = movable_per_job.get(key, 0) + 1
-            if movable_per_job[key] > 1:
+            movable_per_job[occurrence.job_id] = movable_per_job.get(occurrence.job_id, 0) + 1
+            if movable_per_job[occurrence.job_id] > 1:
                 raise PinnedVersionsFormatError('%s job %s: expected at most one runs-on line, found %d'
-                                                % (occurrence.file, occurrence.job_id, movable_per_job[key]))
+                                                % (occurrence.file, occurrence.job_id, movable_per_job[occurrence.job_id]))
     return families, occurrences
 
 
 def read_movable_runs_on_lines(device_tests_text: str) -> Dict[int, RunnerLabelOccurrence]:
-    _, occurrences = _read_runner_labels({DEVICE_TESTS_FILE: device_tests_text})
+    _, occurrences = _read_runner_labels(split_into_lines(device_tests_text))
     return {occurrence.line: occurrence for occurrence in occurrences if occurrence.is_movable}
 
 
@@ -503,79 +454,37 @@ def _read_shared_env(shared_env_text: str) -> Dict[str, EnvValue]:
     for key in REQUIRED_ENV_KEYS:
         if key not in values:
             raise PinnedVersionsFormatError('%s has no %s' % (SHARED_ENV_FILE, key))
-    for key in XCODE_VERSION_KEYS:
-        if _XCODE_VERSION.fullmatch(values[key].value) is None:
-            raise PinnedVersionsFormatError(
-                '%s line %d: %s must look like 27.2' % (SHARED_ENV_FILE, values[key].line, key))
-    _check_workload_sets(values)
+    if _XCODE_VERSION.fullmatch(values[XCODE_VERSION_KEY].value) is None:
+        raise PinnedVersionsFormatError('%s line %d: %s must look like 27.2'
+                                        % (SHARED_ENV_FILE, values[XCODE_VERSION_KEY].line, XCODE_VERSION_KEY))
+    workload_set = values[WORKLOAD_SET_KEY]
+    try:
+        parse_workload_set_band(workload_set.value)
+    except ValueError:
+        raise PinnedVersionsFormatError(
+            '%s line %d: %s must look like 11.0.101.1 or 12.0.100-preview.1.25555.1, found %r'
+            % (SHARED_ENV_FILE, workload_set.line, WORKLOAD_SET_KEY, workload_set.value)) from None
     return values
 
 
-def _read_dotnet_channel(latest_net_version: str) -> Optional[str]:
-    channel = channel_of(latest_net_version)
-    if channel is not None:
-        return channel
-    try:
-        feature_band(latest_net_version)
-    except ValueError:
-        return None
-    return major_minor(latest_net_version)
-
-
-def _check_workload_sets(values: Dict[str, EnvValue]) -> None:
-    bands: Dict[str, str] = {}
-    for build in BUILDS:
-        entry = values[build.workload_set_key]
-        try:
-            bands[build.name] = parse_workload_set_band(entry.value)
-        except ValueError:
-            raise PinnedVersionsFormatError(
-                '%s line %d: %s must look like 11.0.101.1 or 12.0.100-preview.1.25555.1, found %r'
-                % (SHARED_ENV_FILE, entry.line, build.workload_set_key, entry.value)) from None
-
-    toolkit = values['TOOLKIT_NET_VERSION']
-    library_set = values[LIBRARY_BUILD.workload_set_key]
-    try:
-        toolkit_band = feature_band(toolkit.value)
-    except ValueError:
-        raise PinnedVersionsFormatError(
-            '%s line %d: TOOLKIT_NET_VERSION must look like 11.0.100, found %r' % (SHARED_ENV_FILE, toolkit.line, toolkit.value))
-    library_band = bands[LIBRARY_BUILD.name]
-    if library_band != toolkit_band:
-        raise PinnedVersionsFormatError(
-            '%s line %d: %s %s is in the %s band, but TOOLKIT_NET_VERSION %s (line %d) is in the %s band; the library builds with '
-            'the SDK band of its workload set' % (SHARED_ENV_FILE, library_set.line, LIBRARY_BUILD.workload_set_key,
-                                                  library_set.value, library_band, toolkit.value, toolkit.line, toolkit_band))
-
-    latest = values['LATEST_NET_VERSION']
-    sample_set = values[SAMPLE_BUILD.workload_set_key]
-    channel = _read_dotnet_channel(latest.value)
-    if channel is None:
-        raise PinnedVersionsFormatError(
-            '%s line %d: LATEST_NET_VERSION must look like 11.0.x or 11.0.100, found %r' % (SHARED_ENV_FILE, latest.line, latest.value))
-    sample_channel = major_minor(sample_set.value)
-    if sample_channel != channel:
-        raise PinnedVersionsFormatError(
-            '%s line %d: %s %s is of .NET %s, but LATEST_NET_VERSION %s (line %d) is .NET %s; a new .NET major or minor is a '
-            "person's change to both" % (SHARED_ENV_FILE, sample_set.line, SAMPLE_BUILD.workload_set_key, sample_set.value,
-                                         sample_channel, latest.value, latest.line, channel))
-
-
-def read_pinned_versions_from_texts(device_tests: str, dotnet_build: str, shared_env: str) -> PinnedVersions:
-    runner_labels, label_occurrences = _read_runner_labels({DEVICE_TESTS_FILE: device_tests, DOTNET_BUILD_FILE: dotnet_build})
+def read_pinned_versions_from_texts(device_tests: str, shared_env: str) -> PinnedVersions:
+    lines = split_into_lines(device_tests)
+    jobs = read_device_test_jobs(lines)
+    # The shape of every job the bot may edit is checked, even when there is nothing to move tonight.
+    for job_id in (ANDROID_JOB, WINDOWS_JOB):
+        if jobs.can_update(job_id):
+            _read_runs_on_label(lines, job_id)
+    runner_labels, label_occurrences = _read_runner_labels(lines)
     android_legs, android_include_line, android_dash_prefix = read_android_legs(device_tests)
-    ios_legs, ios_include_line, ios_dash_prefix = _read_ios_legs(device_tests)
     return PinnedVersions(
         shared_env=_read_shared_env(shared_env),
+        missing_jobs=jobs.missing,
+        not_needed_jobs=jobs.not_needed,
         android_legs=android_legs,
-        coverage_levels=read_coverage_levels(device_tests),
-        ios_legs=ios_legs,
-        apple_label=_read_apple_label(device_tests, dotnet_build),
+        apple_label=_read_apple_label(lines, jobs.list_apple_jobs_to_update()),
         runner_labels=runner_labels,
         android_include_line=android_include_line,
-        ios_include_line=ios_include_line,
         android_dash_prefix=android_dash_prefix,
-        ios_dash_prefix=ios_dash_prefix,
         ubuntu_and_windows_label_occurrences=label_occurrences,
     )
 
@@ -588,5 +497,4 @@ def _read_file(repo_root: str, relative_path: str) -> str:
 def read_pinned_versions(repo_root: str) -> PinnedVersions:
     return read_pinned_versions_from_texts(
         device_tests=_read_file(repo_root, DEVICE_TESTS_FILE),
-        dotnet_build=_read_file(repo_root, DOTNET_BUILD_FILE),
         shared_env=_read_file(repo_root, SHARED_ENV_FILE))

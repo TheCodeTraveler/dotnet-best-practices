@@ -6,7 +6,7 @@ import unittest
 
 from newest_xcode_and_os.change_validator import validate_changes
 from newest_xcode_and_os.data_types import (
-    IosLeg, PinnedVersions, RunnerImageRow, RunnerLabelOccurrence, SafeChange, ThingToCheck)
+    AppleLabel, PinnedVersions, RunnerImageRow, RunnerLabelOccurrence, SafeChange, ThingToCheck)
 from newest_xcode_and_os.downloads import Downloader
 from newest_xcode_and_os.errors import (
     DownloadError, NotFoundError, RunnerImagesReadmeError, UnreadableSourceError)
@@ -21,14 +21,10 @@ from newest_xcode_and_os.runner_labels import (
 from .helpers import FakeDownloader, fixture
 
 TODAY_README = fixture('runners/README-0e63d4f9d.md').decode('utf-8')
-README_BEHIND_ISSUE_3457 = fixture('runners/README-c61a86321.md').decode('utf-8')
+LATER_README = fixture('runners/README-c61a86321.md').decode('utf-8')
 DEVICE_TESTS = PIN_FILES[1]
-DOTNET_BUILD = PIN_FILES[2]
-UBUNTU_JOBS = ('device_tests_android', 'device_tests_android_app', 'device_tests_android_runtime')
-
-
-def ios_leg(runner: str) -> IosLeg:
-    return IosLeg(ios_version='26.5', runner=runner, xcode='26.5', install_runtime=False, entry_start=1, entry_end=2)
+UBUNTU_JOBS = ('device_tests_android_runtime', 'device_tests_android_build')
+SIGN_JOB = '\n    sign:\n        runs-on: %s\n'
 
 
 def repo_texts():
@@ -36,7 +32,7 @@ def repo_texts():
 
 
 def pinned_from_texts(texts) -> PinnedVersions:
-    return read_pinned_versions_from_texts(texts[DEVICE_TESTS], texts[DOTNET_BUILD], texts[PIN_FILES[0]])
+    return read_pinned_versions_from_texts(texts[DEVICE_TESTS], texts[PIN_FILES[0]])
 
 
 def pinned_versions(**runner_labels) -> PinnedVersions:
@@ -166,8 +162,7 @@ class PlanRunnerLabelMovesTests(unittest.TestCase):
     def assert_moves_and_asks_nobody(self, markdown: str) -> None:
         plan = plan_runner_label_changes(pinned_versions(), readme_rows(markdown))
         self.assertEqual(plan.family, 'runner-labels')
-        self.assertEqual(moves_of(plan), [(73, 'ubuntu-24.04', 'ubuntu-26.04'), (264, 'ubuntu-24.04', 'ubuntu-26.04'),
-                                          (379, 'ubuntu-24.04', 'ubuntu-26.04')])
+        self.assertEqual(moves_of(plan), [(44, 'ubuntu-24.04', 'ubuntu-26.04'), (197, 'ubuntu-24.04', 'ubuntu-26.04')])
         for change, job in zip(plan.safe_changes, UBUNTU_JOBS):
             self.assertEqual((change.family, change.kind, change.file, change.source, change.inserted_lines),
                              ('runner-labels', 'replace-runner-label', DEVICE_TESTS, 'runner-images-readme', []))
@@ -176,17 +171,17 @@ class PlanRunnerLabelMovesTests(unittest.TestCase):
         self.assertEqual(plan.things_to_check, [])
         self.assertEqual(plan.notes, [])
 
-    def test_today_moves_the_three_android_jobs_and_asks_nobody(self):
+    def test_today_moves_both_ubuntu_jobs_and_asks_nobody(self):
         self.assert_moves_and_asks_nobody(TODAY_README)
 
-    def test_the_readme_behind_issue_3457_gives_the_same_moves(self):
-        self.assert_moves_and_asks_nobody(README_BEHIND_ISSUE_3457)
+    def test_a_later_readme_gives_the_same_moves(self):
+        self.assert_moves_and_asks_nobody(LATER_README)
 
     def test_a_ga_windows_server_2028_moves_the_windows_job_and_the_ubuntu_jobs_move_as_before(self):
         rows = self.rows + [row('Windows Server 2028', ['windows-2028'])]
         plan = plan_runner_label_changes(pinned_versions(), rows)
-        self.assertIn((1054, 'windows-2025', 'windows-2028'), moves_of(plan))
-        self.assertEqual(len(plan.safe_changes), 4)
+        self.assertIn((351, 'windows-2025', 'windows-2028'), moves_of(plan))
+        self.assertEqual(len(plan.safe_changes), 3)
         self.assertEqual(plan.things_to_check, [])
 
     def test_a_readme_without_a_windows_row_and_a_workflow_without_windows_labels_plans_without_error(self):
@@ -195,7 +190,7 @@ class PlanRunnerLabelMovesTests(unittest.TestCase):
             if not occurrence.label.startswith('windows-')])
         rows = [image_row for image_row in self.rows if not any(label.startswith('windows-') for label in image_row.labels)]
         plan = plan_runner_label_changes(pinned, rows)
-        self.assertEqual(len(plan.safe_changes), 3)
+        self.assertEqual(len(plan.safe_changes), 2)
         self.assertFalse(any('windows' in note for note in plan.notes), plan.notes)
 
     def test_a_beta_label_between_the_pinned_one_and_the_ga_target_gets_no_note(self):
@@ -211,7 +206,7 @@ class PlanRunnerLabelMovesTests(unittest.TestCase):
 
     def test_an_unmovable_use_that_is_already_on_the_target_gets_no_unmoved_note(self):
         texts = repo_texts()
-        texts[DOTNET_BUILD] += '\n    sign:\n        runs-on: ubuntu-26.04\n'
+        texts[DEVICE_TESTS] += SIGN_JOB % 'ubuntu-26.04'
         plan = plan_runner_label_changes(pinned_from_texts(texts), self.rows)
         self.assertFalse(any("doesn't move" in note for note in plan.notes), plan.notes)
 
@@ -239,7 +234,7 @@ class PlanRunnerLabelMovesTests(unittest.TestCase):
     def test_a_ga_label_below_a_beta_one_moves_and_the_beta_one_is_noted(self):
         rows = self.rows + [row('Ubuntu 28.04', ['ubuntu-28.04'], ['beta'])]
         plan = plan_runner_label_changes(pinned_versions(), rows)
-        self.assertEqual(len(plan.safe_changes), 3)
+        self.assertEqual(len(plan.safe_changes), 2)
         self.assertEqual(len(plan.notes), 1)
 
     def test_a_label_is_never_moved_down_or_sideways(self):
@@ -283,20 +278,20 @@ class PlanRunnerLabelMovesTests(unittest.TestCase):
         texts[DEVICE_TESTS] = texts[DEVICE_TESTS].replace('runs-on: ubuntu-24.04', 'runs-on: ubuntu-22.04', 1)
         plan = plan_runner_label_changes(pinned_from_texts(texts), self.rows)
         self.assertEqual([(change.old, change.new) for change in plan.safe_changes],
-                         [('ubuntu-22.04', 'ubuntu-26.04')] + [('ubuntu-24.04', 'ubuntu-26.04')] * 2)
+                         [('ubuntu-22.04', 'ubuntu-26.04')] + [('ubuntu-24.04', 'ubuntu-26.04')])
 
     def test_an_unmovable_use_gets_no_change_and_one_note_that_names_it(self):
         pinned = self.pinned_with_unmovable_sign()
         rows = self.rows + [row('Windows Server 2028', ['windows-2028'])]
         plan = plan_runner_label_changes(pinned, rows)
-        self.assertEqual(len([change for change in plan.safe_changes if change.file == DOTNET_BUILD]), 0)
+        self.assertNotIn('sign', [change.pin.rsplit(':', 1)[1] for change in plan.safe_changes])
         self.assertEqual(plan.notes, [
-            "The bot doesn't move `sign` on `windows-2025` (`dotnet-build.yml`) to `windows-2028`: it moves only the runs-on "
+            "The bot doesn't move `sign` on `windows-2025` (`device-tests.yml`) to `windows-2028`: it moves only the runs-on "
             'line of a job that `device_tests` needs, which the required Device Tests check runs.'])
 
     def pinned_with_unmovable_sign(self) -> PinnedVersions:
         texts = repo_texts()
-        texts[DOTNET_BUILD] += '\n    sign:\n        runs-on: windows-2025\n'
+        texts[DEVICE_TESTS] += SIGN_JOB % 'windows-2025'
         return pinned_from_texts(texts)
 
     def test_arabic_indic_digits_are_not_version_numbers(self):
@@ -329,7 +324,7 @@ class RunnerLabelItemTests(unittest.TestCase):
     def test_a_deprecated_label_with_a_ga_target_says_the_move_is_not_in_tonights_pull_request(self):
         plan = plan_runner_label_changes(pinned_versions(), self.deprecated_ubuntu_24_rows())
         self.assertEqual(self.texts_of(plan)['runner-label-deprecated:ubuntu-24.04'],
-                         'The runner images README marks `ubuntu-24.04` (`Ubuntu 24.04`) as deprecated, and the workflows use it. '
+                         'The runner images README marks `ubuntu-24.04` (`Ubuntu 24.04`) as deprecated, and the workflow uses it. '
                          "The bot isn't moving the jobs to `ubuntu-26.04` tonight: a person closed the bump pull request that held the move "
                          "(run the workflow with `reopen-rejected` to bring it back), or another item here holds it back.")
 
@@ -340,16 +335,16 @@ class RunnerLabelItemTests(unittest.TestCase):
 
     def test_a_deprecated_label_that_an_unmovable_job_also_uses_names_it(self):
         texts = repo_texts()
-        texts[DOTNET_BUILD] += '\n    sign:\n        runs-on: windows-2025\n'
+        texts[DEVICE_TESTS] += SIGN_JOB % 'windows-2025'
         rows = [row('Windows Server 2025', ['windows-2025'], ['deprecated']) if 'windows-2025' in image_row.labels else image_row
                 for image_row in self.rows] + [row('Windows Server 2028', ['windows-2028'])]
         text = self.texts_of(plan_runner_label_changes(pinned_from_texts(texts), rows))['runner-label-deprecated:windows-2025']
-        self.assertIn('move `sign` on `windows-2025` (`dotnet-build.yml`) yourself.', text)
+        self.assertIn('move `sign` on `windows-2025` (`device-tests.yml`) yourself.', text)
 
     def test_a_missing_label_with_a_ga_target_carries_the_same_reason(self):
         rows = [image_row for image_row in self.rows if 'ubuntu-24.04' not in image_row.labels]
         text = self.texts_of(plan_runner_label_changes(pinned_versions(), rows))['runner-label-missing:ubuntu-24.04']
-        self.assertTrue(text.startswith('The runner images README no longer lists `ubuntu-24.04`, which the workflows use.'))
+        self.assertTrue(text.startswith('The runner images README no longer lists `ubuntu-24.04`, which the workflow uses.'))
         self.assertTrue(text.endswith('or another item here holds it back.'))
 
     def test_the_filter_drops_both_keys_when_every_use_moved(self):
@@ -363,12 +358,12 @@ class RunnerLabelItemTests(unittest.TestCase):
     def test_the_filter_keeps_an_item_when_one_use_did_not_move(self):
         pinned = pinned_versions()
         plan = plan_runner_label_changes(pinned, self.deprecated_ubuntu_24_rows())
-        kept = drop_items_that_the_planned_moves_fix(plan.things_to_check, plan.safe_changes[:2], pinned)
+        kept = drop_items_that_the_planned_moves_fix(plan.things_to_check, plan.safe_changes[:1], pinned)
         self.assertEqual([thing.key for thing in kept], ['runner-label-deprecated:ubuntu-24.04'])
 
     def test_the_filter_keeps_an_item_when_a_use_is_unmovable(self):
         texts = repo_texts()
-        texts[DOTNET_BUILD] += '\n    sign:\n        runs-on: ubuntu-24.04\n'
+        texts[DEVICE_TESTS] += SIGN_JOB % 'ubuntu-24.04'
         pinned = pinned_from_texts(texts)
         plan = plan_runner_label_changes(pinned, self.deprecated_ubuntu_24_rows())
         kept = drop_items_that_the_planned_moves_fix(plan.things_to_check, plan.safe_changes, pinned)
@@ -376,8 +371,8 @@ class RunnerLabelItemTests(unittest.TestCase):
 
     def test_the_filter_ignores_an_xcode_family_change_with_an_apple_label_pin(self):
         pinned = pinned_versions()
-        apple_change = SafeChange('xcode', 'replace-runner-label', DEVICE_TESTS, 73, 'ubuntu-24.04', 'ubuntu-26.04', [],
-                                  'apple-label:%s:device_tests_android' % DEVICE_TESTS, '', 'x')
+        apple_change = SafeChange('xcode', 'replace-runner-label', DEVICE_TESTS, 44, 'ubuntu-24.04', 'ubuntu-26.04', [],
+                                  'apple-label:%s:device_tests_android_runtime' % DEVICE_TESTS, '', 'x')
         thing = ThingToCheck('runner-label-deprecated:ubuntu-24.04', 'x')
         self.assertEqual(drop_items_that_the_planned_moves_fix([thing], [apple_change], pinned), [thing])
 
@@ -412,24 +407,24 @@ class PlanRunnerLabelOtherLabelsTests(unittest.TestCase):
 
     def test_a_pinned_label_removed_from_the_readme(self):
         rows = [image_row for image_row in self.rows if 'macos-15' not in image_row.labels]
-        plan = plan_runner_label_changes(pinned_versions(), rows)
+        plan = plan_runner_label_changes(pinned_versions(macos=['macos-15']), rows)
         self.assertIn('runner-label-missing:macos-15', keys_of(plan))
-        self.assertEqual(plan.things_to_check[-1].text, 'The runner images README no longer lists `macos-15`, which the workflows use.')
+        self.assertEqual(plan.things_to_check[-1].text, 'The runner images README no longer lists `macos-15`, which the workflow uses.')
 
     def test_a_deprecated_badge_on_a_pinned_label(self):
         rows = [row('macOS 15 Arm64', ['macos-15'], ['deprecated']) if 'macos-15' in image_row.labels else image_row for image_row in self.rows]
-        plan = plan_runner_label_changes(pinned_versions(), rows)
+        plan = plan_runner_label_changes(pinned_versions(macos=['macos-15']), rows)
         self.assertIn('runner-label-deprecated:macos-15', keys_of(plan))
         self.assertNotIn('runner-label-missing:macos-15', keys_of(plan))
         self.assertEqual(plan.things_to_check[0].text,
-                         'The runner images README marks `macos-15` (`macOS 15 Arm64`) as deprecated, and the workflows use it.')
+                         'The runner images README marks `macos-15` (`macOS 15 Arm64`) as deprecated, and the workflow uses it.')
 
     def test_a_deprecated_label_nobody_uses_is_not_reported(self):
         self.assertNotIn('runner-label-deprecated:macos-14', keys_of(plan_runner_label_changes(pinned_versions(), self.rows)))
 
     def test_a_newer_macos_is_a_note_only(self):
         rows = self.rows + [row('macOS 27 Arm64', ['macos-27'])]
-        plan = plan_runner_label_changes(pinned_versions(), rows)
+        plan = plan_runner_label_changes(pinned_versions(macos=['macos-26']), rows)
         self.assertEqual(keys_of(plan), [])
         self.assertEqual(len(plan.notes), 1)
         self.assertIn('macos-27', plan.notes[0])
@@ -448,7 +443,7 @@ class PlanRunnerLabelOtherLabelsTests(unittest.TestCase):
         rows = [row(hostile_name, ['macos-15'], ['deprecated']) if 'macos-15' in image_row.labels else image_row for image_row in self.rows]
         rows.append(row('Windows', ['windows-2028'], [hostile_badge]))
         rows.append(row('Ubuntu @everyone <script>y</script>', ['ubuntu-28.04'], arch='arm64 @octocat'))
-        plan = plan_runner_label_changes(pinned_versions(), rows)
+        plan = plan_runner_label_changes(pinned_versions(macos=['macos-15']), rows)
         deprecated = [item.text for item in plan.things_to_check if item.key == 'runner-label-deprecated:macos-15'][0]
         for text in [deprecated] + plan.notes:
             outside_code_spans = re.sub(r'`[^`]*`', '', text)
@@ -460,9 +455,9 @@ class PlanRunnerLabelOtherLabelsTests(unittest.TestCase):
 
 class RunnerLabelPinTests(unittest.TestCase):
     def test_a_pin_round_trips(self):
-        pin = make_runner_label_pin(DEVICE_TESTS, 'device_tests_android')
-        self.assertEqual(pin, 'runner-label:%s:device_tests_android' % DEVICE_TESTS)
-        self.assertEqual(parse_runner_label_pin(pin), (DEVICE_TESTS, 'device_tests_android'))
+        pin = make_runner_label_pin(DEVICE_TESTS, 'device_tests_android_runtime')
+        self.assertEqual(pin, 'runner-label:%s:device_tests_android_runtime' % DEVICE_TESTS)
+        self.assertEqual(parse_runner_label_pin(pin), (DEVICE_TESTS, 'device_tests_android_runtime'))
 
     def test_other_pins_do_not_parse(self):
         for pin in ('apple-label:%s:device_tests_ios' % DEVICE_TESTS, 'runner-label:.github/workflows/other.yml:job',
@@ -475,7 +470,7 @@ class RunnerLabelPinTests(unittest.TestCase):
                          'Move the job job_a from ubuntu-24.04 to ubuntu-26.04')
 
     def test_a_move_is_built_from_the_occurrence(self):
-        occurrence = RunnerLabelOccurrence(DEVICE_TESTS, 73, 'device_tests_android', 'ubuntu-24.04', True)
+        occurrence = RunnerLabelOccurrence(DEVICE_TESTS, 73, 'device_tests_android_runtime', 'ubuntu-24.04', True)
         change = build_runner_label_move(occurrence, 'ubuntu-26.04')
         self.assertEqual((change.line, change.old, change.new, change.kind), (73, 'ubuntu-24.04', 'ubuntu-26.04', 'replace-runner-label'))
 
@@ -490,31 +485,31 @@ class LabelsToInspectTests(unittest.TestCase):
     def setUp(self):
         self.rows = parse_runner_images_readme(TODAY_README)
 
+    def pinned_on(self, label):
+        return dataclasses.replace(pinned_versions(), apple_label=None if label is None else AppleLabel(label, []))
+
     def test_today(self):
-        self.assertEqual(macos_labels_to_inspect(pinned_versions(), self.rows, [27]), ['xcode-27', 'macos-26', 'macos-15'])
+        self.assertEqual(macos_labels_to_inspect(pinned_versions(), self.rows, [27]), ['xcode-27'])
 
     def test_a_required_major_28_is_added_when_the_readme_lists_it(self):
         rows = self.rows + [row('Xcode 28', ['xcode-28'])]
-        self.assertEqual(macos_labels_to_inspect(pinned_versions(), rows, [27, 28]),
-                         ['xcode-27', 'macos-26', 'macos-15', 'xcode-28'])
+        self.assertEqual(macos_labels_to_inspect(pinned_versions(), rows, [27, 28]), ['xcode-27', 'xcode-28'])
 
     def test_a_required_major_28_is_left_out_when_the_readme_has_no_row(self):
-        self.assertEqual(macos_labels_to_inspect(pinned_versions(), self.rows, [28]),
-                         ['xcode-27', 'macos-26', 'macos-15'])
+        self.assertEqual(macos_labels_to_inspect(pinned_versions(), self.rows, [28]), ['xcode-27'])
 
     def test_a_label_the_readme_dropped_is_left_out(self):
-        rows = [image_row for image_row in self.rows if 'macos-15' not in image_row.labels]
-        self.assertEqual(macos_labels_to_inspect(pinned_versions(), rows, [27]), ['xcode-27', 'macos-26'])
+        rows = [image_row for image_row in self.rows if 'xcode-27' not in image_row.labels]
+        self.assertEqual(macos_labels_to_inspect(pinned_versions(), rows, [27]), [])
 
-    def test_when_the_readme_failed_only_the_repos_own_labels_are_listed(self):
-        self.assertEqual(macos_labels_to_inspect(pinned_versions(), None, [27, 28]), ['xcode-27', 'macos-26', 'macos-15'])
+    def test_when_the_readme_failed_only_the_repos_own_label_is_listed(self):
+        self.assertEqual(macos_labels_to_inspect(pinned_versions(), None, [27, 28]), ['xcode-27'])
 
-    def test_labels_that_are_not_xcode_or_macos_are_filtered_out(self):
-        pinned = pinned_versions()
-        pinned.ios_legs.append(ios_leg('macos-latest'))
-        pinned.ios_legs.append(ios_leg('macos-26-xlarge'))
-        pinned.ios_legs.append(ios_leg('ubuntu-24.04'))
-        self.assertEqual(macos_labels_to_inspect(pinned, None, []), ['xcode-27', 'macos-26', 'macos-15'])
+    def test_a_label_that_is_not_xcode_or_macos_is_filtered_out(self):
+        self.assertEqual(macos_labels_to_inspect(self.pinned_on('macos-latest'), None, []), [])
+
+    def test_without_an_apple_job_to_update_there_is_no_mac_to_look_at(self):
+        self.assertEqual(macos_labels_to_inspect(self.pinned_on(None), self.rows, [27]), [])
 
 
 class RolloutStateTests(unittest.TestCase):

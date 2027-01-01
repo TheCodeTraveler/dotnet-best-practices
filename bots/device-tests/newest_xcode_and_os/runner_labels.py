@@ -13,7 +13,7 @@ from .data_types import (FamilyPlan, PinnedVersions, RolloutState, RunnerImageRo
 from .errors import NotFoundError, RunnerImagesReadmeError, UnreadableSourceError
 from .markdown_text import markdown_code
 from .markers import PIN_FILES, read_file_name
-from .pinned_versions import JOB_ID, parse_ubuntu_or_windows_label
+from .pinned_versions import JOB_ID, REQUIRED_CHECK_NAME, parse_ubuntu_or_windows_label
 
 README_URL = 'https://raw.githubusercontent.com/actions/runner-images/main/README.md'
 ROLLOUT_STATE_URL = ('https://gist.githubusercontent.com/hosted-runners-images-bot/'
@@ -39,7 +39,7 @@ DUPLICATE_UBUNTU_OR_WINDOWS_LABEL_NOTE = ("The runner images README lists %s twi
                                           'listed once.')
 DUPLICATE_OTHER_LABEL_NOTE = 'The runner images README lists %s twice; the bot used the first row.'
 UNMOVED_PLACES_NOTE = ("The bot doesn't move %s to %s: it moves only the runs-on line of a job that `device_tests` needs, "
-                       'which the required Device Tests check runs.')
+                       'which the required ' + REQUIRED_CHECK_NAME + ' check runs.')
 NOT_GA_YET_NOTE = "The runner images README lists %s (%s), so the bot doesn't move the %s jobs to it: it moves only to GA labels."
 ARM_IMAGE_NOTE = "The runner images README lists %s on an %s image, so the bot doesn't move the x64 %s jobs to it."
 NO_TARGET_REASON = ' The README lists no newer GA %s label that the bot can move to yet; the bot moves the jobs once it does.'
@@ -161,8 +161,9 @@ def read_runner_images(downloader: Any, labels: Iterable[str]) -> Dict[str, Any]
 def macos_labels_to_inspect(pinned: PinnedVersions, rows: Optional[List[RunnerImageRow]],
                             required_xcode_majors: Iterable[int]) -> List[str]:
     """rows is None when the README couldn't be read; only the repo's own labels are listed then."""
+    if pinned.apple_label is None:
+        return []
     candidates = [pinned.apple_label.label]
-    candidates.extend(leg.runner for leg in pinned.ios_legs)
     if rows is not None:
         for major in sorted(set(required_xcode_majors)):
             candidates.append('xcode-%d' % major)
@@ -343,20 +344,19 @@ def plan_runner_label_changes(pinned: PinnedVersions, rows: List[RunnerImageRow]
         if row is None:
             plan.things_to_check.append(ThingToCheck(
                 key='runner-label-missing:%s' % label,
-                text='The runner images README no longer lists %s, which the workflows use.' % markdown_code(label) + reason))
+                text='The runner images README no longer lists %s, which the workflow uses.' % markdown_code(label) + reason))
         elif 'deprecated' in row.badges:
             plan.things_to_check.append(ThingToCheck(
                 key='runner-label-deprecated:%s' % label,
-                text='The runner images README marks %s (%s) as deprecated, and the workflows use it.'
+                text='The runner images README marks %s (%s) as deprecated, and the workflow uses it.'
                      % (markdown_code(label), markdown_code(row.name)) + reason))
     pinned_macos = pinned.runner_labels.get('macos', [])
     for _, label in _readme_labels_above_every_pinned(rows, pinned_macos, _MACOS_LABEL):
-        plan.notes.append('The runner images README lists `%s`, newer than the macos labels the workflows use (%s). '
-                          'Those labels exist for older iOS runtimes, so nothing needs to change.'
+        plan.notes.append('The runner images README lists `%s`, newer than the macos labels the workflow uses (%s).'
                           % (label, ', '.join(pinned_macos)))
     pinned_xcode = pinned.runner_labels.get('xcode', [])
     for _, label in _readme_labels_above_every_pinned(rows, pinned_xcode, _XCODE_LABEL):
-        plan.notes.append('The runner images README lists `%s`, newer than the xcode labels the workflows use (%s). '
+        plan.notes.append('The runner images README lists `%s`, newer than the xcode labels the workflow uses (%s). '
                           'A person moves the Apple jobs to it; the bot prepares that change when a workload set needs '
                           'its Xcode.' % (label, ', '.join(pinned_xcode)))
     return plan

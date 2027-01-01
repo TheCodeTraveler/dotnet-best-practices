@@ -2,19 +2,19 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, List, Optional
 
 from . import markers, runner_labels
 from .android_levels import SIXTEEN_KB_TARGET, SYSTEM_IMAGES_URL
 from .markdown_text import markdown_code
-from .pinned_versions import LIBRARY_BUILD, SAMPLE_BUILD
+from .pinned_versions import WORKLOAD_SET_KEY
 from .version_numbers import parse_workload_set_with_xcode
 
 MAX_BODY = 60000
 MAX_TITLE = 120
-TITLE_START = 'Update CI to the latest operating systems and workload sets'
+TITLE_START = 'Update CI to the latest Xcode and OS versions'
 OPERATING_SYSTEMS_TITLE_START = 'Update CI to the latest operating systems'
-WORKLOAD_SETS_TITLE_START = 'Update CI to the latest workload sets'
+WORKLOAD_SET_TITLE_START = 'Update CI to the latest workload set'
 _CUT_NOTE = '\n\n_The rest of this text was cut to fit GitHub\'s size limit; the run summary has all of it._\n'
 _BACKTICK_RUN = re.compile(r'`+')
 
@@ -28,17 +28,13 @@ def _android_pin_parts(pin: str) -> Optional[List[str]]:
 
 def describe_pin(change: Any) -> str:
     pin = change.pin
-    if pin == 'env:' + SAMPLE_BUILD.workload_set_key:
-        return 'Sample workload set and Xcode'
-    if pin == 'env:' + LIBRARY_BUILD.workload_set_key:
-        return 'Library workload set and Xcode'
+    if pin == 'env:' + WORKLOAD_SET_KEY:
+        return 'Workload set and Xcode'
     android = _android_pin_parts(pin)
     if android is not None:
         target, major = android
         leg = {'google_apis': '4 KB leg', SIXTEEN_KB_TARGET: '16 KB leg'}.get(target, 'default image leg')
         return 'Android API %s, %s' % (major, leg)
-    if pin.startswith('ios-leg:'):
-        return 'iOS %s leg' % pin.split(':', 1)[1]
     if pin.startswith('apple-label:'):
         return 'Apple job %s' % pin.rsplit(':', 1)[-1]
     runner_label_place = runner_labels.parse_runner_label_pin(pin)
@@ -47,46 +43,17 @@ def describe_pin(change: Any) -> str:
     return pin
 
 
-def _title_part(change: Any) -> str:
+def _title_part(change: Any, is_the_only_kind: bool) -> str:
+    if change.kind == 'set-workload-set-and-xcode':
+        pair = parse_workload_set_with_xcode(change.new)
+        return ('%s with Xcode %s' if is_the_only_kind else 'workload set %s with Xcode %s') % pair
     if change.kind == 'remove-android-leg':
         return 'remove the 16 KB Android API %s leg' % change.old
     if change.kind in ('replace-api-level', 'insert-android-leg'):
         android = _android_pin_parts(change.pin)
         page_size = ' (16 KB)' if android is not None and android[0] == SIXTEEN_KB_TARGET else ''
         return 'Android API %s%s' % (change.new, page_size)
-    if change.kind == 'insert-ios-leg':
-        return 'iOS %s leg' % change.new
     return '%s runners' % change.new
-
-
-def render_pair_title_parts(pair_changes: List[Any], may_share_xcode: bool) -> List[str]:
-    """The sample comes first because most of CI runs it; the one shared part names the library first and keeps both builds inside the 120-character title."""
-    pair_of_build: Dict[str, Tuple[str, str]] = {}
-    for change in pair_changes:
-        build = SAMPLE_BUILD if change.pin == 'env:' + SAMPLE_BUILD.workload_set_key else LIBRARY_BUILD
-        pair = parse_workload_set_with_xcode(change.new)
-        if pair is not None:
-            pair_of_build.setdefault(build.name, pair)
-    library_pair = pair_of_build.get(LIBRARY_BUILD.name)
-    sample_pair = pair_of_build.get(SAMPLE_BUILD.name)
-    if may_share_xcode and library_pair is not None and sample_pair is not None and library_pair[1] == sample_pair[1]:
-        return ['%s %s and %s %s with Xcode %s' % (LIBRARY_BUILD.name, library_pair[0], SAMPLE_BUILD.name, sample_pair[0], sample_pair[1])]
-    return ['%s %s with Xcode %s' % (name, pair[0], pair[1])
-            for name, pair in ((SAMPLE_BUILD.name, sample_pair), (LIBRARY_BUILD.name, library_pair)) if pair is not None]
-
-
-def _render_title_parts(plan: Any, may_share_xcode: bool) -> List[str]:
-    parts: List[str] = []
-    pair_changes = [change for change in plan.safe_changes if change.kind == 'set-workload-set-and-xcode']
-    for change in plan.safe_changes:
-        if change.kind == 'set-workload-set-and-xcode':
-            if change is pair_changes[0]:
-                parts.extend(render_pair_title_parts(pair_changes, may_share_xcode))
-            continue
-        part = _title_part(change)
-        if part not in parts:
-            parts.append(part)
-    return parts
 
 
 def _choose_title_start(plan: Any) -> str:
@@ -94,23 +61,18 @@ def _choose_title_start(plan: Any) -> str:
     has_workload_sets = any(change.kind == 'set-workload-set-and-xcode' for change in plan.safe_changes)
     has_operating_systems = any(change.kind != 'set-workload-set-and-xcode' for change in plan.safe_changes)
     if has_workload_sets and not has_operating_systems:
-        return WORKLOAD_SETS_TITLE_START
+        return WORKLOAD_SET_TITLE_START
     if has_operating_systems and not has_workload_sets:
         return OPERATING_SYSTEMS_TITLE_START
     return TITLE_START
 
 
 def render_title(plan: Any) -> str:
-    parts = _render_title_parts(plan, may_share_xcode=True)
-    if not parts:
+    if not plan.safe_changes:
         return TITLE_START
     title_start = _choose_title_start(plan)
-    title = _fit_title(title_start, parts)
-    separate_parts = _render_title_parts(plan, may_share_xcode=False)
-    shared_parts = [part for part in parts if part not in separate_parts]
-    if any(part not in title for part in shared_parts):
-        return _fit_title(title_start, separate_parts)
-    return title
+    parts = [_title_part(change, title_start == WORKLOAD_SET_TITLE_START) for change in plan.safe_changes]
+    return _fit_title(title_start, list(dict.fromkeys(parts)))
 
 
 def _fit_title(title_start: str, parts: List[str]) -> str:
@@ -218,8 +180,8 @@ def render_pull_request_body(plan: Any) -> str:
     lines.extend('- %s' % note for note in plan.notes)
     lines.extend([
         "- Pushed with a maintainer's token, so GitHub shows that maintainer as the author; no person wrote it.",
-        "- Like Dependabot's PRs, this merge starts no Build run on `%s` (GitHub starts no workflows for a merge that "
-        "GitHub Actions turned on). The next push to `%s` builds it." % (plan.base, plan.base),
+        "- Like a Dependabot pull request, this merge starts no workflow run on `%s` (GitHub starts none for a merge that "
+        "GitHub Actions turned on). The next push to `%s` does." % (plan.base, plan.base),
         '- When nothing changed since the last run, the bot keeps the existing commit and checks it the same way.',
         '',
     ])

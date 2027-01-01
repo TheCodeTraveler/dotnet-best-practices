@@ -29,7 +29,6 @@ from .runner_labels import macos_labels_to_inspect, read_runner_images
 from .token_owner import TokenStatus, check_token
 from .version_numbers import major
 
-DEFAULT_REPOSITORY = 'CommunityToolkit/Maui'
 GITHUB_TOKEN_NAME = 'GITHUB_TOKEN'
 MAINTAINER_TOKEN_NAME = markers.TOKEN_SECRET_NAME
 STEP_OUTCOME_NAMES = ('decide', 'apply', 'open_or_update', 'approve')
@@ -69,14 +68,14 @@ def _true_or_false(text: str) -> bool:
 
 
 def _build_parser(environ: Mapping[str, str]) -> argparse.ArgumentParser:
-    default_repository = environ.get('GITHUB_REPOSITORY') or DEFAULT_REPOSITORY
+    default_repository = environ.get('GITHUB_REPOSITORY')
     parser = _ArgumentParser(prog='run.py')
     commands = parser.add_subparsers(dest='command', required=True, parser_class=_ArgumentParser)
 
-    def add_command(name: str, summary: str) -> argparse.ArgumentParser:
+    def add_command(name: str, summary: str, asks_github: bool = True) -> argparse.ArgumentParser:
         command = commands.add_parser(name, help=summary, description=summary)
-        command.add_argument('--repo', default=default_repository,
-                             help='owner/name; default: $GITHUB_REPOSITORY, else %s' % DEFAULT_REPOSITORY)
+        command.add_argument('--repo', default=default_repository, required=asks_github and not default_repository,
+                             help='owner/name; default: $GITHUB_REPOSITORY')
         return command
 
     read = add_command('read-latest-versions', 'Read the Android index, workload sets, runner images and branch rules.')
@@ -84,7 +83,8 @@ def _build_parser(environ: Mapping[str, str]) -> argparse.ArgumentParser:
     read.add_argument('--base', required=True)
     read.add_argument('--out', required=True, help='folder for the JSON files')
 
-    inspect = add_command('inspect-macos-runner-image', "List the Xcode apps, simulator runtimes and .NET SDKs of this Mac.")
+    inspect = add_command('inspect-macos-runner-image', 'List the Xcode apps and the runner image of this Mac.',
+                          asks_github=False)
     inspect.add_argument('--label', required=True)
     inspect.add_argument('--out', required=True, help='the JSON file to write')
 
@@ -117,7 +117,8 @@ def _build_parser(environ: Mapping[str, str]) -> argparse.ArgumentParser:
     approve.add_argument('--operation', required=True)
     approve.add_argument('--out', required=True, help='folder for approval.json')
 
-    outcomes = add_command('record-step-outcomes', 'Write the outcomes of the publishing steps from the environment.')
+    outcomes = add_command('record-step-outcomes', 'Write the outcomes of the publishing steps from the environment.',
+                           asks_github=False)
     outcomes.add_argument('--out', required=True, help='folder for step-outcomes.json')
 
     issue = add_command('update-issue-for-a-person', 'Open, update or close the one issue that a person needs to act on.')
@@ -245,10 +246,9 @@ def read_latest_versions(args: argparse.Namespace, environ: Mapping[str, str], s
 
 def _labels_the_repo_might_inspect(pinned_holder: List[Any], required_majors: List[int]) -> List[str]:
     """The README is read once, so the rollout states are fetched for every label the repo could list."""
-    if not pinned_holder:
+    if not pinned_holder or pinned_holder[0].apple_label is None:
         return []
-    pinned = pinned_holder[0]
-    labels = [pinned.apple_label.label] + [leg.runner for leg in pinned.ios_legs]
+    labels = [pinned_holder[0].apple_label.label]
     labels.extend('xcode-%d' % number for number in sorted(set(required_majors)))
     return labels
 

@@ -8,12 +8,12 @@ from newest_xcode_and_os.change_plan import Plan
 from newest_xcode_and_os.data_types import (
     ChangeForAPerson, SafeChange, SourceProblem, ThingToCheck)
 from newest_xcode_and_os.pull_request_text import (
-    MAX_BODY, MAX_TITLE, OPERATING_SYSTEMS_TITLE_START, TITLE_START, WORKLOAD_SETS_TITLE_START, describe_pin, render_commit_message, render_pull_request_body, render_run_summary,
-    render_pair_title_parts, render_title)
+    MAX_BODY, MAX_TITLE, OPERATING_SYSTEMS_TITLE_START, TITLE_START, WORKLOAD_SET_TITLE_START, describe_pin,
+    render_commit_message, render_pull_request_body, render_run_summary, render_title)
 
 DEVICE_TESTS = '.github/workflows/device-tests.yml'
 SHARED_ENV = '.github/workflows/shared.env'
-RUN_URL = 'https://github.com/CommunityToolkit/Maui/actions/runs/42'
+RUN_URL = 'https://github.com/octo-org/my-app/actions/runs/42'
 BANNED_JARGON_WORD = 'fl' + 'ag'
 
 
@@ -23,20 +23,12 @@ def sixteen_kb_change(old: str = '37.2', new: str = '37.3') -> SafeChange:
                       description='Move the 16 KB Android leg from API %s to %s' % (old, new), source='android-system-images')
 
 
-def sample_pair_change(new: str = '11.0.101.2 with Xcode 27.3') -> SafeChange:
-    return SafeChange(family='xcode', kind='set-workload-set-and-xcode', file=SHARED_ENV, line=27,
+def pair_change(new: str = '11.0.101.2 with Xcode 27.3') -> SafeChange:
+    return SafeChange(family='xcode', kind='set-workload-set-and-xcode', file=SHARED_ENV, line=6,
                       old='11.0.101.1 with Xcode 27.2', new=new, inserted_lines=[],
-                      pin='env:CommunityToolkitSample_WorkloadSet_Version',
-                      description='Use workload set %s for the sample build' % new,
+                      pin='env:DeviceTests_WorkloadSet_Version',
+                      description='Use workload set %s' % new,
                       source='workload-sets:11.0.101.2+macos-runner-image:xcode-27@20261204.0400')
-
-
-def library_pair_change(new: str = '11.0.100.1 with Xcode 27.3') -> SafeChange:
-    return SafeChange(family='xcode', kind='set-workload-set-and-xcode', file=SHARED_ENV, line=22,
-                      old='11.0.100 with Xcode 27.2', new=new, inserted_lines=[],
-                      pin='env:CommunityToolkitLibrary_WorkloadSet_Version',
-                      description='Use workload set %s for the library build' % new,
-                      source='workload-sets:11.0.100.1+macos-runner-image:xcode-27@20261204.0400')
 
 
 def new_four_kb_leg() -> SafeChange:
@@ -45,7 +37,7 @@ def new_four_kb_leg() -> SafeChange:
                       description='Add a 4 KB Android leg for API 38.0', source='android-system-images')
 
 
-def runner_move(job: str = 'device_tests_android', old: str = 'ubuntu-24.04', new: str = 'ubuntu-26.04') -> SafeChange:
+def runner_move(job: str = 'device_tests_android_runtime', old: str = 'ubuntu-24.04', new: str = 'ubuntu-26.04') -> SafeChange:
     return SafeChange(family='runner-labels', kind='replace-runner-label', file=DEVICE_TESTS, line=73, old=old, new=new,
                       inserted_lines=[], pin='runner-label:%s:%s' % (DEVICE_TESTS, job),
                       description='Move the job %s from %s to %s' % (job, old, new), source='runner-images-readme')
@@ -58,39 +50,28 @@ def plan_with(changes: List[SafeChange], notes: Optional[List[str]] = None, **ex
 
 
 class RunnerLabelTextTests(unittest.TestCase):
-    MOVES = [runner_move('device_tests_android'), runner_move('device_tests_android_app'), runner_move('device_tests_android_runtime')]
+    MOVES = [runner_move('device_tests_android_build'), runner_move('device_tests_android_runtime')]
 
     def test_the_pin_names_the_job(self) -> None:
-        self.assertEqual(describe_pin(runner_move()), 'Runner of job device_tests_android')
+        self.assertEqual(describe_pin(runner_move()), 'Runner of job device_tests_android_runtime')
 
-    def test_three_moves_make_one_title_part(self) -> None:
+    def test_two_moves_make_one_title_part(self) -> None:
         self.assertEqual(render_title(plan_with(self.MOVES)), OPERATING_SYSTEMS_TITLE_START + ': ubuntu-26.04 runners')
 
     def test_the_title_of_a_mixed_night_follows_the_family_order(self) -> None:
         # Arrange
-        plan = plan_with([sample_pair_change()] + self.MOVES)
+        plan = plan_with([pair_change()] + self.MOVES)
 
         # Act
         title = render_title(plan)
 
         # Assert
-        self.assertEqual(title, TITLE_START + ': sample 11.0.101.2 with Xcode 27.3, ubuntu-26.04 runners')
-        self.assertEqual(len(title), 116)
-
-    def test_a_shared_xcode_part_that_would_be_dropped_is_replaced_by_the_two_separate_parts(self) -> None:
-        # Arrange
-        plan = plan_with([library_pair_change(), sample_pair_change(), runner_move()])
-
-        # Act
-        title = render_title(plan)
-
-        # Assert
-        self.assertEqual(title, TITLE_START + ': sample 11.0.101.2 with Xcode 27.3, ...')
+        self.assertEqual(title, TITLE_START + ': workload set 11.0.101.2 with Xcode 27.3, ubuntu-26.04 runners')
         self.assertLessEqual(len(title), MAX_TITLE)
 
     def test_a_title_with_both_ubuntu_and_windows_moves_drops_whole_parts_to_fit(self) -> None:
         # Arrange
-        plan = plan_with([sixteen_kb_change(), new_four_kb_leg(), sample_pair_change(), runner_move(),
+        plan = plan_with([sixteen_kb_change(), new_four_kb_leg(), pair_change(), runner_move(),
                           runner_move('device_tests_windows', 'windows-2025', 'windows-2028')])
 
         # Act
@@ -122,79 +103,47 @@ class RunnerLabelTextTests(unittest.TestCase):
         self.assertIn('| `Android API 37, 16 KB leg` | `device-tests.yml` | `37.2` | `removed` |', body)
 
     def test_the_commit_line_names_the_job_the_file_and_both_labels(self) -> None:
-        self.assertIn('- Runner of job device_tests_android (device-tests.yml): ubuntu-24.04 -> ubuntu-26.04',
+        self.assertIn('- Runner of job device_tests_android_runtime (device-tests.yml): ubuntu-24.04 -> ubuntu-26.04',
                       render_commit_message(plan_with([runner_move()])))
 
     def test_the_table_row_links_the_runner_images_readme(self) -> None:
         body = render_pull_request_body(plan_with([runner_move()]))
-        self.assertIn('| `Runner of job device_tests_android` | `device-tests.yml` | `ubuntu-24.04` | `ubuntu-26.04` | '
+        self.assertIn('| `Runner of job device_tests_android_runtime` | `device-tests.yml` | `ubuntu-24.04` | `ubuntu-26.04` | '
                       '[runner images README](https://github.com/actions/runner-images#available-images) |', body)
 
 
 class TitleTests(unittest.TestCase):
-    def test_the_title_names_the_library_build_with_its_workload_set_and_xcode(self) -> None:
+    def test_a_pair_alone_is_named_with_its_workload_set_and_xcode(self) -> None:
         # Arrange
-        plan = plan_with([library_pair_change()])
+        plan = plan_with([pair_change()])
 
         # Act
         title = render_title(plan)
 
         # Assert
-        self.assertEqual(title, WORKLOAD_SETS_TITLE_START + ': library 11.0.100.1 with Xcode 27.3')
-
-    def test_both_builds_moving_to_the_same_xcode_make_one_part(self) -> None:
-        # Arrange
-        plan = plan_with([library_pair_change(), sample_pair_change()])
-
-        # Act
-        title = render_title(plan)
-
-        # Assert
-        self.assertEqual(title, WORKLOAD_SETS_TITLE_START + ': library 11.0.100.1 and sample 11.0.101.2 with Xcode 27.3')
-        self.assertEqual(len(title), 95)
-
-    def test_both_builds_moving_to_different_xcodes_make_two_parts_with_the_sample_first(self) -> None:
-        # Arrange
-        pair_changes = [library_pair_change('11.0.100.1 with Xcode 27.2'), sample_pair_change()]
-
-        # Act
-        parts = render_pair_title_parts(pair_changes, may_share_xcode=True)
-
-        # Assert
-        self.assertEqual(parts, ['sample 11.0.101.2 with Xcode 27.3', 'library 11.0.100.1 with Xcode 27.2'])
-
-    def test_a_title_with_two_pair_parts_names_both_builds_when_only_workload_sets_move(self) -> None:
-        # Arrange
-        plan = plan_with([library_pair_change('11.0.100.1 with Xcode 27.2'), sample_pair_change()])
-
-        # Act
-        title = render_title(plan)
-
-        # Assert
-        self.assertEqual(title, WORKLOAD_SETS_TITLE_START + ': sample 11.0.101.2 with Xcode 27.3, library 11.0.100.1 with Xcode 27.2')
-        self.assertLessEqual(len(title), MAX_TITLE)
+        self.assertEqual(title, WORKLOAD_SET_TITLE_START + ': 11.0.101.2 with Xcode 27.3')
 
     def test_a_pair_change_and_an_android_change_make_a_title_that_is_not_cut(self) -> None:
         # Arrange
-        plan = plan_with([sample_pair_change(), sixteen_kb_change()])
+        plan = plan_with([pair_change(), sixteen_kb_change()])
 
         # Act
         title = render_title(plan)
 
         # Assert
-        self.assertEqual(title, TITLE_START + ': sample 11.0.101.2 with Xcode 27.3, Android API 37.3 (16 KB)')
+        self.assertEqual(title, TITLE_START + ': workload set 11.0.101.2 with Xcode 27.3, Android API 37.3 (16 KB)')
         self.assertLessEqual(len(title), MAX_TITLE)
         self.assertFalse(title.endswith('...'))
 
     def test_the_title_lists_each_change_once(self) -> None:
         # Arrange
-        plan = plan_with([sixteen_kb_change(), sample_pair_change(), sample_pair_change()])
+        plan = plan_with([sixteen_kb_change(), pair_change(), pair_change()])
 
         # Act
         title = render_title(plan)
 
         # Assert
-        self.assertEqual(title, TITLE_START + ': Android API 37.3 (16 KB), sample 11.0.101.2 with Xcode 27.3')
+        self.assertEqual(title, TITLE_START + ': Android API 37.3 (16 KB), workload set 11.0.101.2 with Xcode 27.3')
 
     def test_a_new_leg_and_a_four_kb_change_read_plainly(self) -> None:
         self.assertEqual(render_title(plan_with([new_four_kb_leg()])), OPERATING_SYSTEMS_TITLE_START + ': Android API 38.0')
@@ -222,31 +171,26 @@ class TitleTests(unittest.TestCase):
 
 class CommitMessageTests(unittest.TestCase):
     def test_the_message_names_each_pin_and_ends_with_the_trailer(self) -> None:
-        message = render_commit_message(plan_with([sixteen_kb_change(), sample_pair_change(), new_four_kb_leg()]))
+        message = render_commit_message(plan_with([sixteen_kb_change(), pair_change(), new_four_kb_leg()]))
         self.assertEqual(message, '\n'.join([
             TITLE_START,
             '',
             '- Android API 37, 16 KB leg (device-tests.yml): 37.2 -> 37.3',
-            '- Sample workload set and Xcode (shared.env): 11.0.101.1 with Xcode 27.2 -> 11.0.101.2 with Xcode 27.3',
+            '- Workload set and Xcode (shared.env): 11.0.101.1 with Xcode 27.2 -> 11.0.101.2 with Xcode 27.3',
             '- Android API 38, 4 KB leg (device-tests.yml): added 38.0',
             '',
             markers.COMMIT_TRAILER]))
 
     def test_describe_pin_covers_every_kind_of_pin(self) -> None:
-        self.assertEqual(describe_pin(library_pair_change()), 'Library workload set and Xcode')
-        self.assertEqual(describe_pin(sample_pair_change()), 'Sample workload set and Xcode')
-        ios_leg = SafeChange(family='xcode', kind='insert-ios-leg', file=DEVICE_TESTS, line=1, old=None, new='27.3',
-                             inserted_lines=['x'], pin='ios-leg:27', description='', source='')
-        self.assertEqual(describe_pin(ios_leg), 'iOS 27 leg')
+        self.assertEqual(describe_pin(pair_change()), 'Workload set and Xcode')
         label = SafeChange(family='xcode', kind='replace-runner-label', file=DEVICE_TESTS, line=1, old='a', new='b',
                            inserted_lines=[], pin='apple-label:%s:device_tests_ios' % DEVICE_TESTS, description='',
                            source='')
         self.assertEqual(describe_pin(label), 'Apple job device_tests_ios')
 
-
 class BodyTests(unittest.TestCase):
     def test_the_change_list_round_trips_through_the_body(self) -> None:
-        changes = [sixteen_kb_change(), new_four_kb_leg(), sample_pair_change()]
+        changes = [sixteen_kb_change(), new_four_kb_leg(), pair_change()]
         body = render_pull_request_body(plan_with(changes))
         listed = markers.read_change_list(body)
         self.assertEqual([(entry['pin'], entry['old'], entry['new'], entry['inserted_lines']) for entry in listed],
@@ -263,7 +207,7 @@ class BodyTests(unittest.TestCase):
         self.assertIn('None: an automated bump.', body)
         self.assertIn('- A note.', body)
         self.assertIn('[run](%s)' % RUN_URL, body)
-        self.assertIn('(https://github.com/CommunityToolkit/Maui/blob/main/.github/workflows/%s)' % markers.WORKFLOW_FILE, body)
+        self.assertIn('(https://github.com/octo-org/my-app/blob/main/.github/workflows/%s)' % markers.WORKFLOW_FILE, body)
         self.assertIn('| `Android API 37, 16 KB leg` | `device-tests.yml` | `37.2` | `37.3` | [sys-img2-4.xml](', body)
         self.assertNotIn('Fixes #', body)
 
@@ -282,12 +226,12 @@ class BodyTests(unittest.TestCase):
 
     def test_a_xcode_change_shows_the_workload_set_the_xcode_version_and_the_image_build(self) -> None:
         # Arrange
-        change = sample_pair_change()
+        change = pair_change()
         change.source = 'workload-sets:11.0.101.2+macos-runner-image:xcode-27@20261204.0400'
 
         # Act
         row = [line for line in render_pull_request_body(plan_with([change])).split('\n')
-               if line.startswith('| `Sample workload set and Xcode')][0]
+               if line.startswith('| `Workload set and Xcode')][0]
 
         # Assert
         self.assertIn('| `11.0.101.1 with Xcode 27.2` | `11.0.101.2 with Xcode 27.3` |', row)
@@ -314,9 +258,9 @@ class BodyTests(unittest.TestCase):
         plan.run_url = 'not a url'
         self.assertIn('nightly ' + markers.WORKFLOW_FILE + ' found', render_pull_request_body(plan))
 
-    def test_the_body_mentions_that_the_merge_starts_no_build_on_main(self) -> None:
+    def test_the_body_mentions_that_the_merge_starts_no_workflow_run_on_main(self) -> None:
         body = render_pull_request_body(plan_with([sixteen_kb_change()]))
-        self.assertIn('starts no Build run on `main`', body)
+        self.assertIn('starts no workflow run on `main`', body)
 
     def test_the_body_never_uses_the_banned_jargon_word(self) -> None:
         self.assertNotIn(BANNED_JARGON_WORD, render_pull_request_body(plan_with([sixteen_kb_change()])).lower())

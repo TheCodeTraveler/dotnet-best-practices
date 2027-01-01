@@ -1,13 +1,13 @@
-"""Chooses the workload set each build pins, from the sets the reader found and the Xcode versions that are GA on the image.
+"""Chooses the workload set that shared.env pins, from the sets the reader found and the Xcode versions that are GA on the image.
 
 Pure functions: no I/O, and the clock is the 'now' that the caller passes in."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Callable, Collection, Iterable, List, Optional, Tuple
+from typing import Collection, Iterable, List, Optional, Tuple
 
-from .version_numbers import is_dotted_number, numeric_key, parse_workload_set_band
+from .version_numbers import is_dotted_number, numeric_key
 
 # Seen on 2026-05-12: the newest workload set briefly asked for an older Xcode for 50 minutes before it was replaced.
 NEWEST_SET_WITH_OLDER_XCODE_WAIT = timedelta(hours=24)
@@ -84,8 +84,9 @@ def _is_older_xcode_still_settling(candidate: WorkloadSet, candidate_xcode: str,
     return numeric_key(candidate_xcode) < numeric_key(pinned_xcode) and now - candidate.published < NEWEST_SET_WITH_OLDER_XCODE_WAIT
 
 
-def _choose(sets: Iterable[WorkloadSet], pinned_version: str, ga_xcodes: Collection[str], now: datetime,
-            is_in_range: Callable[[WorkloadSet, str], bool], prefers_lowest: bool) -> SetChoice:
+def choose_set(sets: Iterable[WorkloadSet], pinned_version: str, ga_xcodes: Collection[str], now: datetime) -> SetChoice:
+    """The pin rises with the newest usable set, in any SDK band that the reader passed."""
+    sets = list(sets)
     if not is_dotted_number(pinned_version):
         return SetChoice(LEFT_ALONE, None, (), LEFT_ALONE_PIN_IS_NOT_A_GA_SET)
     pinned = next((candidate for candidate in sets if candidate.version == pinned_version), None)
@@ -99,9 +100,9 @@ def _choose(sets: Iterable[WorkloadSet], pinned_version: str, ga_xcodes: Collect
     for candidate in sets:
         if not is_dotted_number(candidate.version):
             skipped.append(SkippedSet(candidate, SKIP_NOT_A_GA_SET))
-        elif numeric_key(candidate.version) >= numeric_key(pinned_version) and is_in_range(candidate, pinned_version):
+        elif numeric_key(candidate.version) >= numeric_key(pinned_version):
             candidates.append(candidate)
-    candidates.sort(key=lambda candidate: numeric_key(candidate.version), reverse=not prefers_lowest)
+    candidates.sort(key=lambda candidate: numeric_key(candidate.version), reverse=True)
 
     for candidate in candidates:
         reason = _why_unusable(candidate, pinned, ga_xcodes, now)
@@ -110,16 +111,3 @@ def _choose(sets: Iterable[WorkloadSet], pinned_version: str, ga_xcodes: Collect
             return SetChoice(kind, candidate, tuple(skipped), None)
         skipped.append(SkippedSet(candidate, reason))
     return SetChoice(NO_USABLE_SET, None, tuple(skipped), None)
-
-
-def choose_library_set(sets: Iterable[WorkloadSet], pinned_version: str, ga_xcodes: Collection[str], now: datetime) -> SetChoice:
-    """The library moves up only when it must: it keeps its set while the set's Xcode is GA, and otherwise takes the lowest usable set of its band."""
-    def is_in_pinned_band(candidate: WorkloadSet, pinned: str) -> bool:
-        return candidate.band == parse_workload_set_band(pinned)
-
-    return _choose(list(sets), pinned_version, ga_xcodes, now, is_in_pinned_band, prefers_lowest=True)
-
-
-def choose_sample_set(sets: Iterable[WorkloadSet], pinned_version: str, ga_xcodes: Collection[str], now: datetime) -> SetChoice:
-    """The sample rises with the newest usable set, in any band the reader passed."""
-    return _choose(list(sets), pinned_version, ga_xcodes, now, lambda candidate, pinned: True, prefers_lowest=False)

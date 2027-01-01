@@ -98,12 +98,6 @@ class DottedNumberTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             v.format_workload_set_with_xcode('12.0.100-preview.1.25555.1', '27.3')
 
-    def test_channel_of(self) -> None:
-        self.assertEqual(v.channel_of('11.0.x'), '11.0')
-        self.assertEqual(v.channel_of('10.0.x'), '10.0')
-        self.assertIsNone(v.channel_of('11.0.100'))
-        self.assertIsNone(v.channel_of('11.0'))
-
     def test_workload_set_version(self) -> None:
         self.assertEqual(v.workload_set_version('11.100.1'), '11.0.100.1')
         self.assertEqual(v.workload_set_version('11.100.0'), '11.0.100')

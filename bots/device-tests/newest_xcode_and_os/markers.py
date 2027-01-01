@@ -1,4 +1,4 @@
-"""The only home of the strings that name the workflow, its branch markers, labels and secret."""
+"""The only home of the strings that name the workflow, its branch markers, its secret and the files it edits."""
 from __future__ import annotations
 
 import json
@@ -14,12 +14,9 @@ CLOSED_BY_BOT_MARKER = '<!-- nightly-newest-xcode-and-os:closed-by-bot -->'
 TOKEN_SECRET_NAME = 'XCODE_AND_OS_TOKEN'
 TOKEN_ENVIRONMENT = 'xcode-and-os'
 ISSUE_TITLE = 'Nightly newest Xcode and OS: a person needs to act'
-# U+267B is the recycling symbol of the repo's housekeeping label; the escape keeps this source ASCII.
-LABELS = ('requirements updated', '\u267b housekeeping')
 PIN_FILES = (
     '.github/workflows/shared.env',
     '.github/workflows/device-tests.yml',
-    '.github/workflows/dotnet-build.yml',
 )
 # The issue job finds the log of the job with this name; test_workflow_file checks the workflow uses the same text.
 PULL_REQUEST_JOB_NAME = 'Open or update the bump pull request, then turn on auto-merge and approve it'

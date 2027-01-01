@@ -163,10 +163,7 @@ class _AndroidPlanner:
         self.legs_by_target = {
             target: [leg for leg in pinned.android_legs if leg.target == target]
             for target in (FOUR_KB_TARGET, SIXTEEN_KB_TARGET)}
-        self.taken = {leg.level for leg in pinned.android_legs} | set(pinned.coverage_levels)
-        self.levels_planned_for_each_target = {FOUR_KB_TARGET: [], SIXTEEN_KB_TARGET: []}
-        self.majors_needing_trimmed_leg_note: List[int] = []
-        self.majors_without_four_kb_image: List[int] = []
+        self.taken = {leg.level for leg in pinned.android_legs}
 
     def build(self) -> FamilyPlan:
         problem = self._find_problem_with_the_index()
@@ -176,7 +173,6 @@ class _AndroidPlanner:
             return self.plan
         self._plan_existing_majors()
         self._plan_new_majors()
-        self._add_trimmed_leg_notes()
         self._note_levels_waiting_for_platforms()
         self._report_legs_missing_from_the_index()
         return self.plan
@@ -249,7 +245,6 @@ class _AndroidPlanner:
                     self._report_collision_when_not_newest(level, newest_four_kb)
                 if level is not None:
                     self._insert_leg(FOUR_KB_TARGET, level)
-                    self.majors_needing_trimmed_leg_note.append(major)
 
             if retiring_sixteen_kb_leg:
                 self._remove_leg(sixteen_kb_leg, newest_four_kb)
@@ -283,38 +278,17 @@ class _AndroidPlanner:
         for major in new_majors:
             newest_four_kb = _highest(self._bootable_in_major(FOUR_KB_TARGET, major))
             newest_sixteen_kb = _highest(self._bootable_in_major(SIXTEEN_KB_TARGET, major))
-            # A taken level here can only be a coverage level: a duplicate would make the validator drop every change.
+            # A taken level here belongs to an entry of another target: a duplicate would make the validator drop every change.
             if newest_four_kb is not None:
                 if newest_four_kb in self.taken:
                     self._add_collision(newest_four_kb)
                 else:
                     self._insert_leg(FOUR_KB_TARGET, newest_four_kb)
-                    self.majors_needing_trimmed_leg_note.append(major)
             if newest_sixteen_kb is not None and (newest_four_kb is None or newest_sixteen_kb > newest_four_kb):
                 if newest_sixteen_kb in self.taken:
                     self._add_collision(newest_sixteen_kb)
                 else:
                     self._insert_leg(SIXTEEN_KB_TARGET, newest_sixteen_kb)
-                    if newest_four_kb is None:
-                        self.majors_without_four_kb_image.append(major)
-
-    def _add_trimmed_leg_notes(self) -> None:
-        trimmed_level = _highest(self.levels_planned_for_each_target[FOUR_KB_TARGET]
-                                 + [leg.level for leg in self.legs_by_target[FOUR_KB_TARGET]])
-        if trimmed_level is None:
-            return
-        if self.majors_needing_trimmed_leg_note:
-            majors = sorted(self.majors_needing_trimmed_leg_note)
-            listed = ' and '.join([', '.join(str(major) for major in majors[:-1]), str(majors[-1])] if len(majors) > 1
-                                  else [str(majors[0])])
-            self.plan.notes.append(
-                'New Android major%s %s: the trimmed and Material 3 Android legs (`device_tests_android`) now boot %s. Their emulator '
-                'features (step `api`, `case "$level" in 37|37.*`) and RAM default are set in that job; check them if '
-                'CI fails on the new leg.' % ('s' if len(majors) > 1 else '', listed, trimmed_level.text))
-        for major in self.majors_without_four_kb_image:
-            self.plan.notes.append(
-                'New Android major %d has no 4 KB image yet, so the trimmed and Material 3 Android legs (`device_tests_android`) '
-                'stay on %s.' % (major, trimmed_level.text))
 
     def _note_levels_waiting_for_platforms(self) -> None:
         top_major = max((leg.level.major for leg in self.pinned.android_legs), default=0)
@@ -351,8 +325,8 @@ class _AndroidPlanner:
     def _add_collision(self, level: AndroidLevel) -> None:
         self._add_thing_to_check(
             'android-level-collision:' + level.text,
-            'Android %s is released but already used by another leg or by the coverage job, and two jobs must not '
-            'share a level. Choose which job keeps it.' % level.text)
+            'Android %s is released but another entry already uses it, and two jobs must not share a level. '
+            'Choose which one keeps it.' % level.text)
 
     def _add_thing_to_check(self, key: str, text: str) -> None:
         if all(thing.key != key for thing in self.plan.things_to_check):
@@ -367,7 +341,6 @@ class _AndroidPlanner:
             description='Move the %s Android leg from API %s to %s' % (page_size, leg.level.text, new_level.text),
             source=SOURCE_NAME))
         self.taken.add(new_level)
-        self.levels_planned_for_each_target[leg.target].append(new_level)
 
     def _insert_leg(self, target: str, level: AndroidLevel) -> None:
         after_line = self._line_to_insert_after(level)
@@ -379,7 +352,6 @@ class _AndroidPlanner:
             description='Add a %s Android leg for API %s' % (_PAGE_SIZE_LABEL[target], level.text),
             source=SOURCE_NAME))
         self.taken.add(level)
-        self.levels_planned_for_each_target[target].append(level)
 
     def _remove_leg(self, leg: AndroidLeg, four_kb_level: AndroidLevel) -> None:
         self.plan.safe_changes.append(SafeChange(
@@ -399,6 +371,8 @@ class _AndroidPlanner:
 
 
 def plan_android_changes(pinned: PinnedVersions, android_json: Dict[str, Any]) -> FamilyPlan:
+    if not pinned.android_legs:
+        return FamilyPlan(family=FAMILY)
     if android_json.get('status') != 'ok':
         message = android_json.get('error') or 'the Android system image index could not be read'
         plan = FamilyPlan(family=FAMILY)

@@ -8,7 +8,7 @@ from newest_xcode_and_os.token_owner import check_token, parse_expiration
 
 from .helpers import FakeGitHub
 
-REPO = 'CommunityToolkit/Maui'
+REPO = 'octo-org/my-app'
 NOW = datetime(2026, 11, 21, 12, 0, 0, tzinfo=timezone.utc)
 
 
@@ -98,7 +98,7 @@ class UnusableTokenTests(unittest.TestCase):
         self.assertEqual([thing.key for thing in status.things_to_check], ['token-unusable:no-push-access'])
 
     def test_organization_forbids_classic_tokens(self) -> None:
-        message = ("The 'CommunityToolkit' organization forbids access via a personal access token (classic). "
+        message = ("The 'octo-org' organization forbids access via a personal access token (classic). "
                    "Please use a fine-grained personal access token.")
         status, _ = run_check(classic_user(), (403, {}, {'message': message}))
         self.assertEqual((status.usable, status.reason), (False, 'organization-forbids-classic-tokens'))
