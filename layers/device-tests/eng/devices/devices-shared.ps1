@@ -846,8 +846,17 @@ function Get-DeviceTestVerdict {
     $xharness = $null
     $crashReport = $null
     $resultFileMissing = $false
+    $ranOutOfTime = $false
 
     if ($Platform -eq 'ios' -or $Platform -eq 'maccatalyst') {
+        # XHarness can report a run that it stopped at -Timeout as a launch failure (83), which is retried, or as a crash (80). On the iOS
+        # simulator an app whose runner never started stays a launch failure: there the simulator can be at fault.
+        $consolePath = Join-Path $Directory 'xharness-console.log'
+        if ((Test-DeviceTestTextInFile -Path $consolePath -Text 'Run timed out after') -and ($Platform -eq 'maccatalyst' -or (Test-DeviceTestTextInFile -Path $consolePath -Text $script:XHarnessRunnerStartMarker))) {
+            $ranOutOfTime = $true
+            $reasons.Add('the tests were still running at -Timeout')
+        }
+
         $xharness = Read-XHarnessResult -Directory $Directory
         if ($null -ne $xharness) {
             $matched = Get-DeviceTestJsonValue $xharness 'appleLaunch.crashReport.matchedReport'
@@ -937,6 +946,10 @@ function Get-DeviceTestVerdict {
     }
     elseif ($RunnerExitCode -ne 0) {
         $exitCode = $RunnerExitCode
+    }
+
+    if ($ranOutOfTime -and $null -eq $crashReport) {
+        $exitCode = 70
     }
 
     $warnings = New-Object System.Collections.Generic.List[string]
@@ -1852,7 +1865,7 @@ function Save-AndroidDeviceEvidence {
 # Strings are matched ordinally: Turkish casing would corrupt these ASCII keywords.
 $script:AndroidCrashDeadlineChecks = 5000
 $script:AndroidCrashDebugWindow = 150
-$script:AndroidRunnerStartMarker = '[Runner executing:'
+$script:XHarnessRunnerStartMarker = '[Runner executing:'
 # XHarness's main branch writes '    <test> [FAIL]' when a test fails, its release/11.0 branch '\t[FAIL] <test>', and a version bump can switch between
 # builds of the two. The summary at the end of the run repeats each failure with a number in front.
 $script:AndroidFailedTestMarker = '[FAIL]'
@@ -1904,7 +1917,7 @@ function Read-AndroidLogcatMarkers {
         }
 
         if ($line.IndexOf(' DOTNET', $ordinal) -ge 0) {
-            if ($markers.RunnerStartLine -eq 0 -and $line.IndexOf($script:AndroidRunnerStartMarker, $ordinal) -ge 0) {
+            if ($markers.RunnerStartLine -eq 0 -and $line.IndexOf($script:XHarnessRunnerStartMarker, $ordinal) -ge 0) {
                 $markers.RunnerStartLine = $number
             }
             elseif ($line.IndexOf($script:AndroidFailedTestMarker, $ordinal) -ge 0) {
@@ -1969,7 +1982,7 @@ function Get-AndroidCrashBlocker {
     return ''
 }
 
-function Test-AndroidTextInFile {
+function Test-DeviceTestTextInFile {
     param([string]$Path, [string]$Text)
 
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
@@ -2055,8 +2068,8 @@ function Get-AndroidPlatformCrash {
         $consolePath = Join-Path $Directory 'xharness-console.log'
         $logcat = @(Get-ChildItem -LiteralPath $Directory -Filter 'adb-logcat-*.log' -File -ErrorAction SilentlyContinue | Select-Object -First 1)
 
-        $isSurfaceFlinger = $ApiLevel -eq 30 -and ($exitCode -eq 80 -or $exitCode -eq 82) -and (Test-AndroidTextInFile -Path $consolePath -Text $script:AndroidSurfaceFlingerConsoleMarker)
-        $isRenderWorker = ($ApiLevel -eq 26 -or $ApiLevel -eq 27) -and $exitCode -eq 80 -and (Test-AndroidTextInFile -Path $consolePath -Text $script:AndroidRenderWorkerConsoleMarker)
+        $isSurfaceFlinger = $ApiLevel -eq 30 -and ($exitCode -eq 80 -or $exitCode -eq 82) -and (Test-DeviceTestTextInFile -Path $consolePath -Text $script:AndroidSurfaceFlingerConsoleMarker)
+        $isRenderWorker = ($ApiLevel -eq 26 -or $ApiLevel -eq 27) -and $exitCode -eq 80 -and (Test-DeviceTestTextInFile -Path $consolePath -Text $script:AndroidRenderWorkerConsoleMarker)
         if (($isSurfaceFlinger -or $isRenderWorker) -and $logcat.Count -gt 0) {
             $markers = Read-AndroidLogcatMarkers -Path $logcat[0].FullName -PackageName $PackageName -DeadlineUtc $deadline
             if ($isSurfaceFlinger) {
