@@ -87,7 +87,7 @@ On CI, a failure of the device or the tools (78, 81, 83, 84, 86 and 88 to 92) is
 
 `.github/workflows/shared.env` names the .NET workload set and its Xcode. Change the two together. This workflow uses that set, even when `global.json` names another one. The one in `global.json` is for your computer and the build workflow, and you move it yourself.
 
-## Newer Xcode and OS versions
+## Newest Xcode and OS versions
 
 Every night, `.github/workflows/nightly-newest-xcode-and-os.yml` looks for newer releases and opens a pull request that changes `shared.env` and `device-tests.yml`. [Set it up](https://github.com/TheCodeTraveler/dotnet-best-practices#newest-xcode-and-os-versions) first.
 
