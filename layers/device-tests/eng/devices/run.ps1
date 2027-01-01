@@ -71,7 +71,7 @@
     Android: run on this attached device or emulator (adb serial), also a physical device.
 
 .PARAMETER Udid
-    iOS: use this simulator instead of creating one. The scripts grant nothing on it (see eng/devices/LOCAL.md).
+    iOS: use this simulator instead of creating one. The scripts grant nothing on it.
 
 .PARAMETER Runtime
     iOS: the simulator runtime of the simulator that ios.ps1 creates: an identifier, a short form (iOS-26-5) or a version (26.5). Without it, the newest runtime that lists an iPhone with one built-in screen. The device type is still the runtime's first iPhone with one built-in screen. Not with -Udid.
