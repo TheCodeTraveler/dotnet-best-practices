@@ -16,10 +16,11 @@ Pick the layers a repo needs. You don't have to take them all. Start with `every
 | `library` | libraries shipped as packages | XML docs, trimming and NativeAOT checks in every build and with a published app, library rules |
 | `maui` | .NET MAUI apps, controls and libraries | platform file suffixes, XAML errors, [16 KB page checks](layers/maui/.github/instructions/maui.instructions.md#android-apps-work-with-16-kb-memory-pages) for Android apps, MAUI, memory leak and sample page rules |
 | `generators` | source generators, analyzers and code fixes | source generator rules |
+| `device-tests` | code that needs a device, such as MAUI handlers and platform APIs | a test app for Android, iOS, Mac Catalyst and Windows, the scripts and CI workflow that run it, device test rules |
 | `docs` | repos with written docs | documentation rules |
 | `ai-agents` | repos where AI agents work | rules for AI agents |
 
-`library`, `maui` and `generators` need `dotnet`. It imports their MSBuild parts (`eng/*.layer.props` and `eng/*.layer.targets`).
+`library`, `maui`, `generators` and `device-tests` need `dotnet`. It imports their MSBuild parts (`eng/*.layer.props` and `eng/*.layer.targets`). `device-tests` needs `maui` too.
 
 ## What you need
 
@@ -96,6 +97,16 @@ dotnet add src/MyApp reference src/MyApp.Core
 
 Then do the steps above. In the test project file, reference `..\MyApp.Core\MyApp.Core.csproj`. Run the tests with `dotnet test --project src/MyApp.Core.UnitTests`.
 
+### Test on devices
+
+A unit test can't check a handler, a native view or a platform API. The `device-tests` layer adds a test app in `tests/DeviceTests` that runs such tests on Android, the iOS simulator, Mac Catalyst and Windows. `dotnet test` doesn't run them:
+
+```shell
+pwsh ../dotnet-best-practices/apply.ps1 -Layers every-repo,github,dotnet,maui,device-tests
+```
+
+Commit, then [set up the tests](layers/device-tests/tests/DeviceTests/README.md#set-up). Its steps add the projects to your solution and run the example tests, and say what Visual Studio needs.
+
 ## Apply to an existing repo
 
 1. Run the same command from the root of the repo, on a clean working tree.
@@ -120,6 +131,7 @@ Then do the steps above. In the test project file, reference `..\MyApp.Core\MyAp
      * From NUnit 4, this moves you to NUnit 5. A test then has to `await` each `Assert.ThrowsAsync`, so it becomes `async Task`. To do that later, keep your own versions of `NUnit` and `NUnit.Analyzers`, and take the other three.
    * Remove a `StyleCop.Analyzers` reference, or its ordering rules warn in every build.
    * `NuGet.config` allows only nuget.org. Add each other package feed there, with a pattern for its packages.
+   * With the `device-tests` layer, a `NuGet.config` of your own needs a [`packageSourceMapping`](https://learn.microsoft.com/nuget/consume-packages/package-source-mapping) with patterns for your sources, such as `*` for nuget.org. Without it, the restore of the device test projects fails with `NU1100`.
    * If you already have a `.config/dotnet-tools.json`, add our `dotnet-reportgenerator-globaltool` entry to it. The code coverage report needs it.
    * Rename each unit test project so that its name ends in `.UnitTests`. The build workflow runs only those, and fails when it finds only others.
    * Every test project has to run on Microsoft.Testing.Platform, because `global.json` selects it ([how](https://aka.ms/dotnet-test/mtp)).
@@ -142,6 +154,7 @@ A rule that is new to old code can report many findings. Start those as warnings
 | `every-repo` | `CONTRIBUTING.md` | `__REPO_NAME__`, `<private contact>` and the table of projects |
 | `github` | `.github/SECURITY.md` | `<private contact>` |
 | `ai-agents` | `.github/instructions/ai-agents.instructions.md` | `<owner>` |
+| `device-tests` | `tests/DeviceTests/MyApp.DeviceTests/` | `MyApp` and `com.example.myapp.devicetests`, [when you like](layers/device-tests/tests/DeviceTests/README.md#set-up): the app runs as it is |
 
 ## Set up GitHub
 
@@ -162,9 +175,14 @@ With the `github` layer:
 * Turn on private vulnerability reporting, which `SECURITY.md` uses.
 * If the repo has outside contributors, turn on Discussions: `gh repo edit --enable-discussions`. Questions and new features start there.
 
+With the `device-tests` layer:
+
+* In your ruleset, require the check `Device Tests`. Its [workflow](layers/device-tests/.github/workflows/device-tests.yml) runs on every pull request.
+* Each run has five jobs that build and test an app, two of them on macOS. A public repository pays nothing for GitHub's standard runners. A private one pays for the minutes, and [macOS minutes cost far more than Linux ones](https://docs.github.com/billing/reference/actions-runner-pricing).
+
 With the `dotnet` layer:
 
-* A test project's name ends in `.UnitTests`.
+* A unit test project's name ends in `.UnitTests`.
 * The build workflow expects one solution file. Set `SOLUTION` in it when there are more.
 * Each run of the build workflow shows the code coverage of the unit tests in its summary, and [your computer can too](layers/dotnet/.github/instructions/tests.instructions.md#setting-up-and-running-tests). It never fails a build. The report tool's version is in `.config/dotnet-tools.json`, where the `github` layer's Dependabot offers newer ones.
 * The build workflow runs on Linux. To use another runner, change `runs-on` in `build.yml`. A .NET MAUI app needs macOS for iOS and Mac Catalyst, and Windows for its Windows target. For both, use a matrix:
