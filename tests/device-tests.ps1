@@ -215,3 +215,5 @@ if ($runs | Where-Object Problems) {
 
 if ($isTemporary) { Remove-Item $Folder -Recurse -Force }
 "The device-tests layer works on $Platform."
+# The last native command was a broken run, and a pwsh step on GitHub ends with its exit code.
+exit 0
