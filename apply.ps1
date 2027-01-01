@@ -255,7 +255,8 @@ if ($LASTEXITCODE) { $forAPerson.Add("$recordFile  (couldn't be staged. When oth
 
 $sinceLastUpdate = [Collections.Generic.List[string]]::new()
 if ($record.commit) {
-    $layerFolders = @($allLayers | ForEach-Object { "layers/$_" })
+    # The update bot opens no pull request for an empty list, so a fix in a layer's bot alone would never reach the repo.
+    $layerFolders = @($allLayers | ForEach-Object { "layers/$_"; "bots/$_" })
     foreach ($line in @(git log --no-show-signature --abbrev=12 --format='%h %s' "$($record.commit)..$new" -- $layerFolders)) {
         $sinceLastUpdate.Add($line)
     }

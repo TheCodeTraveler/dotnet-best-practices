@@ -497,6 +497,24 @@ Test-Case 'With nothing new for its layers, a run changes only the record and li
     Assert ((git -C $target diff --cached --name-only) -eq '.github/best-practices.json') 'Changed more than the record'
 }
 
+# Bots aren't copied into a repo. It gets a fix in one only through the update pull request, which needs this list.
+Test-Case "A change in the bot of one of the repo's layers is listed, though no file of the repo changes" {
+    $source = New-Source
+    $target = New-AppliedTarget $source
+    Set-Files $source @{ 'bots/maui/run.py' = Get-Lines 'other' }
+    Save-Commit $source 'Change the bot of a layer that the repo does not have'
+    Set-Files $source @{ 'bots/dotnet/run.py' = Get-Lines 'fixed' }
+    Save-Commit $source 'Fix the bot'
+    $head = git -C $source rev-parse --short=12 HEAD
+
+    $result = Invoke-Apply $target $source
+
+    Assert-Exit $result 0
+    Assert-Says $result 'Changes to these layers since the last update (1)'
+    Assert-Says $result "$head Fix the bot"
+    Assert ((git -C $target diff --cached --name-only) -eq '.github/best-practices.json') 'Changed more than the record'
+}
+
 Test-Case '-Ref takes a branch, an annotated tag or a full commit id, and records the commit' {
     $source = New-Source
     Invoke-Git -C $source switch --quiet -c my-rule
