@@ -115,12 +115,17 @@ Prepare it in a draft PR during the previews. Merge it after the final release. 
 
 Why: on release day only a review and a CI run are left.
 
-## One C# version
-<!-- since 2026-12-23 -->
+## Supported .NET and C# versions
+<!-- since 2026-12-23, widened 2027-01-01 -->
 
-Support only the C# version that comes with the .NET version you support. Write no code, tests or docs for an older `LangVersion`. Don't set `LangVersion` to `preview` in a library.
+The library doesn't guarantee backwards compatibility beyond the .NET version it targets, and that includes its C# version.
 
-Why: apps on the current .NET get that C# version by default.
+* Code, tests, docs and release notes cover the targeted .NET version and the C# version that comes with it. They don't cover an older .NET version or an older `LangVersion` setting.
+* A change that needs a newer C# feature isn't a breaking change for that reason, and needs no note for older language versions.
+* Don't set `LangVersion` to `preview` in a library.
+* When you review, don't ask for support, tests or notes for older versions.
+
+Why: apps on the current .NET get that C# version by default. Without the written rule, reviewers and review bots ask for support, tests or release notes for older language versions.
 
 ## Don't build on unreleased features
 <!-- since 2026-12-07 -->
