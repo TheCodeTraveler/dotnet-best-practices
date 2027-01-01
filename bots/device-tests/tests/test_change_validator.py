@@ -9,7 +9,7 @@ from newest_xcode_and_os import line_editor as editor
 from newest_xcode_and_os.markers import PIN_FILES
 from newest_xcode_and_os.runner_labels import make_runner_label_pin
 
-from .test_pinned_versions import replaced_once
+from .test_pinned_versions import replaced_once, with_line_in_job, without_need
 from .test_line_editor import (api_level_change, change, insert_android_leg, label_changes, lines_without, pinned,
                                remove_android_leg, repo_texts, pair_change)
 
@@ -163,6 +163,25 @@ class WithoutAnAndroidJobTests(unittest.TestCase):
 
         # Assert
         self.assertTrue(any('api-level line' in problem for problem in problems), problems)
+
+
+class WithoutAnAppleJobThatCiJudgesTests(unittest.TestCase):
+    def test_a_workload_set_with_its_xcode_cannot_change(self) -> None:
+        text = repo_texts()[DEVICE_TESTS]
+        for device_tests, reason in ((without_need(text, 'device_tests_maccatalyst'), 'judge the Apple jobs'),
+                                     (with_line_in_job(text, 'device_tests_ios', 'if: github.ref_name'), 'judge the Apple jobs'),
+                                     ('', "can't be read")):
+            with self.subTest(reason):
+                # Arrange
+                base = {SHARED_ENV: repo_texts()[SHARED_ENV], DEVICE_TESTS: device_tests}
+                head = editor.apply_changes_to_texts(base, [pair_change()])
+
+                # Act
+                problems = validator.validate_changes(base, head)
+
+                # Assert
+                self.assertIn('shared.env', problems[-1])
+                self.assertIn(reason, problems[-1])
 
 
 class RejectedEditsTests(unittest.TestCase):
@@ -453,6 +472,13 @@ class RejectedEditsTests(unittest.TestCase):
         change_wrong = change('insert-android-leg', DEVICE_TESTS, 81,
                               inserted=editor.android_leg_lines('                -   ', '38.0', 'google_apis'))
         self.assert_rejected(problems_after([change_wrong], DEVICE_TESTS), 'dash prefix')
+
+    def test_an_inserted_leg_at_a_level_that_is_already_there(self) -> None:
+        # Act
+        problems = problems_after([insert_android_leg('36.1', 'google_apis', 81)], DEVICE_TESTS)
+
+        # Assert
+        self.assert_rejected(problems, 'appears twice')
 
     def test_a_file_added_or_removed(self) -> None:
         texts = repo_texts()

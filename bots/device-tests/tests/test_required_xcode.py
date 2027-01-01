@@ -49,6 +49,14 @@ def downloads_for_band_11():
     return mapping
 
 
+def registration_with_an_unlisted_package(package_version):
+    registration = json.loads(fixture('xcode/reg-microsoft.net.workloads.11.0.100.json'))
+    for item in registration['items'][0]['items']:
+        if item['catalogEntry']['version'] == package_version:
+            item['catalogEntry']['listed'] = False
+    return {'%s/%s/index.json' % (NUGET_REGISTRATION, SET_11): gzip.compress(json.dumps(registration).encode('utf-8'))}
+
+
 def pinned_with(pinned_set='11.0.101.1', apple_label='xcode-27'):
     return SimpleNamespace(
         shared_env={'DeviceTests_WorkloadSet_Version': SimpleNamespace(value=pinned_set, line=1)},
@@ -267,7 +275,7 @@ class ResolveBandTests(unittest.TestCase):
         self.assertEqual(5, len(downloads_of_set_packages(downloader)))
         self.assertEqual(6, len([url for url in requested if '.manifest-' in url]))
 
-    def test_a_set_below_the_library_pin_is_not_downloaded(self):
+    def test_a_set_below_the_pin_is_not_downloaded(self):
         # Arrange
         downloader = FakeDownloader(downloads_for_band_11())
 
@@ -288,12 +296,7 @@ class ResolveBandTests(unittest.TestCase):
 
     def test_an_unlisted_pinned_set_below_the_floor_is_read_and_marked_unlisted(self):
         # Arrange
-        mapping = downloads_for_band_11()
-        registration = json.loads(fixture('xcode/reg-microsoft.net.workloads.11.0.100.json'))
-        for item in registration['items'][0]['items']:
-            if item['catalogEntry']['version'] == '11.101.0':
-                item['catalogEntry']['listed'] = False
-        mapping['%s/%s/index.json' % (NUGET_REGISTRATION, SET_11)] = gzip.compress(json.dumps(registration).encode('utf-8'))
+        mapping = dict(downloads_for_band_11(), **registration_with_an_unlisted_package('11.101.0'))
 
         # Act
         result = resolve_band(FakeDownloader(mapping), '11.0.100', pin_floor=(11, 0, 101, 1), pinned_set_versions=['11.0.101'])
@@ -307,12 +310,7 @@ class ResolveBandTests(unittest.TestCase):
 
     def test_an_unlisted_set_that_is_not_pinned_is_left_out(self):
         # Arrange
-        mapping = downloads_for_band_11()
-        registration = json.loads(fixture('xcode/reg-microsoft.net.workloads.11.0.100.json'))
-        for item in registration['items'][0]['items']:
-            if item['catalogEntry']['version'] == '11.101.0':
-                item['catalogEntry']['listed'] = False
-        mapping['%s/%s/index.json' % (NUGET_REGISTRATION, SET_11)] = gzip.compress(json.dumps(registration).encode('utf-8'))
+        mapping = dict(downloads_for_band_11(), **registration_with_an_unlisted_package('11.101.0'))
 
         # Act
         result = resolve_band(FakeDownloader(mapping), '11.0.100')
@@ -439,6 +437,17 @@ class ReadRequiredXcodeTests(unittest.TestCase):
         # Assert
         self.assertEqual(['11.0.101.2', '11.0.101.1', '11.0.101'], [entry['set_version'] for entry in result['bands']['11.0.100']['sets']])
         self.assertEqual(3, len(downloads_of_set_packages(downloader)))
+
+    def test_a_pin_that_nuget_no_longer_lists_is_still_read(self):
+        # Arrange
+        mapping = dict(self.downloads_with_releases_index(), **registration_with_an_unlisted_package('11.101.0'))
+
+        # Act
+        result = read_required_xcode(FakeDownloader(mapping), pinned_with('11.0.101'))
+
+        # Assert
+        self.assertIn(('11.0.101', False, 'ok'),
+                      [(entry['set_version'], entry['listed'], entry['status']) for entry in result['bands']['11.0.100']['sets']])
 
     def test_a_preview_pin_is_a_persons_so_nothing_is_downloaded(self):
         # Arrange

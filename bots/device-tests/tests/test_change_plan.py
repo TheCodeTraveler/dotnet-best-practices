@@ -1109,12 +1109,12 @@ class PartsThatAreOffTests(unittest.TestCase):
         # Assert
         self.assertEqual(plan.safe_changes, [])
         self.assertEqual(plan.families['android'],
-                         {'state': 'off', 'reason': "device_tests doesn't need the job device_tests_android_runtime"})
-        self.assertIn("No Android updates: device_tests doesn't need the job device_tests_android_runtime.", plan.notes)
-        self.assertEqual(keys(plan.things_to_check), ['job-not-in-needs:device_tests_android_runtime'])
+                         {'state': 'off', 'reason': "CI can't judge a change to the job `device_tests_android_runtime`, because `device_tests` doesn't need it"})
+        self.assertIn('No Android updates: %s.' % plan.families['android']['reason'], plan.notes)
+        self.assertEqual(keys(plan.things_to_check), ['job-not-judged:device_tests_android_runtime'])
         self.assertEqual(plan.things_to_check[0].text,
-                         "`device_tests` doesn't need the job `device_tests_android_runtime`, so CI can't judge a change to it, "
-                         'and the bot makes no Android updates. Add the job to the `needs` of `device_tests`.')
+                         "CI can't judge a change to the job `device_tests_android_runtime`, because `device_tests` doesn't need it. "
+                         'Until you change that, the bot makes no Android updates.')
 
     def test_an_off_family_does_not_carry_what_the_open_pull_request_holds(self) -> None:
         for need, change in ((self.ANDROID_NEED, SIXTEEN_KB_37_3_IN_THE_PULL_REQUEST),
@@ -1131,6 +1131,7 @@ class PartsThatAreOffTests(unittest.TestCase):
                 self.assertEqual(plan.safe_changes, [])
                 self.assertEqual(plan.pull_request_action, CLOSE)
                 self.assertEqual(plan.families[change['family']]['state'], 'off')
+                self.assertEqual([note for note in plan.notes if 'on hold' in note or note.startswith('Dropped')], [])
 
     def test_one_apple_job_outside_needs_turns_xcode_off(self) -> None:
         # Arrange
@@ -1143,8 +1144,24 @@ class PartsThatAreOffTests(unittest.TestCase):
         # Assert
         self.assertEqual(plan.safe_changes, [])
         self.assertEqual(plan.families['xcode']['state'], 'off')
-        self.assertEqual(keys(plan.things_to_check), ['job-not-in-needs:device_tests_maccatalyst'])
+        self.assertEqual(keys(plan.things_to_check), ['job-not-judged:device_tests_maccatalyst'])
         self.assertIn('makes no Xcode or workload set updates', plan.things_to_check[0].text)
+
+    def test_an_apple_job_that_can_be_skipped_turns_xcode_off_and_the_issue_says_why(self) -> None:
+        # Arrange
+        night = Night(self, software_lists=listings(**{'xcode-27': with_ga_xcode(listing('xcode-27-20261104'), '27.3')}))
+        night.edit_device_tests('    device_tests_ios:\n', "    device_tests_ios:\n        if: github.event_name == 'push'\n")
+
+        # Act
+        plan = night.plan()
+
+        # Assert
+        self.assertEqual(plan.safe_changes, [])
+        self.assertEqual(plan.families['xcode']['state'], 'off')
+        self.assertEqual([(thing.key, thing.text) for thing in plan.things_to_check], [(
+            'job-not-judged:device_tests_ios',
+            "CI can't judge a change to the job `device_tests_ios`, because it has an `if`, and `device_tests` passes when a job is "
+            'skipped. Until you change that, the bot makes no Xcode or workload set updates.')])
 
     def test_without_apple_jobs_xcode_is_off_and_nothing_about_it_is_a_problem(self) -> None:
         # Arrange
@@ -1211,7 +1228,7 @@ class PartsThatAreOffTests(unittest.TestCase):
 
         # Assert
         self.assertNotIn('windows-2028', [change.new for change in plan.safe_changes])
-        self.assertEqual(keys(plan.things_to_check), ['job-not-in-needs:device_tests_windows'])
+        self.assertEqual(keys(plan.things_to_check), ['job-not-judged:device_tests_windows'])
         self.assertIn("doesn't move its runner label", plan.things_to_check[0].text)
 
 

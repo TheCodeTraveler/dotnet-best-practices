@@ -15,7 +15,8 @@ from .errors import PinnedVersionsFormatError
 from .markers import PIN_FILES
 from .pinned_versions import (ANDROID_JOB, DEFAULT_ANDROID_TARGET, DEVICE_TESTS_FILE, MOVABLE_RUNS_ON_LINE, REQUIRED_DEVICE_TESTS_JOB,
                               SHARED_ENV_FILE, SIXTEEN_KB_TARGET, WORKLOAD_SET_KEY, XCODE_VERSION_KEY, is_a_newer_label_of_the_same_family,
-                              parse_ubuntu_or_windows_label, read_android_legs, read_movable_runs_on_lines, split_into_lines)
+                              parse_ubuntu_or_windows_label, read_android_legs, read_device_test_jobs, read_movable_runs_on_lines,
+                              split_into_lines)
 from .version_numbers import GA_WORKLOAD_SET_PATTERN, major_minor, numeric_key, parse_android_level
 
 # A busy night's Android and Xcode edits plus one block per moved runs-on line; every block is still checked on its own.
@@ -145,7 +146,7 @@ class _EditableLinesOfBase:
         if base_number in self.movable_runs_on_lines:
             return _find_runner_label_move_problem(base_line, head_line)
         if base_number not in self.api_level_lines:
-            return 'only an api-level line of an Android leg in %s, or the runs-on label of a job that %s needs, may change' % (
+            return 'only an api-level line of an Android leg in %s, or the runs-on label of a job whose failure always fails %s, may change' % (
                 ANDROID_JOB, REQUIRED_DEVICE_TESTS_JOB)
         base_match = _API_LEVEL_LINE.match(base_line)
         head_match = _API_LEVEL_LINE.match(head_line)
@@ -273,21 +274,13 @@ def _device_tests_problems(path: str, base_text: str, base_lines: List[str], hea
                 if not removed_legs:
                     failure_without_removal = problems
                 continue
-            problems = _problems_of_removed_legs(path, removed_legs, head_text) + _problems_after_the_edit(path, head_text)
+            problems = _problems_of_removed_legs(path, removed_legs, head_text)
             if not problems:
                 return []
             if not removed_legs:
                 return problems
             failure_with_removal = failure_with_removal or problems
     return failure_with_removal or failure_without_removal or [_problem(path, 1, 'the file before the edit can\'t be read')]
-
-
-def _problems_after_the_edit(path: str, head_text: str) -> List[str]:
-    try:
-        read_android_legs(head_text)
-    except PinnedVersionsFormatError as error:
-        return [_problem(path, 1, 'the edited file can no longer be read: %s' % error)]
-    return []
 
 
 def validate_file_change(path: str, base_text: str, head_text: str) -> List[str]:
@@ -331,6 +324,14 @@ def validate_file_change(path: str, base_text: str, head_text: str) -> List[str]
     return problems
 
 
+def _find_problem_with_judging_shared_env(device_tests_text: str) -> Optional[str]:
+    try:
+        apple_jobs = read_device_test_jobs(split_into_lines(device_tests_text)).list_apple_jobs_to_update()
+    except PinnedVersionsFormatError as error:
+        return 'the jobs that judge it can\'t be read: %s' % error
+    return None if apple_jobs else 'CI doesn\'t judge the Apple jobs, so it can\'t judge this edit'
+
+
 def validate_changes(base_texts: Dict[str, str], head_texts: Dict[str, str]) -> List[str]:
     problems: List[str] = []
     total_blocks = 0
@@ -340,6 +341,10 @@ def validate_changes(base_texts: Dict[str, str], head_texts: Dict[str, str]) -> 
             continue
         problems.extend(validate_file_change(path, base_texts[path], head_texts[path]))
         total_blocks += count_changed_blocks(base_texts[path], head_texts[path])
+    if base_texts.get(SHARED_ENV_FILE) != head_texts.get(SHARED_ENV_FILE):
+        reason = _find_problem_with_judging_shared_env(base_texts.get(DEVICE_TESTS_FILE, ''))
+        if reason is not None:
+            problems.append(_problem(SHARED_ENV_FILE, 1, reason))
     if total_blocks > MAX_CHANGED_BLOCKS:
         problems.append('the edits have %d changed blocks in total, more than the %d the bot makes' % (total_blocks, MAX_CHANGED_BLOCKS))
     return problems

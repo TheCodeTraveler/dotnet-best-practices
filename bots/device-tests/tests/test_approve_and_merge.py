@@ -322,7 +322,7 @@ class RefusalTests(unittest.TestCase):
 
     def test_refuses_branch_for_a_fork(self) -> None:
         scenario = Scenario()
-        scenario.pull['head']['repo']['full_name'] = 'someone/Maui'
+        scenario.pull['head']['repo']['full_name'] = 'someone/my-app'
         self.assert_refused(scenario, 'branch')
 
     def test_refuses_branch_when_the_head_repository_is_gone(self) -> None:

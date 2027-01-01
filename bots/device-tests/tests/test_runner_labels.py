@@ -287,7 +287,7 @@ class PlanRunnerLabelMovesTests(unittest.TestCase):
         self.assertNotIn('sign', [change.pin.rsplit(':', 1)[1] for change in plan.safe_changes])
         self.assertEqual(plan.notes, [
             "The bot doesn't move `sign` on `windows-2025` (`device-tests.yml`) to `windows-2028`: it moves only the runs-on "
-            'line of a job that `device_tests` needs, which the required Device Tests check runs.'])
+            'line of a job whose failure always fails the required Device Tests check.'])
 
     def pinned_with_unmovable_sign(self) -> PinnedVersions:
         texts = repo_texts()

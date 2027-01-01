@@ -1,4 +1,4 @@
-"""Decides, before any write, whether the pull request step may push, and closes a pull request that main no longer needs."""
+"""Decides, before any write, whether the pull request step may push, and closes a pull request whose changes are no longer planned."""
 from __future__ import annotations
 
 import urllib.parse
@@ -10,7 +10,7 @@ from .errors import GitHubApiError
 from .markers import CLOSED_BY_BOT_MARKER
 from .token_owner import TokenStatus
 
-CLOSED_BY_BOT_NOTE = 'Closed by the bot: main no longer needs these changes.'
+CLOSED_BY_BOT_NOTE = "Closed by the bot: main has these changes already, or the bot can't make them any more. The newest run's summary says which."
 
 
 @dataclass

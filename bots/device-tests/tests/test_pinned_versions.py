@@ -6,6 +6,7 @@ import unittest
 from newest_xcode_and_os import pinned_versions as pv
 from newest_xcode_and_os.data_types import PinnedVersions, RunnerLabelOccurrence
 from newest_xcode_and_os.errors import PinnedVersionsFormatError
+from newest_xcode_and_os.pinned_versions import APPLE_JOBS, LAYER_JOBS
 
 from .helpers import fixture
 
@@ -32,6 +33,14 @@ def with_job_renamed(text: str, job_id: str) -> str:
 def without_need(text: str, job_id: str) -> str:
     needs = next(line for line in text.split('\n') if line.startswith('        needs: [ device_tests_'))
     return replaced_once(text, needs, re.sub(r' %s,?' % job_id, '', needs).replace(', ]', ' ]'))
+
+
+def with_line_in_job(text: str, job_id: str, line: str) -> str:
+    return replaced_once(text, '    %s:\n' % job_id, '    %s:\n        %s\n' % (job_id, line))
+
+
+def movable_jobs(pinned: PinnedVersions):
+    return sorted(occurrence.job_id for occurrence in pinned.ubuntu_and_windows_label_occurrences if occurrence.is_movable)
 
 
 class ReadFixtureTests(unittest.TestCase):
@@ -67,8 +76,8 @@ class ReadFixtureTests(unittest.TestCase):
         self.assertEqual({key: (value.value, value.line) for key, value in env.items()},
                          {'DeviceTests_WorkloadSet_Version': ('11.0.101.1', 6), 'DeviceTests_Xcode_Version': ('27.2', 7)})
 
-    def test_no_job_is_missing_or_left_out_of_needs(self) -> None:
-        self.assertEqual((self.pinned.missing_jobs, self.pinned.not_needed_jobs), ([], []))
+    def test_no_job_is_missing_and_ci_judges_every_job(self) -> None:
+        self.assertEqual((self.pinned.missing_jobs, self.pinned.not_judged_jobs), ([], {}))
 
     def test_survives_a_json_round_trip(self) -> None:
         again = PinnedVersions.from_json(self.pinned.to_json())
@@ -79,7 +88,7 @@ class ReadFixtureTests(unittest.TestCase):
         self.assertEqual(pinned.shared_env['DeviceTests_Xcode_Version'].value, '27.2')
 
 
-class MissingAndNotNeededJobTests(unittest.TestCase):
+class JobsThatTheBotLeavesAloneTests(unittest.TestCase):
     def test_without_the_android_job_there_are_no_android_entries(self) -> None:
         # Act
         pinned = read_with(device_tests=with_job_renamed(repo_texts()[0], 'device_tests_android_runtime'))
@@ -94,7 +103,7 @@ class MissingAndNotNeededJobTests(unittest.TestCase):
         pinned = read_with(device_tests=without_need(repo_texts()[0], 'device_tests_android_runtime'))
 
         # Assert
-        self.assertEqual(pinned.not_needed_jobs, ['device_tests_android_runtime'])
+        self.assertEqual(pinned.not_judged_jobs, {'device_tests_android_runtime': "`device_tests` doesn't need it"})
         self.assertEqual(pinned.android_legs, [])
         self.assertNotIn('device_tests_android_runtime',
                          [occurrence.job_id for occurrence in pinned.ubuntu_and_windows_label_occurrences if occurrence.is_movable])
@@ -123,8 +132,67 @@ class MissingAndNotNeededJobTests(unittest.TestCase):
         pinned = read_with(device_tests=without_need(repo_texts()[0], 'device_tests_maccatalyst'))
 
         # Assert
-        self.assertEqual(pinned.not_needed_jobs, ['device_tests_maccatalyst'])
+        self.assertEqual(list(pinned.not_judged_jobs), ['device_tests_maccatalyst'])
         self.assertIsNone(pinned.apple_label)
+
+    def test_a_job_that_can_be_skipped_or_can_hide_its_failure_is_left_alone(self) -> None:
+        for line, reason in (("if: github.event_name == 'push'", 'it has an `if`, and `device_tests` passes when a job is skipped'),
+                             ('continue-on-error: true', 'its `continue-on-error` hides a failure')):
+            for job_id in LAYER_JOBS:
+                with self.subTest((line, job_id)):
+                    # Arrange
+                    text = with_line_in_job(repo_texts()[0], job_id, line)
+
+                    # Act
+                    pinned = read_with(device_tests=text)
+
+                    # Assert
+                    self.assertEqual(pinned.not_judged_jobs, {job_id: reason})
+                    self.assertEqual(pinned.android_legs == [], job_id == 'device_tests_android_runtime')
+                    self.assertEqual(pinned.apple_label is None, job_id in APPLE_JOBS)
+                    self.assertNotIn(job_id, movable_jobs(pinned))
+
+    def test_an_if_or_a_continue_on_error_of_a_step_does_not_matter(self) -> None:
+        # Arrange
+        text = replaced_once(repo_texts()[0], '            -   name: Enable KVM\n',
+                             '            -   name: Enable KVM\n                if: always()\n                continue-on-error: true\n')
+
+        # Act
+        pinned = read_with(device_tests=text)
+
+        # Assert
+        self.assertEqual(pinned.not_judged_jobs, {})
+
+    def test_a_job_after_one_whose_failure_device_tests_can_miss_is_left_alone(self) -> None:
+        # Arrange
+        text = with_line_in_job(repo_texts()[0], 'device_tests_android_runtime', 'needs: device_tests_windows')
+        text = with_line_in_job(text, 'device_tests_windows', 'needs: [device_tests_android_build] # the app')
+
+        # Act
+        judged = read_with(device_tests=text)
+        not_judged = read_with(device_tests=without_need(text, 'device_tests_android_build'))
+
+        # Assert
+        self.assertEqual(judged.not_judged_jobs, {})
+        self.assertEqual(not_judged.not_judged_jobs, {
+            'device_tests_windows': 'it needs the job `device_tests_android_build`, and `device_tests` can miss a failure of that one',
+            'device_tests_android_runtime': 'it needs the job `device_tests_windows`, and `device_tests` can miss a failure of that one'})
+
+    def test_a_job_whose_needs_cannot_be_read_is_left_alone(self) -> None:
+        for needs in ('needs:\n            - device_tests_android_build', 'needs: [ device_tests_android_build,', "needs: 'device_tests_android_build'"):
+            with self.subTest(needs):
+                # Act
+                pinned = read_with(device_tests=with_line_in_job(repo_texts()[0], 'device_tests_windows', needs))
+
+                # Assert
+                self.assertEqual(pinned.not_judged_jobs, {'device_tests_windows': "its `needs` isn't a list on one line"})
+
+    def test_a_job_of_the_repos_own_that_can_be_skipped_is_not_movable(self) -> None:
+        # Act
+        pinned = read_with(device_tests=with_line_in_job(repo_texts()[0], 'device_tests_android_build', 'if: github.ref_name'))
+
+        # Assert
+        self.assertEqual(movable_jobs(pinned), ['device_tests_android_runtime', 'device_tests_windows'])
 
     def test_without_the_windows_job_the_other_parts_stay(self) -> None:
         # Act
@@ -169,7 +237,7 @@ class MissingAndNotNeededJobTests(unittest.TestCase):
         pinned = read_with(device_tests=text)
 
         # Assert
-        self.assertEqual(pinned.not_needed_jobs, ['device_tests_windows'])
+        self.assertEqual(list(pinned.not_judged_jobs), ['device_tests_windows'])
 
 
 class ErrorTests(unittest.TestCase):

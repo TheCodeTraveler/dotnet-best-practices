@@ -205,10 +205,14 @@ def _freeze_state_of(family_plan: FamilyPlan, reason_for_everything: Optional[st
     return _FamilyState()
 
 
+def _why_ci_cannot_judge(job_id: str, pinned: PinnedVersions) -> str:
+    return "CI can't judge a change to the job `%s`, because %s" % (job_id, pinned.not_judged_jobs[job_id])
+
+
 def _why_the_jobs_are_off(job_ids: Iterable[str], pinned: PinnedVersions) -> str:
-    not_needed = [job_id for job_id in job_ids if job_id in pinned.not_needed_jobs]
-    if not_needed:
-        return "device_tests doesn't need the job %s" % ' or '.join(not_needed)
+    not_judged = [_why_ci_cannot_judge(job_id, pinned) for job_id in job_ids if job_id in pinned.not_judged_jobs]
+    if not_judged:
+        return '; '.join(not_judged)
     return 'the workflow has no job %s' % ' or '.join(job_ids)
 
 
@@ -235,12 +239,11 @@ _WHAT_THE_BOT_SKIPS_WITHOUT = dict(
     **{ANDROID_JOB: 'makes no Android updates', WINDOWS_JOB: "doesn't move its runner label"})
 
 
-def _report_jobs_that_device_tests_does_not_need(pinned: PinnedVersions) -> List[ThingToCheck]:
+def _report_jobs_that_ci_cannot_judge(pinned: PinnedVersions) -> List[ThingToCheck]:
     return [ThingToCheck(
-        key='job-not-in-needs:%s' % job_id,
-        text="`device_tests` doesn't need the job `%s`, so CI can't judge a change to it, and the bot %s. Add the job to the "
-             '`needs` of `device_tests`.' % (job_id, _WHAT_THE_BOT_SKIPS_WITHOUT[job_id]))
-        for job_id in pinned.not_needed_jobs]
+        key='job-not-judged:%s' % job_id,
+        text='%s. Until you change that, the bot %s.' % (_why_ci_cannot_judge(job_id, pinned), _WHAT_THE_BOT_SKIPS_WITHOUT[job_id]))
+        for job_id in pinned.not_judged_jobs]
 
 
 def _carry_forward(pinned: PinnedVersions, base_texts: Mapping[str, str], family: str,
@@ -460,7 +463,7 @@ def build_plan(latest_versions_dir: str, macos_runner_images_dir: str, repo_root
     families_off = _find_families_that_are_off(pinned)
     states.update({family: _FamilyState('off', reason) for family, reason in families_off.items()})
     _note_what_is_off(plan, pinned, families_off)
-    _add_once_by_key(plan.things_to_check, _report_jobs_that_device_tests_does_not_need(pinned))
+    _add_once_by_key(plan.things_to_check, _report_jobs_that_ci_cannot_judge(pinned))
     plan.families = {family: {'state': state.state, 'reason': state.reason} for family, state in states.items()}
 
     safe_changes: List[SafeChange] = []

@@ -38,12 +38,13 @@ _MOVABLE_FAMILIES = ('ubuntu', 'windows')
 DUPLICATE_UBUNTU_OR_WINDOWS_LABEL_NOTE = ("The runner images README lists %s twice, so the bot doesn't move a job to it until it is "
                                           'listed once.')
 DUPLICATE_OTHER_LABEL_NOTE = 'The runner images README lists %s twice; the bot used the first row.'
-UNMOVED_PLACES_NOTE = ("The bot doesn't move %s to %s: it moves only the runs-on line of a job that `device_tests` needs, "
-                       'which the required ' + REQUIRED_CHECK_NAME + ' check runs.')
+UNMOVED_PLACES_NOTE = ("The bot doesn't move %s to %s: it moves only the runs-on line of a job whose failure always "
+                       'fails the required ' + REQUIRED_CHECK_NAME + ' check.')
 NOT_GA_YET_NOTE = "The runner images README lists %s (%s), so the bot doesn't move the %s jobs to it: it moves only to GA labels."
 ARM_IMAGE_NOTE = "The runner images README lists %s on an %s image, so the bot doesn't move the x64 %s jobs to it."
 NO_TARGET_REASON = ' The README lists no newer GA %s label that the bot can move to yet; the bot moves the jobs once it does.'
-UNMOVABLE_REASON = ' The bot moves only the runs-on line of a job that `device_tests` needs; move %s yourself.'
+UNMOVABLE_REASON = (' The bot moves only the runs-on line of a job whose failure always fails the required ' + REQUIRED_CHECK_NAME
+                    + ' check; move %s yourself.')
 NOT_IN_TONIGHTS_PULL_REQUEST_REASON = (" The bot isn't moving the jobs to %s tonight: a person closed the bump pull request that held the move "
                                        "(run the workflow with `reopen-rejected` to bring it back), or another item here holds it back.")
 

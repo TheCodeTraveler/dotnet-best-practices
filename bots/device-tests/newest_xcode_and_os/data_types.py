@@ -82,7 +82,7 @@ class AppleLabel:
 class PinnedVersions:
     shared_env: Dict[str, EnvValue]
     missing_jobs: List[str]
-    not_needed_jobs: List[str]
+    not_judged_jobs: Dict[str, str]  # with the reason
     android_legs: List[AndroidLeg]  # empty when the bot leaves Android alone
     apple_label: Optional[AppleLabel]  # None when the bot leaves the Xcode and the workload set alone
     runner_labels: Dict[str, List[str]]
@@ -94,7 +94,7 @@ class PinnedVersions:
         return {
             'shared_env': {key: value.to_json() for key, value in self.shared_env.items()},
             'missing_jobs': list(self.missing_jobs),
-            'not_needed_jobs': list(self.not_needed_jobs),
+            'not_judged_jobs': dict(self.not_judged_jobs),
             'android_legs': [leg.to_json() for leg in self.android_legs],
             'apple_label': None if self.apple_label is None else self.apple_label.to_json(),
             'runner_labels': {family: list(labels) for family, labels in self.runner_labels.items()},
@@ -109,7 +109,7 @@ class PinnedVersions:
         return cls(
             shared_env={key: EnvValue.from_json(value) for key, value in data['shared_env'].items()},
             missing_jobs=list(data['missing_jobs']),
-            not_needed_jobs=list(data['not_needed_jobs']),
+            not_judged_jobs=dict(data['not_judged_jobs']),
             android_legs=[AndroidLeg.from_json(leg) for leg in data['android_legs']],
             apple_label=None if apple_label is None else AppleLabel.from_json(apple_label),
             runner_labels={family: list(labels) for family, labels in data['runner_labels'].items()},

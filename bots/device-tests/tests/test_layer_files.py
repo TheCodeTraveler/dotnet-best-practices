@@ -59,7 +59,7 @@ class LayerFilesTests(unittest.TestCase):
         pinned = read_pinned(self.texts)
 
         # Assert
-        self.assertEqual((jobs.missing, jobs.not_needed), ([], []))
+        self.assertEqual((jobs.missing, jobs.not_judged), ([], {}))
         self.assertTrue(pinned.android_legs)
         self.assertEqual([occurrence.job_id for occurrence in pinned.apple_label.occurrences], list(APPLE_JOBS))
         self.assertEqual(sorted(movable_labels(pinned)), sorted([ANDROID_JOB, WINDOWS_JOB]))
@@ -84,8 +84,14 @@ class LayerFilesTests(unittest.TestCase):
                 self.assertTrue(is_apple == (job_id in APPLE_JOBS), label)
                 self.assertTrue(is_apple or parse_ubuntu_or_windows_label(label) is not None, label)
 
-    def test_the_job_device_tests_has_the_name_of_the_check_that_the_bot_names(self) -> None:
-        self.assertIn('        name: %s' % REQUIRED_CHECK_NAME, self.block_of(REQUIRED_DEVICE_TESTS_JOB))
+    def test_the_job_device_tests_has_the_name_of_the_check_that_the_bot_names_and_always_runs(self) -> None:
+        # Act
+        block = self.block_of(REQUIRED_DEVICE_TESTS_JOB)
+
+        # Assert
+        self.assertIn('        name: %s' % REQUIRED_CHECK_NAME, block)
+        # Without it the job is skipped when a test job fails, and GitHub counts a skipped required check as passed.
+        self.assertIn('        if: ${{ always() }}', block)
 
     def test_shared_env_holds_every_value_that_the_workflow_uses_and_no_other(self) -> None:
         # Act

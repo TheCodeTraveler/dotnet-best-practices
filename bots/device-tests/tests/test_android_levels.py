@@ -48,7 +48,7 @@ AFTER_38_0_SIXTEEN_KB_MERGED = LEGS_TODAY_AT_FIXTURE_LINES + [leg('38.0', SIXTEE
 
 def pinned_versions(legs: List[AndroidLeg]) -> PinnedVersions:
     return PinnedVersions(
-        shared_env={}, missing_jobs=[], not_needed_jobs=[], android_legs=list(legs),
+        shared_env={}, missing_jobs=[], not_judged_jobs={}, android_legs=list(legs),
         apple_label=AppleLabel(label='xcode-27', occurrences=[]), runner_labels={}, android_include_line=49,
         android_dash_prefix=DASH_PREFIX)
 

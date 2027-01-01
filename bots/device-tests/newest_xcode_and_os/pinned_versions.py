@@ -50,6 +50,9 @@ _RUNS_ON_VALUE = re.compile(r'^\s*runs-on:[ \t]*(.+?)\s*$')
 _UBUNTU_LABEL = re.compile(r'ubuntu-(\d+)\.(\d+)', re.ASCII)
 _WINDOWS_LABEL = re.compile(r'windows-(\d{4})', re.ASCII)
 _DEVICE_TESTS_NEEDS = re.compile(r'^        needs:[ \t]*\[([^\]]*)\][ \t]*(?:#.*)?$', re.ASCII)
+_NEEDS_OF_A_JOB = re.compile(r'^        needs:[ \t]*(.*?)[ \t]*(?:#.*)?$', re.ASCII)
+_IF_OF_A_JOB = re.compile(r'^        if:')
+_CONTINUE_ON_ERROR_OF_A_JOB = re.compile(r'^        continue-on-error:')
 JOB_ID = re.compile(r'[A-Za-z0-9_-]+', re.ASCII)
 MOVABLE_RUNS_ON_LINE = re.compile(r'^(?P<key>        runs-on:[ \t]*)(?P<label>[a-z0-9.-]+)(?P<rest>[ \t]*)$', re.ASCII)
 _RUNNER_FAMILIES = (
@@ -101,16 +104,16 @@ class AndroidLegsRead(NamedTuple):
 
 
 class DeviceTestJobs(NamedTuple):
-    needed: List[str]  # every job that device_tests needs
+    judged: List[str]  # every job whose failure always fails device_tests
     missing: List[str]  # jobs of the layer that the workflow doesn't have
-    not_needed: List[str]  # jobs of the layer that it has and device_tests doesn't need
+    not_judged: Dict[str, str]  # jobs of the layer that it has but whose failure device_tests can miss, with the reason
 
     def can_update(self, job_id: str) -> bool:
-        return job_id not in self.missing and job_id not in self.not_needed
+        return job_id not in self.missing and job_id not in self.not_judged
 
     def list_apple_jobs_to_update(self) -> List[str]:
         """Both jobs build with the one Xcode of shared.env, so one that CI can't judge holds that Xcode for both."""
-        if any(job_id in self.not_needed for job_id in APPLE_JOBS):
+        if any(job_id in self.not_judged for job_id in APPLE_JOBS):
             return []
         return [job_id for job_id in APPLE_JOBS if job_id not in self.missing]
 
@@ -273,7 +276,7 @@ def _android_level_of(entry: MatrixEntry, where: str) -> AndroidLevel:
 
 
 def read_android_legs(device_tests_text: str) -> AndroidLegsRead:
-    """No entries when the bot leaves Android alone: the job is missing or device_tests doesn't need it."""
+    """No entries when the bot leaves Android alone: the job is missing or CI can't judge it."""
     where = '%s job %s' % (DEVICE_TESTS_FILE, ANDROID_JOB)
     lines = split_into_lines(device_tests_text)
     if not read_device_test_jobs(lines).can_update(ANDROID_JOB):
@@ -383,18 +386,53 @@ def _has_job(lines: List[str], job_id: str) -> bool:
     return True
 
 
+def _read_needs_of_job(block: List[str]) -> Optional[List[str]]:
+    """None when the needs are not one job id or a list on one line."""
+    values = [match.group(1) for match in map(_NEEDS_OF_A_JOB.match, block) if match is not None]
+    if not values:
+        return []
+    value = values[0][1:-1] if values[0].startswith('[') and values[0].endswith(']') else values[0]
+    job_ids = [job_id.strip() for job_id in value.split(',')]
+    return job_ids if all(JOB_ID.fullmatch(job_id) for job_id in job_ids) else None
+
+
+def _find_why_device_tests_can_miss_a_failure(lines: List[str], needed: List[str]) -> Dict[str, str]:
+    """device_tests passes when a job that it needs is skipped, and a job is skipped by its own `if` or when a job before it fails."""
+    reasons: Dict[str, str] = {}
+    needs_of_job: Dict[str, List[str]] = {}
+    for job_id in needed:
+        first, last = find_job_block(lines, job_id)
+        block = lines[first - 1:last]
+        needs = _read_needs_of_job(block)
+        needs_of_job[job_id] = needs or []
+        if any(_IF_OF_A_JOB.match(line) for line in block):
+            reasons[job_id] = 'it has an `if`, and `device_tests` passes when a job is skipped'
+        elif any(_CONTINUE_ON_ERROR_OF_A_JOB.match(line) for line in block):
+            reasons[job_id] = 'its `continue-on-error` hides a failure'
+        elif needs is None:
+            reasons[job_id] = "its `needs` isn't a list on one line"
+    for _ in needed:
+        for job_id in needed:
+            missed = [other for other in needs_of_job[job_id] if other not in needed or other in reasons]
+            if missed and job_id not in reasons:
+                reasons[job_id] = 'it needs the job `%s`, and `device_tests` can miss a failure of that one' % missed[0]
+    return reasons
+
+
 def read_device_test_jobs(lines: List[str]) -> DeviceTestJobs:
     present = [job_id for job_id in LAYER_JOBS if _has_job(lines, job_id)]
     needed = read_jobs_that_device_tests_needs(lines)
-    return DeviceTestJobs(needed=needed,
+    reasons = _find_why_device_tests_can_miss_a_failure(lines, needed)
+    reasons.update({job_id: "`device_tests` doesn't need it" for job_id in present if job_id not in needed})
+    return DeviceTestJobs(judged=[job_id for job_id in needed if job_id not in reasons],
                           missing=[job_id for job_id in LAYER_JOBS if job_id not in present],
-                          not_needed=[job_id for job_id in present if job_id not in needed])
+                          not_judged={job_id: reasons[job_id] for job_id in present if job_id in reasons})
 
 
 def _read_runner_labels(lines: List[str]) -> Tuple[Dict[str, List[str]], List[RunnerLabelOccurrence]]:
     families: Dict[str, List[str]] = {name: [] for name, _ in _RUNNER_FAMILIES}
     occurrences: List[RunnerLabelOccurrence] = []
-    needed_jobs = read_jobs_that_device_tests_needs(lines)
+    judged_jobs = read_device_test_jobs(lines).judged
     job_id = ''
     is_in_jobs = False
     for number, line in enumerate(lines, start=1):
@@ -421,7 +459,7 @@ def _read_runner_labels(lines: List[str]) -> Tuple[Dict[str, List[str]], List[Ru
                 families[name].append(label)
         if parse_ubuntu_or_windows_label(label) is not None:
             movable_match = MOVABLE_RUNS_ON_LINE.fullmatch(line)
-            is_movable = job_id in needed_jobs and movable_match is not None and movable_match.group('label') == label
+            is_movable = job_id in judged_jobs and movable_match is not None and movable_match.group('label') == label
             occurrences.append(RunnerLabelOccurrence(DEVICE_TESTS_FILE, number, job_id, label, is_movable))
 
     movable_per_job: Dict[str, int] = {}
@@ -479,7 +517,7 @@ def read_pinned_versions_from_texts(device_tests: str, shared_env: str) -> Pinne
     return PinnedVersions(
         shared_env=_read_shared_env(shared_env),
         missing_jobs=jobs.missing,
-        not_needed_jobs=jobs.not_needed,
+        not_judged_jobs=jobs.not_judged,
         android_legs=android_legs,
         apple_label=_read_apple_label(lines, jobs.list_apple_jobs_to_update()),
         runner_labels=runner_labels,
