@@ -36,10 +36,10 @@ function Invoke-Native([scriptblock] $command) {
     if ($LASTEXITCODE) { throw "Failed with exit code ${LASTEXITCODE}: $command" }
 }
 
-# The time limit of each run, in minutes. XHarness counts the app's start in it, and on a new iOS simulator of a GitHub runner
-# the start alone took 2 to 4 minutes.
-$timeoutMinutes = $Platform -eq 'ios' ? 8 : 3
-# iOS: the one simulator of all runs, as a CI job has one. A new one takes minutes to create and boot, and its first app start minutes more.
+# The time limit of each run, in minutes. It covers all that XHarness does before the first test: on a GitHub runner with a new iOS
+# simulator, finding the simulator, installing and starting the app took 2 to 8 minutes.
+$timeoutMinutes = $Platform -eq 'ios' ? 15 : 3
+# iOS: the one simulator of all runs, as a CI job has one. Creating and booting one takes minutes on a GitHub runner.
 $simulator = $null
 
 # The processes of this run's app that are still there.

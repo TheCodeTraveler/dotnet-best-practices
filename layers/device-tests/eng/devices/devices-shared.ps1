@@ -852,9 +852,14 @@ function Get-DeviceTestVerdict {
         # XHarness can report a run that it stopped at -Timeout as a launch failure (83), which is retried, or as a crash (80). On the iOS
         # simulator an app whose runner never started stays a launch failure: there the simulator can be at fault.
         $consolePath = Join-Path $Directory 'xharness-console.log'
-        if ((Test-DeviceTestTextInFile -Path $consolePath -Text 'Run timed out after') -and ($Platform -eq 'maccatalyst' -or (Test-DeviceTestTextInFile -Path $consolePath -Text $script:XHarnessRunnerStartMarker))) {
-            $ranOutOfTime = $true
-            $reasons.Add('the tests were still running at -Timeout')
+        if (Test-DeviceTestTextInFile -Path $consolePath -Text 'Run timed out after') {
+            if ($Platform -eq 'maccatalyst' -or (Test-DeviceTestTextInFile -Path $consolePath -Text $script:XHarnessRunnerStartMarker)) {
+                $ranOutOfTime = $true
+                $reasons.Add('the run did not finish within -Timeout')
+            }
+            else {
+                $reasons.Add('the run did not finish within -Timeout, and the log does not show that the tests started')
+            }
         }
 
         $xharness = Read-XHarnessResult -Directory $Directory

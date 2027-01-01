@@ -37,10 +37,10 @@ jobs:
       fail-fast: false
       matrix:
         # The first runs on GitHub took 19 minutes on Android, 14 on Windows and 13 on Mac Catalyst. iOS takes longest, because an app
-        # takes minutes to start on a new simulator there. No iOS run has finished yet.
+        # takes minutes to start on a simulator there. No iOS run has finished yet, so its limit is an estimate.
         include:
           - { platform: android, os: ubuntu-26.04, workload: maui-android, minutes: 45 }
-          - { platform: ios, os: xcode-27, workload: maui, minutes: 90 }
+          - { platform: ios, os: xcode-27, workload: maui, minutes: 120 }
           - { platform: maccatalyst, os: xcode-27, workload: maui, minutes: 45 }
           - { platform: windows, os: windows-2025, workload: maui, minutes: 45 }
     steps:
