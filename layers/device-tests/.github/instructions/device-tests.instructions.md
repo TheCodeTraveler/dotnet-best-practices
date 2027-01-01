@@ -67,7 +67,7 @@ Why: each test gets its own `MauiApp`, set up like the app.
 
 Give every test class one `[Category(TestCategory.X)]`, with a constant in `TestCategory.cs` named after the feature. Never write the name as a string. Only `RequiresUserInteraction` may be added, on a method.
 
-Why: `-TestFilter 'Category=X'` runs a feature alone, and on Windows a test without a category doesn't run when a filter is set.
+Why: `-TestFilter 'Category=X'` runs a feature alone. A test without a category runs with every such filter, and one with two features runs with neither.
 
 ### Don't run tests that share the window side by side
 <!-- since 2026-12-27 -->
