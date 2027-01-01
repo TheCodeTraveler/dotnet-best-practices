@@ -35,7 +35,7 @@ They use xUnit v2, the runner of dotnet/maui and [XHarness](https://github.com/d
 
 You can rename the `MyApp.DeviceTests` folder and project. Keep the `.DeviceTests` ending, and rename the `namespace` lines too. Updates then leave the app's files alone.
 
-In Visual Studio, copy the two entries of [NuGet.config](NuGet.config) into the `NuGet.config` in the root of your repo. Visual Studio reads only that one when it restores a solution.
+For Visual Studio, copy the two entries of [NuGet.config](NuGet.config) into the `NuGet.config` in the root of your repo. [It restores a solution without the files in project folders](https://learn.microsoft.com/nuget/consume-packages/configuring-nuget-behavior).
 
 ## Write a test
 
