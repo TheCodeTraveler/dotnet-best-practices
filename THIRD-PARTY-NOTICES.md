@@ -14,10 +14,13 @@ Adapted files:
 * The templates and workflows under `layers/github/.github/`
 * The rule files: `AGENTS.md`, `CONTRIBUTING.md` and the instruction files under `layers/`
 * The device tests in `layers/device-tests/`: the test runner and helpers, the scripts in `eng/devices/` and the workflow
+* The bot in `bots/device-tests/`, with its tests and test data
 
 Much of the device test runner, its helpers and scripts comes from [.NET MAUI](https://github.com/dotnet/maui), by way of the .NET MAUI Community Toolkit. The copied files say where they come from, and the folders that hold them have a copy of its license, `LICENSE-dotnet-maui.txt`.
 
 The visual runner began as [xunit/devices.xunit](https://github.com/xunit/devices.xunit) ([Apache License 2.0](https://github.com/xunit/devices.xunit/blob/master/license.txt), .NET Foundation), and .NET MAUI publishes its version under MIT.
+
+The bot's test data in `bots/device-tests/tests/fixtures/` is taken from public files, and the `SOURCES.md` files there say from where. It includes parts of the README of [actions/runner-images](https://github.com/actions/runner-images), Copyright (c) GitHub, under the [MIT License](https://github.com/actions/runner-images/blob/main/LICENSE).
 
 Thank you to everyone who has contributed to those projects.
 

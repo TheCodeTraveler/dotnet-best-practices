@@ -30,6 +30,26 @@ jobs:
       - name: Test
         run: pwsh tests/apply.tests.ps1
 
+  bot:
+    name: Xcode and OS bot tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Generate the Turkish locale
+        run: sudo locale-gen tr_TR.UTF-8
+
+      # The bot reads machine data, which must not depend on the locale. Turkish case mapping breaks the most code.
+      - name: Test in the default, C and Turkish locales
+        run: |
+          run_tests() { python3 -I -m unittest discover -s bots/device-tests -t bots/device-tests "$@"; }
+          run_tests -v
+          LANG=C LC_ALL=C run_tests
+          LANG=tr_TR.UTF-8 LC_ALL=tr_TR.UTF-8 run_tests
+
   workflows:
     name: Check the workflows
     runs-on: ubuntu-latest
