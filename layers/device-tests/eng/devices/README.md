@@ -85,8 +85,19 @@ On CI, a failure of the device or the tools (78, 81, 83, 84, 86 and 88 to 92) is
 
 `.github/workflows/device-tests.yml` runs on every pull request: Android, the iOS simulator, Mac Catalyst and Windows, packaged and unpackaged. Require its check `Device Tests` in your ruleset. You can also start it by hand with a filter.
 
-`.github/workflows/shared.env` names the .NET workload set and its Xcode. Change the two together. If `global.json` names a workload set too, keep them the same: this workflow uses the one in `shared.env`.
+`.github/workflows/shared.env` names the .NET workload set and its Xcode. Change the two together. This workflow uses that set, even when `global.json` names another one. The one in `global.json` is for your computer and the build workflow, and you move it yourself.
+
+## Newer Xcode and OS versions
+
+Every night, `.github/workflows/nightly-newest-xcode-and-os.yml` looks for newer releases and opens a pull request that changes `shared.env` and `device-tests.yml`. [Set it up](https://github.com/TheCodeTraveler/dotnet-best-practices#newest-xcode-and-os-versions) first.
+
+The bot reads both files by name and shape, so keep these when you edit them:
+
+* The two names in `shared.env`.
+* The job ids `device_tests_android_runtime`, `device_tests_ios`, `device_tests_maccatalyst`, `device_tests_windows` and `device_tests`. The bot updates only what your jobs use, so you can delete a platform's job, but not `device_tests`.
+* In `device_tests`, a `needs: [ ... ]` list on one line that names each platform job you keep.
+* The indentation, a `runs-on` label without quotes or a comment, and each `api-level` in single quotes. The bot moves only the highest level.
 
 ## Where this comes from
 
-The scripts are those of the [.NET MAUI Community Toolkit](https://github.com/CommunityToolkit/Maui), which follow [dotnet/maui's](https://github.com/dotnet/maui/tree/main/eng/devices). Both are MIT licensed: see [LICENSE-CommunityToolkit-Maui.txt](LICENSE-CommunityToolkit-Maui.txt) and [LICENSE-dotnet-maui.txt](LICENSE-dotnet-maui.txt).
+The scripts are those of the [.NET MAUI Community Toolkit](https://github.com/CommunityToolkit/Maui), which follow [dotnet/maui's](https://github.com/dotnet/maui/tree/main/eng/devices). The nightly bot is the toolkit's too. Both projects are MIT licensed: see [LICENSE-CommunityToolkit-Maui.txt](LICENSE-CommunityToolkit-Maui.txt) and [LICENSE-dotnet-maui.txt](LICENSE-dotnet-maui.txt).

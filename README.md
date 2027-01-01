@@ -16,7 +16,7 @@ Pick the layers a repo needs. You don't have to take them all. Start with `every
 | `library` | libraries shipped as packages | XML docs, trimming and NativeAOT checks in every build and with a published app, library rules |
 | `maui` | .NET MAUI apps, controls and libraries | platform file suffixes, XAML errors, [16 KB page checks](layers/maui/.github/instructions/maui.instructions.md#android-apps-work-with-16-kb-memory-pages) for Android apps, MAUI, memory leak and sample page rules |
 | `generators` | source generators, analyzers and code fixes | source generator rules |
-| `device-tests` | code that needs a device, such as MAUI handlers and platform APIs | a test app for Android, iOS, Mac Catalyst and Windows, the scripts and CI workflow that run it, device test rules |
+| `device-tests` | code that needs a device, such as MAUI handlers and platform APIs | a test app for Android, iOS, Mac Catalyst and Windows, the scripts and CI workflow that run it, a [nightly bot for newer Xcode and OS versions](#newest-xcode-and-os-versions), device test rules |
 | `docs` | repos with written docs | documentation rules |
 | `ai-agents` | repos where AI agents work | rules for AI agents |
 
@@ -178,6 +178,7 @@ With the `github` layer:
 With the `device-tests` layer:
 
 * In your ruleset, require the check `Device Tests`. Its [workflow](layers/device-tests/.github/workflows/device-tests.yml) runs on every pull request.
+* For the nightly pull request with newer Xcode and OS versions: [set up its bot](#newest-xcode-and-os-versions).
 * Each run has five jobs that build and test an app, two of them on macOS. A public repository pays nothing for GitHub's standard runners. A private one pays for the minutes, and [macOS minutes cost far more than Linux ones](https://docs.github.com/billing/reference/actions-runner-pricing).
 
 With the `dotnet` layer:
@@ -233,7 +234,7 @@ pwsh ../dotnet-best-practices/apply.ps1
 
 The script merges what changed here into your files, and keeps [what you changed](#keep-your-own-exceptions). It stages the changes and never commits.
 
-It names the commit that it took and its date, and lists the commits since your last update that touched your layers. An old date means that your clone needs a `git pull`.
+It names the commit that it took and its date, and lists the commits since your last update that touched your layers or their bots. An old date means that your clone needs a `git pull`.
 
 When it adds a workflow, set its `SOLUTION`, `runs-on` and extra steps as in [Set up GitHub](#set-up-github) before you commit.
 
@@ -279,6 +280,57 @@ What you trust:
 * The next job puts the files that the script changed into the pull request. With the token, the workflows in that pull request run before you merge, with your secrets. So a harmful commit here could reach them.
 
 To stop the bot, disable it (`gh workflow disable best-practices-updates.yml`) or delete the file. Updates don't bring a deleted file back. In a public repo without activity for 60 days, GitHub turns the schedule off. Turn it on again with `gh workflow enable best-practices-updates.yml`.
+
+## Newest Xcode and OS versions
+
+With the `device-tests` layer, [a nightly bot](layers/device-tests/.github/workflows/nightly-newest-xcode-and-os.yml) keeps the tests current. It moves:
+
+* the .NET workload set, together with the Xcode that it needs
+* the Xcode runner image, such as `xcode-27` to `xcode-28`
+* the highest Android API level that you test
+* the Ubuntu and Windows runner images of the test jobs
+
+Its changes go into one pull request, which edits only `shared.env` and `device-tests.yml`. What it can't do goes into one issue, which says what to do. It takes releases only: no beta, release candidate or preview, and no runner image that GitHub marks as preview or deprecated. A new .NET major, package versions and the workload set in `global.json` stay yours.
+
+### Set up the bot
+
+The bot needs Issues turned on, and a token. Without the token it opens no pull request, and the issue has the patch.
+
+1. Create a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new?name=XCODE_AND_OS_TOKEN&expires_in=366&contents=write&pull_requests=write&workflows=write) for this repository only. The link fills in write access to **Contents**, **Pull requests** and **Workflows**. GitHub's own token can't push workflow files, and its pull requests start no CI.
+2. Store the token in an environment that only your default branch may use. Run these in your repo, with the name of your default branch in place of `main`. The last one asks for the token:
+
+   ```shell
+   gh api -X PUT "repos/{owner}/{repo}/environments/xcode-and-os" -F "deployment_branch_policy[protected_branches]=false" -F "deployment_branch_policy[custom_branch_policies]=true"
+   gh api -X POST "repos/{owner}/{repo}/environments/xcode-and-os/deployment-branch-policies" -f name=main
+   gh secret set XCODE_AND_OS_TOKEN --env xcode-and-os
+   ```
+
+Why not `BEST_PRACTICES_TOKEN`: a workflow on any branch can read a repository secret. Only one job of this bot gets its token, to check it and to open the pull request. Approving and merging use GitHub's own token, so your ruleset still counts.
+
+### Let its pull request merge by itself
+
+It merges when the required checks pass, if the repo has:
+
+* a ruleset on the default branch that requires the check `Device Tests`. The bot can't read classic branch protection.
+* auto-merge and squash merging, both turned on under **Settings**, **General**.
+* only if the ruleset requires a review: one required approval, with "Require approval of the most recent reviewable push" or "Dismiss stale pull request approvals when new commits are pushed". Also turn on "Allow GitHub Actions to create and approve pull requests" under **Settings**, **Actions**, **General**.
+
+Otherwise the pull request waits for you, and the issue says why. If the ruleset wants two approvals or a code owner, a person has to approve too, and it can't be the token's owner.
+
+### Day to day
+
+* Close the pull request to reject its versions. Only newer ones come after that. To get the rejected ones back: `gh workflow run nightly-newest-xcode-and-os.yml -f reopen-rejected=true`.
+* Once a person commits to its branch, the bot leaves the pull request to you.
+* Closing the issue hides what it lists. A problem that turns the run red comes back while it lasts.
+* To see what the bot would do, run `gh workflow run nightly-newest-xcode-and-os.yml -f dry-run=true` and read the run summary. It changes nothing.
+* Two weeks before the token expires, the issue warns you. Create a new one and store it with the last command above.
+* To stop the bot, disable it (`gh workflow disable nightly-newest-xcode-and-os.yml`) or delete the file. Updates don't bring a deleted file back. In a public repo without activity for 60 days, GitHub turns the schedule off. Turn it on again with `gh workflow enable nightly-newest-xcode-and-os.yml`.
+
+### What you trust, and what it costs
+
+* The bot's code isn't copied into your repo. Each run fetches it from this repo, at the commit in `.github/best-practices.json`, so it changes only when you merge an update. It runs with your token: a harmful commit here could reach your repo that way.
+* A private repository needs a paid GitHub plan for environment secrets, rulesets and auto-merge. The bot's short macOS job every night costs minutes there.
+* If a ruleset has Copilot review each push, each push of the bot is a review, billed to the token's owner or your organization. The bot pushes when something is new, and again when `main` moved while its pull request is open.
 
 ## Keep your own exceptions
 
