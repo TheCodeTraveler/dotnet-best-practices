@@ -70,8 +70,10 @@ function Test-Run {
     $log = Join-Path $Folder "$Name-$RunPlatform.log"
     # On Windows, Windows PowerShell as in the layer's workflow: it has the cmdlets that install a packaged app.
     $shell = $IsWindows ? 'powershell' : 'pwsh'
+    # One retry, as on CI, for a failure of the device or the tools, such as an iOS simulator that doesn't start an app.
     $command = @('-NoProfile') + ($IsWindows ? @('-ExecutionPolicy', 'Bypass') : @()) + @(
-        '-File', 'eng/devices/run.ps1', '-Platform', $RunPlatform, '-Configuration', $Configuration, '-Timeout', '00:03:00', '-Results', $results) + $Arguments
+        '-File', 'eng/devices/run.ps1', '-Platform', $RunPlatform, '-Configuration', $Configuration, '-Timeout', '00:03:00',
+        '-InfraRetries', '1', '-Results', $results) + $Arguments
     if ($DeviceId) { $command += '-DeviceId', $DeviceId }
 
     # The errors of a broken run are expected, so GitHub must not mark this job with them, or add the run to the job's summary.
