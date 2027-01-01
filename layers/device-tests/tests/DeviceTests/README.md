@@ -36,7 +36,7 @@ They use xUnit v2, the runner of dotnet/maui and [XHarness](https://github.com/d
    <TargetFrameworks Condition="!$([MSBuild]::IsOSPlatform('linux'))">$(TargetFrameworks);$(NetVersion)-ios</TargetFrameworks>
    ```
 
-   For Mac Catalyst, add `;$(NetVersion)-maccatalyst` to the second line. For Windows, add a third line like the second, with `$(NetVersion)-windows10.0.19041.0` and the condition `$([MSBuild]::IsOSPlatform('windows'))`. In `.github/workflows/device-tests.yml`, add the line `if: false` below `timeout-minutes` in the jobs of the other platforms. Don't delete them, or updates of the workflow will conflict. From here on, name your platforms with `-Platform`: without it, `run.ps1` tries the others too, and fails.
+   For Mac Catalyst, add `;$(NetVersion)-maccatalyst` to the second line. For Windows, add a third line like the second, with `$(NetVersion)-windows10.0.19041.0` and the condition `$([MSBuild]::IsOSPlatform('windows'))`. In `.github/workflows/device-tests.yml`, add the line `if: false` above `name` in the jobs of the other platforms. Don't delete them, or updates of the workflow will conflict. From here on, name your platforms with `-Platform`: without it, `run.ps1` tries the others too, and fails.
 5. In `MauiProgram.ConfigureApp`, add what your library needs, for example `builder.UseMyLibrary()`.
 6. Add a constant for your feature to `TestCategory.cs`.
 7. Copy `ExampleTests*.cs` and change them to your control. Delete the examples once you have your own tests, but keep `TestCategoryTests.cs`.
