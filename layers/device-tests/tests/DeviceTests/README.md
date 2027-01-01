@@ -36,7 +36,7 @@ They use xUnit v2, the runner of dotnet/maui and [XHarness](https://github.com/d
    <TargetFrameworks Condition="!$([MSBuild]::IsOSPlatform('linux'))">$(TargetFrameworks);$(NetVersion)-ios</TargetFrameworks>
    ```
 
-   For Mac Catalyst, add `;$(NetVersion)-maccatalyst` to the second line. For Windows, add a third line like the second, with `$(NetVersion)-windows10.0.19041.0` and the condition `$([MSBuild]::IsOSPlatform('windows'))`. In `.github/workflows/device-tests.yml`, delete the jobs of the other platforms and take them out of `needs` of the job `device_tests`. From here on, name your platforms with `-Platform`: without it, `run.ps1` tries the others too, and fails.
+   For Mac Catalyst, add `;$(NetVersion)-maccatalyst` to the second line. For Windows, add a third line like the second, with `$(NetVersion)-windows10.0.19041.0` and the condition `$([MSBuild]::IsOSPlatform('windows'))`. In `.github/workflows/device-tests.yml`, add the line `if: false` below `timeout-minutes` in the jobs of the other platforms. Don't delete them, or updates of the workflow will conflict. From here on, name your platforms with `-Platform`: without it, `run.ps1` tries the others too, and fails.
 5. In `MauiProgram.ConfigureApp`, add what your library needs, for example `builder.UseMyLibrary()`.
 6. Add a constant for your feature to `TestCategory.cs`.
 7. Copy `ExampleTests*.cs` and change them to your control. Delete the examples once you have your own tests, but keep `TestCategoryTests.cs`.
@@ -86,3 +86,34 @@ In the namespace `DeviceTests.Shared`:
 ## Run from an IDE
 
 Set `MyApp.DeviceTests` as the startup project, pick a device and run. Without the scripts, the app shows a visual runner: pick tests and run them, also those that need a person.
+
+## Option: device tests with `dotnet test`
+
+**Experimental.** [Microsoft.Maui.Testing](https://github.com/dotnet/maui-labs/tree/main/src/Testing) is a preview without support. The recommended way stays the runner above.
+
+**Works** (preview.19, .NET 11.0.101, 2027-01-01):
+- MSTest on an Android emulator, iOS simulator and Mac Catalyst: async, parameterized and UI thread tests, and controls in a real window
+- `--device`, `--timeout`, Release builds
+- Android: every crash we tried fails the run.
+
+**Doesn't work:**
+- iOS: a crash ends in "Passed", exit code 0. Later tests are lost.
+- iOS and Android: `dotnet run` returns 0 even when tests fail.
+- Mac Catalyst: an unhandled exception on the UI thread passes.
+- iOS and Android: `--filter` and `--coverage` stop the run, on iOS also `--report-trx`.
+- Windows isn't supported.
+- NUnit (adapter 5.2.0) and xUnit (with a workaround) run on iOS and Mac Catalyst, not on Android.
+
+**Try it** in an empty folder outside your repo. With the `dotnet` layer the restore fails (`NU1008`), and the template changes your `global.json`:
+
+```console
+dotnet new install Microsoft.Maui.Testing.Templates --prerelease
+dotnet new mauitest -n MyApp.DeviceTests
+cd MyApp.DeviceTests
+dotnet test -f net11.0-ios -p:MauiVersion=11.0.20 --device <id> --timeout 10m --minimum-expected-tests <n>
+```
+
+- `MauiVersion`: without it, restore fails with NU1605.
+- `--minimum-expected-tests`: your number of tests. It catches the iOS crash.
+
+**Look again** when the package is stable and a crash on iOS fails the run.

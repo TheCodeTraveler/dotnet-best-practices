@@ -426,9 +426,12 @@ try {
                         }
                     } `
                     -OnFailure {
-                        param($failureOutput, $failedAppBundle)
+                        param($failureOutput, $failedAppBundle, $failedVerdict)
                         [void](Invoke-Simctl -ArgumentList @('io', $simulator.Udid, 'screenshot', (Join-Path $failureOutput 'screenshot.png')) -TimeoutSeconds 60)
-                        Save-AppCrashReport -Directory $failureOutput -Udid $simulator.Udid -ExecutableName (Get-AppExecutableName -AppBundle $failedAppBundle) -LaunchedAfter $launchStarted
+                        # An app that wrote its results, or that ran until -Timeout, leaves no report to wait for.
+                        if ($failedVerdict.ResultFiles.Count -eq 0 -and $failedVerdict.ExitCode -ne 70) {
+                            Save-AppCrashReport -Directory $failureOutput -Udid $simulator.Udid -ExecutableName (Get-AppExecutableName -AppBundle $failedAppBundle) -LaunchedAfter $launchStarted
+                        }
                     }
             }
 

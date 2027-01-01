@@ -7,10 +7,6 @@ inputs:
     workload-set:
         description: 'A workload set version from shared.env, for example 11.0.101.1'
         required: true
-    sdk-version:
-        description: 'Optional exact SDK version that must be in the same feature band'
-        required: false
-        default: ''
 outputs:
     sdk-band:
         description: "The band in setup-dotnet's A.B.Cxx form, for example 11.0.1xx"
@@ -25,5 +21,4 @@ runs:
             shell: pwsh
             env:
                 WORKLOAD_SET: ${{ inputs.workload-set }}
-                SDK_VERSION: ${{ inputs.sdk-version }}
-            run: '& "$env:GITHUB_ACTION_PATH/pin-dotnet-sdk-band.ps1" -WorkloadSet $env:WORKLOAD_SET -SdkVersion $env:SDK_VERSION -GlobalJsonPath global.json -OutputPath $env:GITHUB_OUTPUT'
+            run: '& "$env:GITHUB_ACTION_PATH/pin-dotnet-sdk-band.ps1" -WorkloadSet $env:WORKLOAD_SET -GlobalJsonPath global.json -OutputPath $env:GITHUB_OUTPUT'

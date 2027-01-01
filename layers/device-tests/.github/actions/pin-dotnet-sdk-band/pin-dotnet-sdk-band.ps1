@@ -1,6 +1,5 @@
 param(
     [Parameter(Mandatory)][string]$WorkloadSet,
-    [string]$SdkVersion = '',
     [Parameter(Mandatory)][string]$GlobalJsonPath,
     [Parameter(Mandatory)][string]$OutputPath)
 $ErrorActionPreference = 'Stop'
@@ -11,9 +10,6 @@ if ($WorkloadSet -cnotmatch '^([0-9]+\.[0-9]+\.[0-9])[0-9]{2}(\.[0-9]+|(?<prerel
 }
 $bandPrefix = $Matches[1]
 $isPrerelease = $Matches['prerelease'] -ne $null
-if ($SdkVersion -and $SdkVersion -cnotmatch "^$([regex]::Escape($bandPrefix))[0-9]{2}(-[0-9A-Za-z.]+)?$") {
-    throw "SDK $SdkVersion is not in the feature band of workload set $WorkloadSet; change both in shared.env."
-}
 $globalJson = Get-Content -Raw -LiteralPath $GlobalJsonPath | ConvertFrom-Json
 # A preview or rc SDK sorts below the plain 'band 00' version, so only a prerelease minimum lets the host resolve it (and the band's GA).
 $globalJson.sdk.version = $(if ($isPrerelease) { "${bandPrefix}00-preview.1" } else { "${bandPrefix}00" })

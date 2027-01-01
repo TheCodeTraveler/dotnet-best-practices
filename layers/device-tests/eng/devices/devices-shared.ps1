@@ -1486,7 +1486,7 @@ function Invoke-AppleDeviceTests {
 
     if ($verdict.ExitCode -ne 0 -and $null -ne $OnFailure) {
         try {
-            & $OnFailure $appleOutput $appBundle
+            & $OnFailure $appleOutput $appBundle $verdict
         }
         catch {
             Write-DeviceTestWarning "Collecting failure diagnostics failed: $($_.Exception.Message)"

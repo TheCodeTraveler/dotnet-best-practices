@@ -13,6 +13,7 @@ Tests that run inside a .NET MAUI app on a device, a simulator or this computer.
 <!-- since 2026-12-27 -->
 
 Write device tests with xUnit v2. Don't add NUnit or xUnit v3 to these projects.
+An [experimental option](../../tests/DeviceTests/README.md#option-device-tests-with-dotnet-test) uses MSTest in a project of its own.
 
 Why: the runner comes from dotnet/maui, and it and [XHarness's xUnit runner](https://github.com/dotnet/xharness/tree/4c635529dddcdbf58d09f7b87dc3591f917b57d1/src/Microsoft.DotNet.XHarness.TestRunners.Xunit) are built on xUnit v2.
 
@@ -76,7 +77,7 @@ Checked by: `TestCategoryTests` in the test app.
 
 Add `[Collection(TestCollections.DisableParallelization)]` to a class that shows views in the window or changes app-wide state, such as focus, the status bar or preferences.
 
-Why: xUnit runs classes in parallel, and they would see each other's views and state.
+Why: the visual runner runs classes in parallel, and they would see each other's views and state. The scripts run one test at a time.
 
 ### Use the lightest host
 <!-- since 2026-12-27 -->

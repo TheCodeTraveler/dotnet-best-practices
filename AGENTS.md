@@ -10,8 +10,8 @@ These instructions are about changing this repo. The files under `layers/` are t
 * `apply.ps1`: applies and updates layers.
 * `tests/apply.tests.ps1`: tests of the script and of the layers' layout.
 * `tests/sample.ps1`: applies every layer to an empty folder, then builds, tests and formats new projects in it.
-* `tests/device-tests.ps1`: applies the `device-tests` layer to an empty folder and runs its tests on one platform, with the library and test cases in `tests/device-tests/`. `.github/workflows/device-tests-layer.yml` runs it on all four.
 * `.github/workflows/ci.yml`: runs both on Windows, macOS and Linux, and checks the workflows with actionlint.
+* `tests/device-tests.ps1`: applies the `device-tests` layer to an empty folder and runs its tests on one platform, with the library and test cases in `tests/device-tests/`. `.github/workflows/device-tests-layer.yml` runs it on all four.
 * `README.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `THIRD-PARTY-NOTICES.md` and `.github/`: this repo's own community files. They are not copied into other repos.
 
 ## Before you commit
