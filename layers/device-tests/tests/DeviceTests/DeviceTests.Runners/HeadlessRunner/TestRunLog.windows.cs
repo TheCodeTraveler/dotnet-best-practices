@@ -7,6 +7,7 @@ using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Threading;
+using Microsoft.UI.Dispatching;
 
 namespace DeviceTests.Runners.HeadlessRunner;
 
@@ -46,18 +47,36 @@ static class TestRunLog
 
 			// Neither handler marks the exception handled, and nothing may escape from them.
 			AppDomain.CurrentDomain.UnhandledException += (sender, e) => Log("AppDomain.UnhandledException", () => $"{e.ExceptionObject}");
-			Microsoft.UI.Xaml.Application.Current.UnhandledException += (sender, e) =>
-			{
-				Log("Application.UnhandledException", () => $"{e.Message} {e.Exception}");
-
-				// For an exception in an async void method on the UI thread, WinUI raises this event and then runs on, and the run would
-				// pass. Android and iOS end the app.
-				Environment.FailFast($"An exception on the UI thread that nothing handled: {e.Message}", e.Exception);
-			};
+			Microsoft.UI.Xaml.Application.Current.UnhandledException += OnApplicationUnhandledException;
 
 			// A WinRT callback that fails, such as a DispatcherQueue handler, ends the app with a stowed exception (0xC000027B) that neither
 			// event above reports, so the exceptions thrown just before the end of the log are what points to the cause.
 			AppDomain.CurrentDomain.FirstChanceException += OnFirstChanceException;
+		}
+	}
+
+	// For an exception in an async void method on the UI thread, WinUI raises this event and then runs on, and the run would pass. Android
+	// and iOS end the app.
+	static void OnApplicationUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
+	{
+		// Logged at once, because WinUI itself ends the app right after this event for many other exceptions.
+		var description = Log("Application.UnhandledException", () => $"{e.Message} {e.Exception}");
+
+		// A test can handle an exception on purpose, and its handler runs after this one.
+		if (DispatcherQueue.GetForCurrentThread()?.TryEnqueue(DispatcherQueuePriority.High, EndAppUnlessHandled) is not true)
+		{
+			EndAppUnlessHandled();
+		}
+
+		void EndAppUnlessHandled()
+		{
+			if (e.Handled)
+			{
+				Write($"[HANDLED] Application.UnhandledException{Environment.NewLine}");
+				return;
+			}
+
+			Environment.FailFast($"Nothing handled an exception: {description}");
 		}
 	}
 
@@ -95,18 +114,22 @@ static class TestRunLog
 	static bool IsExceptionDispatch(Type type) =>
 		type.Name is "EH" or "InternalCalls" or "ExceptionDispatchInfo" or "ExceptionHelpers" || type.FullName?.StartsWith("System.Runtime.ExceptionServices", StringComparison.Ordinal) is true;
 
-	static void Log(string source, Func<string> describe)
+	static string Log(string source, Func<string> describe)
 	{
 		Write($"[UNHANDLED] {source}{Environment.NewLine}");
 
+		string description;
 		try
 		{
-			Write($"[UNHANDLED] {describe()}{Environment.NewLine}");
+			description = describe();
 		}
 		catch (Exception exception)
 		{
-			Write($"[UNHANDLED] (describing it threw {exception.GetType().Name}: {exception.Message}){Environment.NewLine}");
+			description = $"(describing it threw {exception.GetType().Name}: {exception.Message})";
 		}
+
+		Write($"[UNHANDLED] {description}{Environment.NewLine}");
+		return description;
 	}
 
 	// The log is a best effort: a write that fails (a full disk, for example) must fail neither the test run, whose console output goes

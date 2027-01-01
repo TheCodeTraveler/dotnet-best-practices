@@ -288,6 +288,8 @@ function Invoke-AppLaunch {
     param($Run, [string]$AppArguments, [int]$TimeoutSeconds, [string]$Name)
 
     $logPrefix = Join-Path $Run.Output "launch-$Name"
+    # An app that ends before it writes its log must not be judged by the log of the launch before it.
+    Remove-Item -LiteralPath (Get-StartLogPath $Run) -Force -ErrorAction SilentlyContinue
     if ($Packaging -eq 'packaged') {
         # Run-PackagedAppAndWait.ps1 activates the package and waits for the real app process: exit 0 = exited ('exited
         # with code <n>'), 2 = timed out (it kills the app), 4 = the app was gone right after activation (a crash at
@@ -526,14 +528,13 @@ function Get-RunLogDiagnosis {
     # with a stowed exception that no unhandled-exception event reports. The app writes the log next to its results file,
     # written through at once (TestRunLog.windows.cs in DeviceTests.Runners), so it survives a crash and exists
     # for packaged runs too.
-    param([string]$ResultsPath)
+    param([string]$LogPath)
 
-    $logPath = [System.IO.Path]::ChangeExtension($ResultsPath, '.log')
-    if (-not (Test-Path -LiteralPath $logPath -PathType Leaf)) {
+    if (-not (Test-Path -LiteralPath $LogPath -PathType Leaf)) {
         return ''
     }
 
-    $lines = @(Get-Content -LiteralPath $logPath -Encoding UTF8 -ErrorAction SilentlyContinue)
+    $lines = @(Get-Content -LiteralPath $LogPath -Encoding UTF8 -ErrorAction SilentlyContinue)
     $parts = @()
     $lastStartedIndex = -1
     for ($index = $lines.Count - 1; $index -ge 0; $index--) {
@@ -544,9 +545,7 @@ function Get-RunLogDiagnosis {
         }
     }
 
-    foreach ($line in @($lines | Where-Object { $_.StartsWith('[UNHANDLED]') } | Select-Object -First 3)) {
-        $parts += $line.Trim()
-    }
+    $parts += @(Get-UnhandledExceptions $lines | Select-Object -First 2)
 
     $lastThrown = @($lines | Select-Object -Skip ($lastStartedIndex + 1) | Where-Object { $_.StartsWith('[THROWN]') }) | Select-Object -Last 1
     if ($lastThrown) {
@@ -562,26 +561,58 @@ function Get-RunLogDiagnosis {
         return ''
     }
 
-    return " Run log ($(Split-Path -Leaf $logPath)): $($parts -join '; ')"
+    return " Run log ($(Split-Path -Leaf $LogPath)): $($parts -join '; ')"
+}
+
+function Get-UnhandledExceptions {
+    # The app logs [UNHANDLED] with the source, [UNHANDLED] with the text, and later [HANDLED] when a test's own handler marked the
+    # exception as handled, in the same order.
+    param([string[]]$Lines)
+
+    $unhandled = New-Object System.Collections.Generic.List[string]
+    foreach ($line in $Lines) {
+        if ($line -cmatch '^\[UNHANDLED\] \w+\.UnhandledException$') {
+            $unhandled.Add($line)
+        }
+        elseif ($unhandled.Count -gt 0 -and $line.StartsWith('[UNHANDLED] ', [System.StringComparison]::Ordinal)) {
+            $unhandled[$unhandled.Count - 1] += ": $($line.Substring('[UNHANDLED] '.Length).Trim())"
+        }
+        elseif ($unhandled.Count -gt 0 -and $line.StartsWith('[HANDLED] ', [System.StringComparison]::Ordinal)) {
+            $unhandled.RemoveAt(0)
+        }
+    }
+
+    return $unhandled.ToArray()
 }
 
 function Test-UnhandledExceptionLogged {
-    param([string]$ResultsPath)
+    param([string]$LogPath)
 
-    $logPath = [System.IO.Path]::ChangeExtension($ResultsPath, '.log')
-    if (-not (Test-Path -LiteralPath $logPath -PathType Leaf)) {
+    if (-not (Test-Path -LiteralPath $LogPath -PathType Leaf)) {
         return $false
     }
 
-    return @(Get-Content -LiteralPath $logPath -Encoding UTF8 | Where-Object { $_.StartsWith('[UNHANDLED]', [System.StringComparison]::Ordinal) }).Count -gt 0
+    return @(Get-UnhandledExceptions @(Get-Content -LiteralPath $LogPath -Encoding UTF8)).Count -gt 0
+}
+
+function Get-StartLogPath {
+    param($Run)
+
+    return [System.IO.Path]::ChangeExtension($Run.ResultsFile, '.log')
 }
 
 function Add-LaunchOutcome {
-    param($Outcome, $Launch, [string]$ExpectedResults, [string]$What, [int]$TimeoutSeconds)
+    param($Outcome, $Run, $Launch, [string]$ExpectedResults, [string]$What, [int]$TimeoutSeconds)
+
+    $log = [System.IO.Path]::ChangeExtension($ExpectedResults, '.log')
+    if (-not (Test-Path -LiteralPath $log -PathType Leaf)) {
+        # The app lists the categories, or ended before it knew which one to run.
+        $log = Get-StartLogPath $Run
+    }
 
     if ($Launch.Status -eq 'timeout') {
         $Outcome.Runner = 70
-        $Outcome.Problems.Add("$What did not finish within $TimeoutSeconds s.$(Get-RunLogDiagnosis -ResultsPath $ExpectedResults)")
+        $Outcome.Problems.Add("$What did not finish within $TimeoutSeconds s.$(Get-RunLogDiagnosis -LogPath $log)")
     }
     elseif ($Launch.Status -eq 'launch-failure') {
         if ($Outcome.Runner -eq 0) {
@@ -596,7 +627,7 @@ function Add-LaunchOutcome {
             $wrote = 'left an empty'
         }
 
-        $diagnosis = Get-RunLogDiagnosis -ResultsPath $ExpectedResults
+        $diagnosis = Get-RunLogDiagnosis -LogPath $log
         if ($Launch.Status -eq 'exited-at-launch') {
             $Outcome.Problems.Add("$What $wrote $(Split-Path -Leaf $ExpectedResults): the app exited right after it was activated (a crash at startup).$diagnosis")
             $Outcome.ProblemExitCode = 80
@@ -609,9 +640,9 @@ function Add-LaunchOutcome {
             $Outcome.ProblemExitCode = 80
         }
     }
-    elseif (Test-UnhandledExceptionLogged $ExpectedResults) {
+    elseif (Test-UnhandledExceptionLogged $log) {
         # The app ends on such an exception, but one that comes after the results are written can't change them.
-        $Outcome.Problems.Add("$What had an exception that nothing handled.$(Get-RunLogDiagnosis -ResultsPath $ExpectedResults)")
+        $Outcome.Problems.Add("$What had an exception that nothing handled.$(Get-RunLogDiagnosis -LogPath $log)")
         $Outcome.ProblemExitCode = 80
     }
 }
@@ -627,7 +658,7 @@ function Invoke-WholeRun {
     param($Context, $Run, $Outcome)
 
     $launch = Invoke-AppLaunch -Run $Run -AppArguments (Get-ResultsArgument $Run) -TimeoutSeconds $Context.TimeoutSeconds -Name 'all'
-    Add-LaunchOutcome -Outcome $Outcome -Launch $launch -ExpectedResults $Run.ResultsFile -What 'The test run' -TimeoutSeconds $Context.TimeoutSeconds
+    Add-LaunchOutcome -Outcome $Outcome -Run $Run -Launch $launch -ExpectedResults $Run.ResultsFile -What 'The test run' -TimeoutSeconds $Context.TimeoutSeconds
 }
 
 function Invoke-CategoryRuns {
@@ -638,7 +669,7 @@ function Invoke-CategoryRuns {
     $categoriesFile = Join-Path $Run.Output 'devicetestcategories.txt'
     $discoveryTimeout = [Math]::Min(120, $Context.TimeoutSeconds)
     $discovery = Invoke-AppLaunch -Run $Run -AppArguments ((Get-ResultsArgument $Run) + ' -1') -TimeoutSeconds $discoveryTimeout -Name 'discovery'
-    Add-LaunchOutcome -Outcome $Outcome -Launch $discovery -ExpectedResults $categoriesFile -What 'Category discovery' -TimeoutSeconds $discoveryTimeout
+    Add-LaunchOutcome -Outcome $Outcome -Run $Run -Launch $discovery -ExpectedResults $categoriesFile -What 'Category discovery' -TimeoutSeconds $discoveryTimeout
     if (-not (Test-Path -LiteralPath $categoriesFile -PathType Leaf)) {
         return
     }
@@ -669,7 +700,7 @@ function Invoke-CategoryRuns {
         $limit = [Math]::Min($Context.CategoryTimeoutSeconds, $remaining)
         Write-DeviceTestHeader "Category $category ($index)"
         $launch = Invoke-AppLaunch -Run $Run -AppArguments ((Get-ResultsArgument $Run) + " $index") -TimeoutSeconds $limit -Name $category
-        Add-LaunchOutcome -Outcome $Outcome -Launch $launch -ExpectedResults "$($resultsBase)_$category.xml" -What "Category $category" -TimeoutSeconds $limit
+        Add-LaunchOutcome -Outcome $Outcome -Run $Run -Launch $launch -ExpectedResults "$($resultsBase)_$category.xml" -What "Category $category" -TimeoutSeconds $limit
     }
 }
 

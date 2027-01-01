@@ -158,8 +158,9 @@ try {
 
     Remove-Item "$appFolder/ExampleTests*.cs"
     Copy-Item (Join-Path $repoRoot 'tests/device-tests/app/*') $appFolder -Force
+    $goodCounts = $Platform -eq 'windows' ? @(10, 8, 0, 2) : @(9, 7, 0, 2)
     foreach ($runPlatform in $runPlatforms) {
-        $null = Test-Run Good $runPlatform -ExitCodes 0 -Counts 9, 7, 0, 2 -Arguments '-TestFilter', 'Category=Good'
+        $null = Test-Run Good $runPlatform -ExitCodes 0 -Counts $goodCounts -Arguments '-TestFilter', 'Category=Good'
     }
 
     # From here on the app stays as it is, so nothing is built again.
@@ -176,7 +177,9 @@ try {
 
     # Only the Windows scripts print the exception. Elsewhere it is in the device's log, or nowhere.
     $says = $Platform -eq 'windows' ? 'This test throws on purpose where nothing catches' : $null
-    $null = Test-Run UiThreadException $mainPlatform -ExitCodes $crashCode -Says $says -Arguments ($testOnly + 'Category=UiThreadException')
+    foreach ($runPlatform in $runPlatforms) {
+        $null = Test-Run UiThreadException $runPlatform -ExitCodes $crashCode -Says $says -Arguments ($testOnly + 'Category=UiThreadException')
+    }
 
     $null = Test-Run Hang $mainPlatform -ExitCodes 70 -Arguments ($testOnly + 'Category=Hang')
     $leftover = @(Get-LeftoverApp)
