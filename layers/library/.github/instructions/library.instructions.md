@@ -132,6 +132,15 @@ Why: apps on the current .NET get that C# version by default. Without the writte
 
 Don't build on a feature of a dependency before the release that ships it, not even with code that does nothing yet. Open an issue for that release instead.
 
+## Repair a dependency's bug only for the version that has it
+<!-- since 2027-01-01 -->
+
+A bug in a framework or dependency that is fixed only in its next major version gets a repair in the library only when a maintainer approves it. Put the repair and its tests inside `#if NET<current>_0`, for example `#if NET11_0`. The upgrade to the next .NET major then leaves it out by itself.
+
+A bug that the dependency fixes in a release that ships soon gets no repair. Update the dependency instead.
+
+Why: a repair that nobody remembers to delete outlives the bug.
+
 ## Culture parameters
 
 An API that takes a `CultureInfo` uses it, not the current culture. Document what `null` means.
