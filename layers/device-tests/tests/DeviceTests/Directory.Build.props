@@ -24,11 +24,14 @@
     <TargetPlatformMinVersion Condition="'$(_DeviceTestPlatform)' == 'windows'">10.0.17763.0</TargetPlatformMinVersion>
   </PropertyGroup>
 
+  <!-- Version checks in the tests, and the WinRT code that CsWinRT generates. -->
   <PropertyGroup Condition="'$(_DeviceTestPlatform)' != ''">
     <NoWarn>$(NoWarn);CA1416;CsWinRT1028</NoWarn>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
+  <!-- An unpackaged Windows app brings the Windows App SDK with it, and needs folders of its own: the packaged build leaves files
+       in bin and obj that make the unpackaged app crash at startup (0xC000027B). -->
   <PropertyGroup Condition="'$(_IsDeviceTestApp)' == 'true' and '$(_DeviceTestPlatform)' == 'windows' and '$(_DeviceTestUnpackaged)' == 'true'">
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <OutputPath>bin\unpackaged\$(Configuration)\</OutputPath>

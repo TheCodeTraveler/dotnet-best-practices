@@ -1,83 +1,44 @@
 # DeviceTests.Runners
 
-dotnet/maui's device-test runner, vendored from [dotnet/maui](https://github.com/dotnet/maui) at commit
-`2067dd42c6032fbc40d2e46245806679a85df5e6` (main, 2026-10-02) under the MIT License (`LICENSE-dotnet-maui.txt`).
-dotnet/maui does not publish its runner as a NuGet package. Every copied file starts with a header that names its original
-path and lists each toolkit change. The authoring guide for the tests is
-[`../DeviceTests.Shared/README.md`](../DeviceTests.Shared/README.md).
+The device test runner of [dotnet/maui](https://github.com/dotnet/maui), which dotnet/maui doesn't publish as a package. It comes from commit `2067dd42c6032fbc40d2e46245806679a85df5e6` (2026-10-02) by way of [CommunityToolkit/Maui](https://github.com/CommunityToolkit/Maui) at commit `fa711e0f5162c040c44876d020ffb23a457508cc`. Both are under the MIT License: `LICENSE-dotnet-maui.txt` and [`../LICENSE-CommunityToolkit-Maui.txt`](../LICENSE-CommunityToolkit-Maui.txt).
+
+**Don't edit `DeviceTests.Runners`, `DeviceTests.Runners.SourceGen` or `DeviceTests.Shared` in your repo.** An update of the layer would then conflict. Put your changes in your app project.
 
 | Here | dotnet/maui |
 |---|---|
 | `DeviceTests.Runners/` | `src/TestUtils/src/DeviceTests.Runners/` |
 | `DeviceTests.Runners.SourceGen/` | `src/TestUtils/src/DeviceTests.Runners.SourceGen/` |
-| `DeviceTests.Runners.props` / `.targets` | `src/Microsoft.Maui.TestUtils.DeviceTests.Runners.props` / `.targets` |
-| `../DeviceTests.Shared/dotnet-maui/` | `src/TestUtils/src/DeviceTests/`, `src/TestUtils/src/TestShared/`, `src/Core/tests/DeviceTests.Shared/` (public-API subset, some files ported) |
+| `../Directory.Build.props` and `.targets` (the runner's settings) | `src/Microsoft.Maui.TestUtils.DeviceTests.Runners.props` and `.targets` |
+| `../DeviceTests.Shared/dotnet-maui/` | `src/TestUtils/src/DeviceTests/`, `src/TestUtils/src/TestShared/`, `src/Core/tests/DeviceTests.Shared/` (a part that uses public API, some files ported) |
+
+Each copied file starts with a header that names its original path and lists the changes, as `Change from dotnet/maui:`.
 
 ## What it does
 
-- **Headless runner**: used by CI. XHarness starts the app, the tests run with the XHarness xUnit runner, and the results are
-  written as xUnit v2 XML.
-  - Android: the `<ApplicationId>.TestInstrumentation` instrumentation writes `testResults.xml`.
-  - iOS and Mac Catalyst: `xharness apple test` launches the app and collects `xunit-test-*.xml`.
-  - Windows: `<App>.exe "<results.xml>"` writes the results to that path and then exits. The visual runner's home page reads
-    the command line, the same way dotnet/maui does. Two other forms exist: `<App>.exe "<results.xml>" -1` writes the test
-    categories to `devicetestcategories.txt` next to the results path, and `<App>.exe "<results.xml>" <index>` runs only the
-    category on that line (0-based) and writes `<results>_<Category>.xml`.
-- **Visual runner**: the app started without arguments. It lists the test assemblies and runs tests by hand.
-- **Source generator**: generates the app's platform entry points from `ApplicationId`, `ApplicationTitle` and
-  `RootNamespace`:
-  - Android: `MainApplication`, `MainActivity`, and `TestActivity` + `TestInstrumentation` with fixed Java names.
-  - iOS and Mac Catalyst: `Program.Main`, which picks the headless or the visual app delegate.
+* **Headless runner**, used by scripts and CI. The app runs its tests with the XHarness xUnit runner and writes the results as xUnit v2 XML.
+  * Android: the instrumentation `<ApplicationId>.TestInstrumentation` writes `testResults.xml`.
+  * iOS and Mac Catalyst: `xharness apple test` starts the app and collects `xunit-test-*.xml`.
+  * Windows: `<App>.exe "<results.xml>"` writes the results there and exits. `<App>.exe "<results.xml>" -1` writes the test categories to `devicetestcategories.txt` next to that path, and `<App>.exe "<results.xml>" <index>` runs the category on that line (from 0) and writes `<results>_<Category>.xml`.
+* **Visual runner**: the app started without arguments lists the tests and runs them by hand.
+* **Source generator**: makes the app's entry points from `ApplicationId`, `ApplicationTitle` and `RootNamespace`. They call `MauiProgram.CreateMauiApp`.
 
-## Toolkit changes to the vendored files
+## Main changes
 
-- **Names**: the assemblies are `DeviceTests.Runners(.SourceGen)` and the namespaces
-  `DeviceTests.Runners*`. `Microsoft.Maui.dll` grants `[InternalsVisibleTo]` to dotnet/maui's assembly
-  names, so keeping those names would compile silently against MAUI internals. Everything here uses public MAUI API only.
-- **Dispatcher**: `TestDispatcher.Current` resolves `TestApplicationDispatcher`, which is toolkit code, instead of MAUI's
-  internal `ApplicationDispatcher`. `AppHostBuilderExtensions.ConfigureTests` registers it.
-- **Platform folders**: `HeadlessRunner/Android|iOS|MacCatalyst|Windows` became `HeadlessRunner/android|macios|windows`, so
-  the repository's `Directory.Build.targets` filters them. MSBuild matches globs case-insensitively on macOS and Windows, so
-  without the rename the repository's iOS-only `ios/` rule would drop the iOS runner from the Mac Catalyst build.
-- **UIScene life cycle (iOS 27 SDK)**: apps linked against the iOS 27 SDK are killed at launch unless they adopt UIScene.
-  `MauiTestApplicationDelegate` therefore checks the scene manifest on iOS too, where upstream checks it on Mac Catalyst only,
-  and `MauiTestSceneDelegate` is compiled for iOS as well. Each app declares a `UIApplicationSceneManifest` and a `SceneDelegate`.
-- **Tests start once the scene is active**: `MauiTestSceneDelegate` calls `SetWindowReady` from `OnActivated` (sceneDidBecomeActive), or from
-  `WillConnect` when the scene is already `ForegroundActive`, instead of right after `MakeKeyAndVisible`. `MauiTestApplicationDelegate`
-  waits for it in `WaitForWindowReadyAsync` (at most 120 s, then it logs one line and starts anyway), and records the activation state in
-  `WindowSceneActivationStateAtTestStart`. Why: on a slow launch SpringBoard keeps the scene `ForegroundInactive` for tens of seconds, and
-  `AttachAndRun` (`FindContentView`) only accepts a `ForegroundActive` window and gives up after 5 s.
-- **`IPlatformApplication`**: `MauiTestApplicationDelegate` implements `IPlatformApplication` and sets
-  `IPlatformApplication.Current`, as `MauiUIApplicationDelegate` does. Toolkit code such as `CameraViewHandler` and
-  `PopupService` resolves services through it. Android (`MauiApplication`) and Windows already set it.
-- **Windows**: the internal `FileSystemUtils.PlatformGetFullAppPackageFilePath` is replaced by `AppContext.BaseDirectory`
-  (`VisualRunner/DeviceRunner.cs`, `HeadlessRunner/windows/ControlsHeadlessTestRunner.cs`), and `UI.Xaml` is written as
-  `Microsoft.UI.Xaml`. Category discovery (`-1`) skips a test case without a `Category` trait; upstream's `Traits["Category"]`
-  threw `KeyNotFoundException` there and dropped every category found after it.
-- **Windows run log**: `HeadlessRunner/windows/TestRunLog.cs` (toolkit code) copies the console output of the headless runner
-  (XHarness logs to `Console.Out` when it writes XML results) into a file next to the results file, written through at once, with
-  XHarness's `[STRT]` line for each test that starts, every unhandled exception (`[UNHANDLED]`) and every exception as it is thrown
-  (`[THROWN]`). Both Windows runners start it.
-  `eng/devices/windows.ps1` reads it when an app crashes or hangs; a packaged app has no other log.
-- **Code coverage**: `CoverageRecorder.cs` (toolkit code) writes the hits that coverlet-instrumented toolkit assemblies recorded, for
-  the coverage runs of `eng/devices` (`-Coverage`, see `eng/devices/README.md`). coverlet writes them from a process-exit handler, which
-  never runs in these apps, so the Android instrumentation (before `Finish`) and the iOS, Mac Catalyst and Windows headless runners (when
-  the tests have completed) call `CoverageRecorder.Flush` with the folder named by `DEVICE_TEST_COVERAGE_DIRECTORY`. A packaged Windows app does
-  not inherit that variable, so the Windows runners read the folder from `devicetestcoverage.txt` next to the results file
-  (`CoverageRecorder.ReadDirectoryFile`). Without a folder they do nothing.
-- **UI-thread watchdog (Android)**: `HeadlessRunner/android/UiThreadWatchdog.cs` pings the main looper every 5 s. After 90 s without an
-  answer it logs every Java stack (tag `DeviceTestsWatchdog`, via `JavaThreadDump.android.cs`), sends SIGQUIT (not on Android 7, where it
-  aborts the app) and ends the app, so XHarness reports 80 within minutes instead of at its timeout. It is off while a debugger is
-  attached. Neither the Java stacks nor the ART dump show managed (.NET) frames: a hang in .NET code on the UI thread shows `main` inside
-  `RunnableImplementor.n_run`.
-- **Project settings**: `ImplicitUsings` and `Nullable` are disabled as upstream, and the `.editorconfig` marks the vendored files as
-  generated code so that the repository's style analyzers leave them as they are upstream; the toolkit's own files
-  (`TestRunLog.cs`, `TestApplicationDispatcher.cs`, `CoverageRecorder.cs`, `JavaThreadDump.android.cs`, `UiThreadWatchdog.cs`) are analyzed like the rest of the repository. `CS0618` (`Frame` in the visual
-  runner XAML) and `CsWinRT1028` are not reported, and `AllowUnsafeBlocks` is set for CsWinRT.
-- **MSBuild files**: `DeviceTests.Runners.targets` drops upstream's Arcade-only property and an
-  asset-less `xunit.runner.visualstudio` reference. `DeviceTests.Runners.props` names the unpackaged
-  Windows switch `_DeviceTestUnpackaged` (dotnet/maui: `_MauiDeviceTestUnpackaged`) and also sets the CsWinRT settings for
-  the app.
+* **Names.** `DeviceTests.*`. `Microsoft.Maui.dll` opens its internal members to dotnet/maui's assembly names, so keeping those names would compile against internal API without a warning. Everything here uses public .NET MAUI API.
+* **Dispatcher.** `TestDispatcher.Current` uses `TestApplicationDispatcher` instead of MAUI's internal dispatcher.
+* **File names.** The platform folders of the runner became file suffixes, such as `.android.cs`.
+* **iOS 27 SDK.** An app built with it needs the `UIScene` life cycle, so iOS uses the scene delegate that upstream uses only on Mac Catalyst. Tests start once the scene is active, after 120 seconds at the latest. Without this, a slow start fails the tests that need a window.
+* **`IPlatformApplication`.** On iOS and Mac Catalyst the app delegate sets `IPlatformApplication.Current`, as in a real app.
+* **Windows.** One headless runner registration serves every app. Listing the categories skips a test without one instead of stopping there. The run writes a log next to the results, with each test that starts and each exception (`HeadlessRunner/TestRunLog.windows.cs`), because a packaged app has no other log.
+* **Android.** If the UI thread doesn't answer for 90 seconds, a watchdog logs the Java stacks (tag `DeviceTestsWatchdog`) and ends the app. It's off while a debugger is attached. The stacks don't show .NET frames.
+* **Code coverage.** coverlet writes its results when the process exits, which never happens in these apps. `CoverageRecorder` writes them after the tests.
+* **Skip at run time.** A test that calls `Skip.If` is reported as skipped (`../DeviceTests.Shared/SkipException.cs`).
 
-Keep `Microsoft.DotNet.XHarness.TestRunners.Xunit` (in the `.csproj`) on the same version as the `xharness` tool in
-`.config/dotnet-tools.json`. Update the two together, along with the dotnet/maui commit above.
+## Move to a newer dotnet/maui
+
+Do this in the repository that the layer comes from.
+
+1. Compare the folders above between the commit named here and the newer one.
+2. Bring the changes over, and keep the `Change from dotnet/maui:` lines true.
+3. Keep `Microsoft.DotNet.XHarness.TestRunners.Xunit` in `DeviceTests.Runners.csproj` on the same version as `xharness` in `../.config/dotnet-tools.json`.
+4. Change the commit here. Build for every platform and run the tests on each.
