@@ -1,0 +1,27 @@
+name: Load the Xcode and OS bot
+description: >-
+    Fetches the bot of nightly-newest-xcode-and-os.yml into the runner's temporary folder and sets XCODE_AND_OS_BOT to its entry
+    file. Use it after actions/checkout.
+runs:
+    using: composite
+    steps:
+        # The bot comes from the commit that the repo's files came from, so it always fits the files that it edits. It stays out of
+        # the checkout, where create-pull-request would take it for a change.
+        -   name: Fetch the bot at the commit in .github/best-practices.json
+            shell: bash
+            run: |
+                record=.github/best-practices.json
+                if [ ! -f "$record" ]; then
+                    echo "::error::$record is missing, and it names the commit that the bot comes from. apply.ps1 writes it."
+                    exit 1
+                fi
+                commit=$(jq -r '.commit // empty' "$record")
+                if [[ ! $commit =~ ^[0-9a-f]{40}$ ]]; then
+                    echo "::error::The commit in $record isn't 40 hexadecimal digits."
+                    exit 1
+                fi
+                bot="$RUNNER_TEMP/best-practices-bot"
+                git init --quiet "$bot"
+                git -C "$bot" fetch --quiet --depth 1 https://github.com/TheCodeTraveler/dotnet-best-practices "$commit"
+                git -C "$bot" checkout --quiet FETCH_HEAD -- bots/device-tests
+                echo "XCODE_AND_OS_BOT=$bot/bots/device-tests/run.py" >> "$GITHUB_ENV"
