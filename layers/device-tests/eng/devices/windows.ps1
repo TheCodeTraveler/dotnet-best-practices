@@ -565,6 +565,17 @@ function Get-RunLogDiagnosis {
     return " Run log ($(Split-Path -Leaf $logPath)): $($parts -join '; ')"
 }
 
+function Test-UnhandledExceptionLogged {
+    param([string]$ResultsPath)
+
+    $logPath = [System.IO.Path]::ChangeExtension($ResultsPath, '.log')
+    if (-not (Test-Path -LiteralPath $logPath -PathType Leaf)) {
+        return $false
+    }
+
+    return @(Get-Content -LiteralPath $logPath -Encoding UTF8 | Where-Object { $_.StartsWith('[UNHANDLED]', [System.StringComparison]::Ordinal) }).Count -gt 0
+}
+
 function Add-LaunchOutcome {
     param($Outcome, $Launch, [string]$ExpectedResults, [string]$What, [int]$TimeoutSeconds)
 
@@ -597,6 +608,11 @@ function Add-LaunchOutcome {
         if ($exit.Crashed) {
             $Outcome.ProblemExitCode = 80
         }
+    }
+    elseif (Test-UnhandledExceptionLogged $ExpectedResults) {
+        # The app ends on such an exception, but one that comes after the results are written can't change them.
+        $Outcome.Problems.Add("$What had an exception that nothing handled.$(Get-RunLogDiagnosis -ResultsPath $ExpectedResults)")
+        $Outcome.ProblemExitCode = 80
     }
 }
 

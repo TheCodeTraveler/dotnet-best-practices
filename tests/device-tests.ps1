@@ -51,7 +51,7 @@ function Get-LeftoverApp {
     }
 }
 
-# One run of eng/devices/run.ps1, and what is wrong with it. Without -ExitCodes, any code but 0 (passed) and 1 (a test failed) will do.
+# One run of eng/devices/run.ps1, and what is wrong with it.
 function Test-Run {
     param(
         [string] $Name,
@@ -91,9 +91,7 @@ function Test-Run {
     $env:GITHUB_STEP_SUMMARY = $stepSummary
 
     $problems = @()
-    # Not "if ($ExitCodes)": PowerShell takes an array that holds only 0 for false.
-    $wrongCode = $null -eq $ExitCodes ? ($exitCode -in 0, 1) : ($exitCode -notin $ExitCodes)
-    if ($wrongCode) { $problems += "exit code $exitCode, expected $($null -eq $ExitCodes ? 'not 0 or 1' : ($ExitCodes -join ' or '))" }
+    if ($exitCode -notin $ExitCodes) { $problems += "exit code $exitCode, expected $($ExitCodes -join ' or ')" }
     # Only broken runs are timed, because the others may build first.
     if ($isBroken -and $clock.Elapsed.TotalMinutes -ge 10) { $problems += 'took 10 minutes or more' }
 
@@ -171,15 +169,16 @@ try {
         $runs[-1].Problems = (@($runs[-1].Problems, "summary.md doesn't name the failed test") | Where-Object { $_ }) -join '; '
     }
 
-    # The codes were seen on Mac Catalyst and the iOS simulator. Where more than one is listed, no run has shown which it is.
-    $crashCodes = @{ maccatalyst = 94; ios = 80; android = 80, 93, 94; windows = 80, 93, 94 }[$Platform]
+    # XHarness sees no crash of a Mac Catalyst app, only that it wrote no results.
+    $crashCode = $Platform -eq 'maccatalyst' ? 94 : 80
     # With the good tests, so that a crash in the middle of a run can't hide behind the tests that passed.
-    $null = Test-Run Crash $mainPlatform -ExitCodes $crashCodes -Arguments ($testOnly + 'SkipCategories=Failing,UiThreadException,Hang,UiThreadHang')
+    $null = Test-Run Crash $mainPlatform -ExitCodes $crashCode -Arguments ($testOnly + 'SkipCategories=Failing,UiThreadException,Hang,UiThreadHang')
 
-    $null = Test-Run UiThreadException $mainPlatform -ExitCodes $crashCodes -Arguments ($testOnly + 'Category=UiThreadException')
+    # Only the Windows scripts print the exception. Elsewhere it is in the device's log, or nowhere.
+    $says = $Platform -eq 'windows' ? 'This test throws on purpose where nothing catches' : $null
+    $null = Test-Run UiThreadException $mainPlatform -ExitCodes $crashCode -Says $says -Arguments ($testOnly + 'Category=UiThreadException')
 
-    $hangCodes = @{ maccatalyst = 70; ios = 70; android = 70, 80; windows = 70, 80 }[$Platform]
-    $null = Test-Run Hang $mainPlatform -ExitCodes $hangCodes -Arguments ($testOnly + 'Category=Hang')
+    $null = Test-Run Hang $mainPlatform -ExitCodes 70 -Arguments ($testOnly + 'Category=Hang')
     $leftover = @(Get-LeftoverApp)
     if ($leftover) { $runs[-1].Problems = (@($runs[-1].Problems, "the app is still running: $leftover") | Where-Object { $_ }) -join '; ' }
 
@@ -196,8 +195,8 @@ try {
 
     # Last, because it changes the app.
     $null = Test-Run NeverStartsBuild $mainPlatform -ExitCodes 0 -Arguments '-Target', 'buildOnly', '-BuildArgs', '/p:NeverStarts=true'
-    $neverStartsCodes = @{ maccatalyst = 94; ios = 94 }[$Platform]
-    $null = Test-Run NeverStarts $mainPlatform -ExitCodes $neverStartsCodes -Arguments ($testOnly + 'Category=Good')
+    $neverStartsCode = @{ maccatalyst = 94; ios = 94; android = 80; windows = 80 }[$Platform]
+    $null = Test-Run NeverStarts $mainPlatform -ExitCodes $neverStartsCode -Arguments ($testOnly + 'Category=Good')
 }
 finally {
     Pop-Location

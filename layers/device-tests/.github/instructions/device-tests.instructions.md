@@ -26,7 +26,7 @@ Why: the tests run inside an app on a platform, and only the scripts check what 
 ### What fails a run
 <!-- since 2026-12-27 -->
 
-A run fails when a test fails, the app crashes, hangs or never starts, no results file is written, the results have no test, or every test was skipped. Never make one of these pass.
+A run fails when a test fails, the app crashes, hangs or never starts, no results file is written, the results have no test, or every test was skipped. An exception that nothing handles is a crash, also one in an `async void` method. Never make one of these pass.
 
 Why: a run that tested nothing must not look like a pass.
 

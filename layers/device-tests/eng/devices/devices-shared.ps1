@@ -908,6 +908,12 @@ function Get-DeviceTestVerdict {
     $testsFailed = $readable -and ($results.Failed + $results.Errors) -gt 0
     $allSkipped = $readable -and $results.Total -gt 0 -and ($results.Passed + $results.Failed + $results.Errors) -eq 0
 
+    # On Windows, no runner exit code gives a reason for a failed test.
+    if ($testsFailed) {
+        $names = @($results.Failures | Select-Object -First 3 | ForEach-Object { $_.Name }) -join ', '
+        $reasons.Add("$($results.Failed + $results.Errors) test(s) failed, first: $names")
+    }
+
     if ($readable -and $results.Total -eq 0) {
         $reasons.Add('the results report 0 tests')
     }

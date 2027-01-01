@@ -4,6 +4,7 @@
 // Change from dotnet/maui: no UseControlsHeadlessRunner, because UseHeadlessRunner registers both Windows runners.
 // Change from dotnet/maui: namespaces renamed from Microsoft.Maui.TestUtils.DeviceTests.Runners* to DeviceTests.Runners*.
 // Change from dotnet/maui: ConfigureTests registers TestApplicationDispatcher (public-API replacement for MAUI's internal ApplicationDispatcher).
+// Change from dotnet/maui: on Windows, a headless run starts TestRunLog here, as the app starts.
 #nullable enable
 using System;
 using System.Diagnostics;
@@ -59,6 +60,14 @@ namespace DeviceTests.Runners
 		public static MauiAppBuilder UseHeadlessRunner(this MauiAppBuilder appHostBuilder, HeadlessRunnerOptions options)
 		{
 			appHostBuilder.Services.AddSingleton(options);
+
+#if WINDOWS
+			// From the start of the app, so that an exception that nothing handles also fails the run before the first test.
+			if (Environment.GetCommandLineArgs() is [_, var resultsPath, ..])
+			{
+				TestRunLog.Start(resultsPath);
+			}
+#endif
 
 #if __ANDROID__ || __IOS__ || MACCATALYST || WINDOWS
 			appHostBuilder.Services.AddTransient(svc => new HeadlessTestRunner(

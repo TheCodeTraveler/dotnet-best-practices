@@ -14,6 +14,7 @@ namespace DeviceTests.Runners.HeadlessRunner;
 // what was logged, and packaged runs get a log at all: package activation starts the app, so nothing reads its standard output. The log
 // also records each test as it starts (XHarness writes [STRT] lines when XHARNESS_LOG_TEST_START is true) and every unhandled or thrown
 // exception, so that eng/devices/windows.ps1 can report the test that was running when the app died and what was thrown last.
+// An exception that nothing handled also ends the app here, so that it fails the run.
 static class TestRunLog
 {
 	static readonly object gate = new();
@@ -43,10 +44,16 @@ static class TestRunLog
 			// XHarness writes its log to Console.Out: it does not use the runner's Logger when it writes XML results (EnableXml).
 			Console.SetOut(new ConsoleCopy(Console.Out));
 
-			// Logging only: neither handler marks the exception handled, so the app still ends the way it would without them, and nothing
-			// may escape from them.
+			// Neither handler marks the exception handled, and nothing may escape from them.
 			AppDomain.CurrentDomain.UnhandledException += (sender, e) => Log("AppDomain.UnhandledException", () => $"{e.ExceptionObject}");
-			Microsoft.UI.Xaml.Application.Current.UnhandledException += (sender, e) => Log("Application.UnhandledException", () => $"{e.Message} {e.Exception}");
+			Microsoft.UI.Xaml.Application.Current.UnhandledException += (sender, e) =>
+			{
+				Log("Application.UnhandledException", () => $"{e.Message} {e.Exception}");
+
+				// For an exception in an async void method on the UI thread, WinUI raises this event and then runs on, and the run would
+				// pass. Android and iOS end the app.
+				Environment.FailFast($"An exception on the UI thread that nothing handled: {e.Message}", e.Exception);
+			};
 
 			// A WinRT callback that fails, such as a DispatcherQueue handler, ends the app with a stowed exception (0xC000027B) that neither
 			// event above reports, so the exceptions thrown just before the end of the log are what points to the cause.
