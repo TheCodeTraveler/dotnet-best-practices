@@ -52,6 +52,8 @@ An emulator that you start yourself may need `-feature -HardwareDecoder`, which 
 | `devices-shared.ps1`, `devices-coverage.ps1` | shared functions and code coverage |
 | `Run-PackagedAppAndWait.ps1` | starts a packaged Windows app and waits for it |
 
+`-Timeout` is for the whole XHarness run: the install, the app's start and the tests. On a new iOS simulator of a hosted runner, the app's start alone took up to 4 minutes, so don't set less than about 8 minutes there.
+
 Each script lists its parameters: `Get-Help ./eng/devices/run.ps1 -Detailed`. The scripts run the only `*.DeviceTests.csproj` below `tests/DeviceTests`, or the one that `-Project` names.
 
 ## Choosing tests

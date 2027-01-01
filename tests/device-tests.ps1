@@ -36,7 +36,13 @@ function Invoke-Native([scriptblock] $command) {
     if ($LASTEXITCODE) { throw "Failed with exit code ${LASTEXITCODE}: $command" }
 }
 
-# The processes of this run's app that are still there. The iOS simulator is deleted with its run, and its processes with it.
+# The time limit of each run, in minutes. XHarness counts the app's start in it, and on a new iOS simulator of a GitHub runner
+# the start alone took 2 to 4 minutes.
+$timeoutMinutes = $Platform -eq 'ios' ? 8 : 3
+# iOS: the one simulator of all runs, as a CI job has one. A new one takes minutes to create and boot, and its first app start minutes more.
+$simulator = $null
+
+# The processes of this run's app that are still there.
 function Get-LeftoverApp {
     if ($Platform -eq 'maccatalyst') {
         ps -axww -o command= | Where-Object { $_.Contains((Split-Path $Folder -Leaf)) -and $_.Contains("$appName.app/Contents/MacOS/") }
@@ -48,6 +54,12 @@ function Get-LeftoverApp {
         $adb = Join-Path ($env:ANDROID_HOME ?? $env:ANDROID_SDK_ROOT) 'platform-tools/adb'
         $serial = $DeviceId ? @('-s', $DeviceId) : @()
         & $adb @serial shell pidof com.example.myapp.devicetests
+    }
+    else {
+        $services = xcrun simctl spawn $simulator launchctl list
+        if ($LASTEXITCODE) { "unknown, the simulator didn't list its processes" }
+        # A line starts with the process id, or with '-' for an app that has ended.
+        else { $services | Where-Object { $_ -cmatch '^\d+\s.*com\.example\.myapp\.devicetests' } }
     }
 }
 
@@ -72,9 +84,10 @@ function Test-Run {
     $shell = $IsWindows ? 'powershell' : 'pwsh'
     # One retry, as on CI, for a failure of the device or the tools, such as an iOS simulator that doesn't start an app.
     $command = @('-NoProfile') + ($IsWindows ? @('-ExecutionPolicy', 'Bypass') : @()) + @(
-        '-File', 'eng/devices/run.ps1', '-Platform', $RunPlatform, '-Configuration', $Configuration, '-Timeout', '00:03:00',
-        '-InfraRetries', '1', '-Results', $results) + $Arguments
+        '-File', 'eng/devices/run.ps1', '-Platform', $RunPlatform, '-Configuration', $Configuration,
+        '-Timeout', [TimeSpan]::FromMinutes($timeoutMinutes).ToString('c'), '-InfraRetries', '1', '-Results', $results) + $Arguments
     if ($DeviceId) { $command += '-DeviceId', $DeviceId }
+    if ($simulator) { $command += '-Udid', $simulator }
 
     # The errors of a broken run are expected, so GitHub must not mark this job with them, or add the run to the job's summary.
     $stopToken = [Guid]::NewGuid().ToString('n')
@@ -92,8 +105,9 @@ function Test-Run {
 
     $problems = @()
     if ($exitCode -notin $ExitCodes) { $problems += "exit code $exitCode, expected $($ExitCodes -join ' or ')" }
-    # Only broken runs are timed, because the others may build first.
-    if ($isBroken -and $clock.Elapsed.TotalMinutes -ge 10) { $problems += 'took 10 minutes or more' }
+    # Only broken runs are timed, because the others may build first. The limit leaves room for the one retry.
+    $limitMinutes = 2 * $timeoutMinutes + 4
+    if ($isBroken -and $clock.Elapsed.TotalMinutes -ge $limitMinutes) { $problems += "took $limitMinutes minutes or more" }
 
     $output = Get-Content $log -Raw
     if ($Says -and $output -cnotmatch $Says) { $problems += "the output doesn't match '$Says'" }
@@ -152,8 +166,15 @@ try {
     $tool = (Get-Content 'tests/DeviceTests/.config/dotnet-tools.json' -Raw | ConvertFrom-Json).tools.'microsoft.dotnet.xharness.cli'.version
     if (!$package -or $package -cne $tool) { throw "The XHarness package is '$package' and the tool is '$tool'. Keep them the same." }
 
+    $keep = $Platform -eq 'ios' ? @('-KeepDevice') : @()
     foreach ($runPlatform in $runPlatforms) {
-        $null = Test-Run Shipped $runPlatform -ExitCodes 0 -Counts 4, 4, 0, 0
+        $verdictFolder = Test-Run Shipped $runPlatform -ExitCodes 0 -Counts 4, 4, 0, 0 -Arguments $keep
+    }
+    if ($Platform -eq 'ios') {
+        # The summary's title names the simulator that the run created and kept.
+        $summary = Get-Content (Join-Path $verdictFolder 'summary.md') -Raw -ErrorAction Ignore
+        $simulator = [regex]::Match("$summary", '\b[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}\b').Value
+        if (!$simulator -or $runs[-1].Exit -eq 88) { throw "The first run left no usable simulator. Logs and results: $Folder" }
     }
 
     Remove-Item "$appFolder/ExampleTests*.cs"
@@ -203,6 +224,10 @@ try {
 }
 finally {
     Pop-Location
+    if ($simulator) {
+        xcrun simctl shutdown $simulator
+        xcrun simctl delete $simulator
+    }
 }
 
 $table = $runs | Format-Table -AutoSize -Wrap | Out-String -Width 160

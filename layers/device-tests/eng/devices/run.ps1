@@ -71,7 +71,7 @@
     Android: run on this attached device or emulator (adb serial), also a physical device.
 
 .PARAMETER Udid
-    iOS: use this simulator instead of creating one. The scripts grant nothing on it.
+    iOS: use this simulator instead of creating one. The scripts don't erase or delete it.
 
 .PARAMETER Runtime
     iOS: the simulator runtime of the simulator that ios.ps1 creates: an identifier, a short form (iOS-26-5) or a version (26.5). Without it, the newest runtime that lists an iPhone with one built-in screen. The device type is still the runtime's first iPhone with one built-in screen. Not with -Udid.
@@ -635,7 +635,7 @@ function Get-RunAppleEntry {
 
     if ($Udid) {
         $arguments['Udid'] = $Udid
-        return New-RunPlanEntry -Id $Id -Available $true -Detail "runs on simulator $Udid; nothing is granted on it" -Arguments $arguments
+        return New-RunPlanEntry -Id $Id -Available $true -Detail "runs on simulator $Udid and leaves it there" -Arguments $arguments
     }
 
     if ((Test-RunIosRuntimeInstalled) -eq $false) {
