@@ -40,8 +40,6 @@ sdkmanager "system-images;android-36;google_apis;arm64-v8a"
 avdmanager create avd -n DeviceTests_API36 -k "system-images;android-36;google_apis;arm64-v8a" -d pixel_7
 ```
 
-An emulator that you start yourself may need `-feature -HardwareDecoder`, which the scripts pass: without it, video doesn't decode on some hosts.
-
 ## Scripts
 
 | Script | What it does |
@@ -49,10 +47,10 @@ An emulator that you start yourself may need `-feature -HardwareDecoder`, which 
 | `run.ps1` | runs the scripts below for each platform |
 | `android.ps1`, `ios.ps1`, `catalyst.ps1` | build, then run with [XHarness](https://github.com/dotnet/xharness) |
 | `windows.ps1` | builds, then starts the app itself, packaged (MSIX) or unpackaged |
-| `devices-shared.ps1`, `devices-coverage.ps1` | shared functions and code coverage |
+| `devices-shared.ps1` | shared functions |
 | `Run-PackagedAppAndWait.ps1` | starts a packaged Windows app and waits for it |
 
-`-Timeout` is for the whole XHarness run: finding the device, installing and starting the app, and the tests. With an iOS simulator on a GitHub runner, up to 8 minutes passed before the first test. Set at least 15 minutes there, and more if your tests take long.
+On iOS and Mac Catalyst, `-Timeout` is for the whole XHarness run: finding the device, installing and starting the app, and the tests. On Android and Windows it is for the tests. With an iOS simulator on a GitHub runner, up to 8 minutes passed before the first test. Set at least 15 minutes there, and more if your tests take long.
 
 Each script lists its parameters: `Get-Help ./eng/devices/run.ps1 -Detailed`. The scripts run the only `*.DeviceTests.csproj` below `tests/DeviceTests`, or the one that `-Project` names.
 
@@ -81,20 +79,7 @@ The exit code comes from what the run left on disk, because a tool can report su
 
 Other codes from 78 to 92 are failures of the device or the tools. Windows, Android and a Mac don't all report the same problem with the same code, so read the reasons under the verdict.
 
-On CI, a failure of the device or the tools (78, 81, 83, 84, 86 and 88 to 92) is retried once, and so are two known crashes of the Android emulator itself (API 26, 27 and 30). A failed test, a crash of your app, a hang and missing results are never retried. Every retry shows in the summary, and the first attempt's files stay in `attempt-1`.
-
-## Code coverage
-
-`-Coverage`, or `DEVICE_TEST_COVERAGE=true`, measures the libraries that the test app references. The report is `coverage/<platform>.cobertura.xml` in the platform's results folder. It doesn't work on Android 11 (API 30). CI doesn't collect it.
-
-## Trimming, NativeAOT and Material 3
-
-These switches build the app the way a trimmed or Material 3 app is built:
-
-```shell
-pwsh eng/devices/run.ps1 -Platform ios -Configuration Release -BuildArgs '/p:DeviceTestsTrimming=nativeaot'   # or full
-pwsh eng/devices/run.ps1 -Platform android -BuildArgs '/p:DeviceTestsMaterial3=true'
-```
+On CI, a failure of the device or the tools (78, 81, 83, 84, 86 and 88 to 92) is retried once. A failed test, a crash of your app, a hang and missing results are never retried. Every retry shows in the summary, and the first attempt's files stay in `attempt-1`.
 
 ## CI
 

@@ -1,9 +1,4 @@
 #nullable enable
-using System;
-using System.Linq;
-using System.Reflection;
-using Xunit;
-
 namespace DeviceTests.Shared;
 
 public static class TestCollections
@@ -18,32 +13,4 @@ public static class TestCollections
 	/// <c>[CollectionDefinition(TestCollections.DisableParallelization, DisableParallelization = true)]</c>.
 	/// </remarks>
 	public const string DisableParallelization = nameof(DisableParallelization);
-
-	public static bool DeclaresDisableParallelizationCollection(Assembly assembly) => DeclaresCollection(assembly, DisableParallelization);
-
-	public static void EnsureInDisableParallelizationCollection(Type testClass, string reason) =>
-		EnsureInCollection(testClass, DisableParallelization, reason);
-
-	static bool DeclaresCollection(Assembly assembly, string name) =>
-		assembly.GetTypes().Any(type => type.GetCustomAttributesData().Any(attribute =>
-			attribute.AttributeType == typeof(CollectionDefinitionAttribute)
-			&& attribute.ConstructorArguments.FirstOrDefault().Value as string == name
-			&& attribute.NamedArguments.Any(static argument => argument.MemberName == nameof(CollectionDefinitionAttribute.DisableParallelization) && argument.TypedValue.Value is true)));
-
-	static void EnsureInCollection(Type testClass, string collection, string reason)
-	{
-		var collectionName = testClass.GetCustomAttributesData()
-			.FirstOrDefault(static attribute => attribute.AttributeType == typeof(CollectionAttribute))?
-			.ConstructorArguments.FirstOrDefault().Value as string;
-
-		if (collectionName != collection)
-		{
-			throw new InvalidOperationException($"{testClass.FullName} {reason}, so it must be declared with [Collection(TestCollections.{collection})].");
-		}
-
-		if (!DeclaresCollection(testClass.Assembly, collection))
-		{
-			throw new InvalidOperationException($"{testClass.Assembly.GetName().Name} must declare [CollectionDefinition(TestCollections.{collection}, DisableParallelization = true)].");
-		}
-	}
 }

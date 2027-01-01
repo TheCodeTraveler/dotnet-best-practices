@@ -48,9 +48,7 @@ jobs:
             matrix:
                 include:
                     # Quoted: the emulator action passes the value to sdkmanager as it is, and YAML would turn 37.0 into 37.
-                    # Android 17 denies the emulator's hardware video decoder its memory, so the software decoder decodes.
                     -   api-level: '37.2'
-                        emulator-features: -feature -HardwareDecoder
         steps:
             -   name: Checkout code
                 uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -147,7 +145,7 @@ jobs:
                     ram-size: 4096M
                     disk-size: 6000M
                     force-avd-creation: false
-                    emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim ${{ matrix.emulator-features }}
+                    emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
                     disable-animations: true
                     # The first line guards against an AVD with target=android-0. It is one line because the action runs each line in its
                     # own shell.
@@ -348,11 +346,6 @@ jobs:
 
             -   name: Install .NET MAUI Workload
                 run: dotnet workload install maui --version ${{ env.DeviceTests_WorkloadSet_Version }}
-
-            # The default is 1024x768; 1920x1080 is the largest mode (actions/runner-images #2935).
-            -   name: Set the display resolution
-                shell: powershell
-                run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
 
             -   name: Allow sideloading
                 if: matrix.packaging == 'packaged'

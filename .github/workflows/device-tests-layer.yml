@@ -36,8 +36,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The first runs on GitHub took 19 minutes on Android, 14 on Windows and 13 on Mac Catalyst. iOS takes longest, because an app
-        # takes minutes to start on a simulator there. No iOS run has finished yet, so its limit is an estimate.
+        # The first runs on GitHub took 19 minutes on Android, 14 on Windows, 13 on Mac Catalyst and 66 on iOS, where an app takes
+        # minutes to start on a simulator.
         include:
           - { platform: android, os: ubuntu-26.04, workload: maui-android, minutes: 45 }
           - { platform: ios, os: xcode-27, workload: maui, minutes: 120 }
@@ -120,7 +120,7 @@ jobs:
           ram-size: 4096M
           disk-size: 6000M
           force-avd-creation: false
-          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -feature -HardwareDecoder
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
           script: pwsh ./tests/device-tests.ps1 -Platform android -DeviceId emulator-5554 -Folder "$RUNNER_TEMP/dt"
 

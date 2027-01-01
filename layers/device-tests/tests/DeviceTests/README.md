@@ -81,11 +81,8 @@ In the namespace `DeviceTests.Shared`:
 * Waiting: `OnLoadedAsync`, `OnUnloadedAsync`, `AssertEventually`, `WaitForGC` (memory leaks).
 * Skipping at run time: `Skip.If`, `Skip.IfNot`, `[SkipOnIOSVersion]`. Never just `return`: that test passes.
 * Native views: `ToBitmap`, `AssertContainsColor`, `FocusView`, `IsLoadedOnPlatform`.
-* State: `CountingPlatformBehavior<T>` counts attach and detach. `StaticPropertySnapshot` puts static settings back.
 * `[Repeat(100)]` on a `[Theory]` runs a test many times while you look for a flaky one. Don't commit it.
 
 ## Run from an IDE
 
 Set `MyApp.DeviceTests` as the startup project, pick a device and run. Without the scripts, the app shows a visual runner: pick tests and run them, also those that need a person.
-
-Material 3 handlers need a Material 3 theme on the test activity. The app doesn't set one.

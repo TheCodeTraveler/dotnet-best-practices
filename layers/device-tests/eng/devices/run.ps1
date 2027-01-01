@@ -44,11 +44,6 @@
     The folder that holds one results folder per platform. Defaults to artifacts/device-tests, where each platform writes
     to <platform>/<app>/.
 
-.PARAMETER ResultsFolder
-    The folder of the one platform that runs, in place of <Results>/<platform>: the app writes to <ResultsFolder>/<app>/. For a job
-    whose later steps read an exact folder, such as one job per Android API level; the coverage report is named after the folder. Not
-    with -Results, and an error for a run of several platforms (the skipped ones count), which would share the folder.
-
 .PARAMETER BinlogDir
     Where the build logs go. Defaults to artifacts/logs.
 
@@ -59,10 +54,7 @@
     Retries for infrastructure failures only. The platform scripts' default is 0 locally.
 
 .PARAMETER Avd
-    Android: boot this AVD instead of the one the script picks (the newest API level that this machine's CPU can run). Not with -ApiLevel.
-
-.PARAMETER ApiLevel
-    Android: boot the existing AVD whose system image has this API level (for example 30, 37 or 36.1) and this machine's CPU, instead of the newest one. 36 does not match 36.1. A level below the Android minimum of the device-test app, or without an AVD, is reported as not available. Not with -Avd or -DeviceId.
+    Android: boot this AVD instead of the one the script picks (the newest API level that this machine's CPU can run).
 
 .PARAMETER EmulatorPort
     Android: the port of the emulator that is booted for -Avd or for the picked AVD. Defaults to the first free one.
@@ -74,7 +66,7 @@
     iOS: use this simulator instead of creating one. The scripts don't erase or delete it.
 
 .PARAMETER Runtime
-    iOS: the simulator runtime of the simulator that ios.ps1 creates: an identifier, a short form (iOS-26-5) or a version (26.5). Without it, the newest runtime that lists an iPhone with one built-in screen. The device type is still the runtime's first iPhone with one built-in screen. Not with -Udid.
+    iOS: the simulator runtime of the simulator that ios.ps1 creates: an identifier, a short form (iOS-26-5) or a version (26.5). Without it, the newest runtime that lists an iPhone. The simulator is the runtime's first iPhone. Not with -Udid.
 
 .PARAMETER Xcode
     iOS and Mac Catalyst: the Xcode.app to use instead of the one that xcode-select -p selects.
@@ -122,8 +114,6 @@ param(
 
     [string]$Results,
 
-    [string]$ResultsFolder,
-
     [string]$BinlogDir,
 
     [string]$Timeout,
@@ -131,8 +121,6 @@ param(
     [int]$InfraRetries,
 
     [string]$Avd,
-
-    [string]$ApiLevel,
 
     [int]$EmulatorPort,
 
@@ -521,65 +509,6 @@ function ConvertTo-RunApiVersion {
     return [version]$Level
 }
 
-function Get-RunSystemImagePackage {
-    # Google names images from 36.1 on as Major.Minor, so 37 is android-37.0 but 36 is android-36. API 27 has no google_apis image for x86_64,
-    # and 37.1 has only a 16 KB page-size (ps16k) image.
-    param([version]$Level, [string]$Abi)
-
-    $name = Format-RunApiVersion $Level
-    if ($Level.Minor -eq 0 -and $Level.Major -ge 37) {
-        $name = "$name.0"
-    }
-
-    $tag = 'google_apis'
-    if ($Level.Major -eq 27 -and $Abi -eq 'x86_64') {
-        $tag = 'default'
-    }
-    elseif ($Level -eq [version]'37.1') {
-        $tag = 'google_apis_ps16k'
-    }
-
-    return "system-images;android-$name;$tag;$Abi"
-}
-
-function Format-RunApiVersion {
-    param([version]$Level)
-
-    if ($Level.Minor -eq 0) {
-        return $Level.Major.ToString([System.Globalization.CultureInfo]::InvariantCulture)
-    }
-
-    return $Level.ToString()
-}
-
-function Get-RunAndroidMinimumApi {
-    # The highest Android minimum of the apps, as MSBuild evaluates it: it can come from tests/DeviceTests/Directory.Build.props. $null when
-    # none is declared.
-    param($Projects)
-
-    $minimum = $null
-    foreach ($project in $Projects) {
-        $framework = Get-DeviceTestTargetFramework -Project $project -Platform 'android'
-        $declared = (Get-DeviceTestMSBuildProperties -ProjectPath $project.Path -Name 'SupportedOSPlatformVersion' -Property "TargetFramework=$framework")['SupportedOSPlatformVersion']
-        if ($declared -notmatch '^[0-9]+(\.[0-9]+)*$') {
-            continue
-        }
-
-        $level = ConvertTo-RunApiVersion $declared
-        if ($null -eq $minimum -or $level -gt $minimum) {
-            $minimum = $level
-        }
-    }
-
-    return $minimum
-}
-
-function Format-RunAvdLevels {
-    param($Avds)
-
-    return ($Avds | ForEach-Object { "$($_.Name) = API $($_.ApiText), $($_.Abi)" }) -join '; '
-}
-
 function Get-RunFreeEmulatorPort {
     param($Devices)
 
@@ -648,16 +577,16 @@ function Get-RunAppleEntry {
         $runtimeText = "of the iOS $Runtime runtime"
     }
 
-    $detail = "creates a simulator (first listed iPhone with one built-in screen, $runtimeText) and deletes it afterwards"
+    $detail = "creates a simulator (first listed iPhone, $runtimeText) and deletes it afterwards"
     if ($KeepDevice) {
-        $detail = "creates a simulator (first listed iPhone with one built-in screen, $runtimeText) and keeps it"
+        $detail = "creates a simulator (first listed iPhone, $runtimeText) and keeps it"
     }
 
     return New-RunPlanEntry -Id $Id -Available $true -Detail $detail -Arguments $arguments
 }
 
 function Get-RunAndroidEntry {
-    param([string]$Avd, [string]$ApiLevel, [int]$EmulatorPort, [string]$DeviceId, [bool]$KeepDevice, [bool]$BuildOnly, $Projects)
+    param([string]$Avd, [int]$EmulatorPort, [string]$DeviceId, [bool]$KeepDevice, [bool]$BuildOnly)
 
     $sdkRoot = Get-AndroidSdkRoot
     if (-not $sdkRoot) {
@@ -682,13 +611,12 @@ function Get-RunAndroidEntry {
     # A device that nobody named is not touched, as eng/devices/README.md promises. An emulator that is running is the exception, but only when
     # it is the one: with several running, one of them may be in use for something else, and android.ps1 does not guess among devices either.
     $emulators = @($devices | Where-Object { $_.State -eq 'device' -and $_.Serial -like 'emulator-*' })
-    $choosesAvd = $Avd -or $ApiLevel
-    if (-not $choosesAvd -and $emulators.Count -gt 1) {
+    if (-not $Avd -and $emulators.Count -gt 1) {
         $serials = ($emulators | ForEach-Object { $_.Serial }) -join ', '
-        return New-RunPlanEntry -Id 'android' -Available $false -Detail "$($emulators.Count) emulators are running ($serials). Choose one with -DeviceId <serial>, or boot an AVD of your own with -Avd <name> or -ApiLevel <level>."
+        return New-RunPlanEntry -Id 'android' -Available $false -Detail "$($emulators.Count) emulators are running ($serials). Choose one with -DeviceId <serial>, or boot an AVD of your own with -Avd <name>."
     }
 
-    if (-not $choosesAvd -and $emulators.Count -eq 1) {
+    if (-not $Avd -and $emulators.Count -eq 1) {
         $serial = $emulators[0].Serial
         return New-RunPlanEntry -Id 'android' -Available $true -Detail "runs on the emulator that is already running ($serial) and leaves it running" -Arguments @{ DeviceId = $serial }
     }
@@ -700,27 +628,6 @@ function Get-RunAndroidEntry {
         if ($null -eq $picked) {
             $names = ($avds | ForEach-Object { $_.Name }) -join ', '
             return New-RunPlanEntry -Id 'android' -Available $false -Detail "the AVD '$Avd' does not exist (AVDs: $names)."
-        }
-    }
-    elseif ($ApiLevel) {
-        $level = ConvertTo-RunApiVersion $ApiLevel
-        $minimum = Get-RunAndroidMinimumApi -Projects $Projects
-        if ($null -ne $minimum -and $level -lt $minimum) {
-            return New-RunPlanEntry -Id 'android' -Available $false -Detail "API $ApiLevel is below the Android minimum of the device-test app (API $(Format-RunApiVersion $minimum)), so the app cannot be installed on it."
-        }
-
-        $atLevel = @($avds | Where-Object { $_.ApiText -ne 'unknown' -and $_.Api -eq $level })
-        $picked = Select-RunAvd -Avds $atLevel -HostAbis (Get-RunHostAbis)
-        if ($null -eq $picked) {
-            $abis = (Get-RunHostAbis) -join ' or '
-            $existing = 'no AVD exists'
-            if ($avds.Count -gt 0) {
-                $existing = "AVDs: $(Format-RunAvdLevels $avds)"
-            }
-
-            $image = Get-RunSystemImagePackage -Level $level -Abi @(Get-RunHostAbis)[0]
-            $avdName = "DeviceTests_API$(Format-RunApiVersion $level)"
-            return New-RunPlanEntry -Id 'android' -Available $false -Detail "no AVD has an API $ApiLevel phone or tablet image for this CPU ($abis); $existing. Create one: sdkmanager `"$image`"; echo no | avdmanager create avd -n $avdName -k `"$image`" -d pixel_7 (eng/devices/README.md, Quick start)."
         }
     }
     else {
@@ -788,7 +695,6 @@ function Get-RunPlan {
         [string]$OperatingSystem,
         [string[]]$Requested,
         [string]$Avd,
-        [string]$ApiLevel,
         [int]$EmulatorPort,
         [string]$DeviceId,
         [string]$Udid,
@@ -797,8 +703,7 @@ function Get-RunPlan {
         [bool]$KeepDevice,
         [string]$Category,
         [string[]]$CategoryPlatforms,
-        [string]$Target,
-        $Projects
+        [string]$Target
     )
 
     $buildOnly = $Target -eq 'buildOnly'
@@ -827,7 +732,7 @@ function Get-RunPlan {
             switch ($id) {
                 'ios' { Get-RunAppleEntry -Id $id -Xcode $Xcode -Udid $Udid -Runtime $Runtime -KeepDevice $KeepDevice -BuildOnly $buildOnly }
                 'maccatalyst' { Get-RunAppleEntry -Id $id -Xcode $Xcode -Udid $Udid -KeepDevice $KeepDevice -BuildOnly $buildOnly }
-                'android' { Get-RunAndroidEntry -Avd $Avd -ApiLevel $ApiLevel -EmulatorPort $EmulatorPort -DeviceId $DeviceId -KeepDevice $KeepDevice -BuildOnly $buildOnly -Projects $Projects }
+                'android' { Get-RunAndroidEntry -Avd $Avd -EmulatorPort $EmulatorPort -DeviceId $DeviceId -KeepDevice $KeepDevice -BuildOnly $buildOnly }
                 default { Get-RunWindowsEntry -Id $id -KeepDevice $KeepDevice -BuildOnly $buildOnly }
             }
         }
@@ -838,11 +743,7 @@ function Get-RunPlan {
 }
 
 function Get-RunResultsRoot {
-    param([string]$Id, [string]$Results, [string]$Folder)
-
-    if ($Folder) {
-        return Resolve-DeviceTestPath $Folder
-    }
+    param([string]$Id, [string]$Results)
 
     if ($Results) {
         return Join-Path (Resolve-DeviceTestPath $Results) $Id
@@ -852,7 +753,7 @@ function Get-RunResultsRoot {
 }
 
 function Write-RunPlan {
-    param($Plan, $Projects, [string]$Filter, [string]$Target, [string]$Configuration, [string]$OperatingSystem, [string]$Results, [string]$ResultsFolder, [bool]$IsDryRun)
+    param($Plan, $Projects, [string]$Filter, [string]$Target, [string]$Configuration, [string]$OperatingSystem, [string]$Results, [bool]$IsDryRun)
 
     $title = 'Device tests: plan'
     if ($IsDryRun) {
@@ -865,13 +766,7 @@ function Write-RunPlan {
     Write-Host "Configuration: $Configuration ($Target)"
     Write-Host "TestFilter:    $Filter"
     $separator = [System.IO.Path]::DirectorySeparatorChar
-    if ($ResultsFolder) {
-        $resultsLocation = Format-RunPath (Get-RunResultsRoot -Id 'platform' -Results $Results -Folder $ResultsFolder)
-    }
-    else {
-        $resultsLocation = (Format-RunPath (Split-Path -Parent (Get-RunResultsRoot -Id 'platform' -Results $Results))) + "$separator<platform>"
-    }
-
+    $resultsLocation = (Format-RunPath (Split-Path -Parent (Get-RunResultsRoot -Id 'platform' -Results $Results))) + "$separator<platform>"
     Write-Host "Results:       $resultsLocation$separator<app>"
     Write-Host ''
     foreach ($entry in $Plan) {
@@ -1186,23 +1081,9 @@ $exitCode = 71
 try {
     Assert-DeviceTestCommand 'dotnet'
 
-    if ($ResultsFolder -and $Results) {
-        throw (New-Object System.ArgumentException '-Results and -ResultsFolder both say where the results go. Use one of them.')
-    }
-
     # Rejected before Get-RunPlan, which turns a throw from an entry into "could not find out whether it can run".
     if ($Runtime -and $Udid) {
         throw (New-Object System.ArgumentException '-Runtime chooses the runtime of the simulator that ios.ps1 creates; -Udid names an existing simulator. Use one of them.')
-    }
-
-    if ($ApiLevel) {
-        if ($ApiLevel -notmatch '^[0-9]{1,3}(\.[0-9]{1,2})?$') {
-            throw (New-Object System.ArgumentException "-ApiLevel '$ApiLevel' is not an Android API level. Use a number such as 30, 37 or 36.1.")
-        }
-
-        if ($Avd -or $DeviceId) {
-            throw (New-Object System.ArgumentException '-ApiLevel picks the AVD by its API level; -Avd names an AVD and -DeviceId an attached device. Use one of them.')
-        }
     }
 
     $operatingSystem = Get-RunOperatingSystem
@@ -1224,14 +1105,8 @@ try {
         $requested = @(Resolve-RunPlatformNames -Value $Platform)
     }
 
-    $plan = @(Get-RunPlan -OperatingSystem $operatingSystem -Requested $requested -Avd $Avd -ApiLevel $ApiLevel -EmulatorPort $EmulatorPort -DeviceId $DeviceId `
-        -Udid $Udid -Runtime $Runtime -Xcode $Xcode -KeepDevice $KeepDevice.IsPresent -Category $category -CategoryPlatforms $categoryPlatforms -Target $Target -Projects $projects)
-
-    # The plan counts the skipped platforms too, so that whether a command is valid depends on the operating system, not on what the machine
-    # can run.
-    if ($ResultsFolder -and $plan.Count -gt 1) {
-        throw (New-Object System.ArgumentException "-ResultsFolder is the folder of one platform, but this run has $($plan.Count): $(($plan | ForEach-Object { $_.Id }) -join ', '). Choose one with -Platform, or use -Results for a folder per platform.")
-    }
+    $plan = @(Get-RunPlan -OperatingSystem $operatingSystem -Requested $requested -Avd $Avd -EmulatorPort $EmulatorPort -DeviceId $DeviceId `
+        -Udid $Udid -Runtime $Runtime -Xcode $Xcode -KeepDevice $KeepDevice.IsPresent -Category $category -CategoryPlatforms $categoryPlatforms -Target $Target)
 
     $common = @{ Target = $Target; Project = $Project; Configuration = $Configuration }
     foreach ($name in @('TestFilter', 'BinlogDir', 'Timeout', 'InfraRetries', 'BuildArgs')) {
@@ -1254,15 +1129,15 @@ try {
             $arguments['XHarnessArgs'] = $XHarnessArgs
         }
 
-        if ($PSBoundParameters.ContainsKey('Results') -or $ResultsFolder) {
-            $arguments['Results'] = Get-RunResultsRoot -Id $entry.Id -Results $Results -Folder $ResultsFolder
+        if ($PSBoundParameters.ContainsKey('Results')) {
+            $arguments['Results'] = Get-RunResultsRoot -Id $entry.Id -Results $Results
         }
 
         $entry | Add-Member -NotePropertyName 'CommandArguments' -NotePropertyValue $arguments
     }
 
     Write-RunPlan -Plan $plan -Projects $projects -Filter $filter -Target $Target -Configuration $Configuration `
-        -OperatingSystem $operatingSystem -Results $Results -ResultsFolder $ResultsFolder -IsDryRun $DryRun.IsPresent
+        -OperatingSystem $operatingSystem -Results $Results -IsDryRun $DryRun.IsPresent
 
     $runnable = @($plan | Where-Object { $_.Available })
     $blocked = @($plan | Where-Object { -not $_.Available -and $requested -contains $_.Id })
@@ -1285,7 +1160,7 @@ try {
         $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
         $platformResults = @()
         foreach ($entry in $runnable) {
-            $resultsRoot = Get-RunResultsRoot -Id $entry.Id -Results $Results -Folder $ResultsFolder
+            $resultsRoot = Get-RunResultsRoot -Id $entry.Id -Results $Results
             $platformResults += Invoke-RunPlatform -Entry $entry -Arguments $entry.CommandArguments -Projects $projects -ResultsRoot $resultsRoot
         }
 

@@ -46,11 +46,6 @@ param(
     # Retries for infrastructure failures only. Defaults to 1 on CI and 0 locally.
     [int]$InfraRetries = -1,
 
-    # Collect code coverage of the assemblies of your projects with coverlet: the app is built with instrumented assemblies (a -Target testOnly run
-    # builds it too), and <Results>/coverage/<Results folder name>.cobertura.xml gets the report. On by default when
-    # $env:DEVICE_TEST_COVERAGE is 'true'.
-    [switch]$Coverage,
-
     [string]$DeviceId,
 
     # Name of an existing AVD to boot for this run (see 'avdmanager list avd').
@@ -66,7 +61,7 @@ param(
     # Leave an emulator started by -Avd running.
     [switch]$KeepDevice,
 
-    # Extra arguments for 'dotnet build', for example '/p:UseMonoRuntime=false' (a value starting with -p: is read as a parameter name).
+    # Extra arguments for 'dotnet build', for example '/p:Name=Value' (a value starting with -p: is read as a parameter name).
     [string[]]$BuildArgs = @(),
 
     # Extra arguments for xharness, for example '--set-env=NAME=value'.
@@ -75,7 +70,6 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'devices-shared.ps1')
-. (Join-Path $PSScriptRoot 'devices-coverage.ps1')
 
 function Test-AndroidDeviceListed {
     # An emulator whose process ended (it aborted, or something killed it) is no longer listed, and waiting does not bring it back.
@@ -99,133 +93,6 @@ function Invoke-AndroidShell {
     }
 
     return $result.Output.Trim()
-}
-
-function Enable-AndroidRootShell {
-    # debuggerd, kill -3 and the binder logs need root. adbd restarts to get it, which would end a running xharness, so this runs before xharness starts.
-    param([string]$Adb, [string]$Serial)
-
-    try {
-        if ((Invoke-AndroidShell -Adb $Adb -Serial $Serial -Command @('id', '-u') -TimeoutSeconds 10) -ceq '0') {
-            return $true
-        }
-
-        $started = Get-Date
-        $root = Invoke-DeviceTestProcess -FilePath $Adb -ArgumentList @('-s', $Serial, 'root') -TimeoutSeconds 30
-        [void](Invoke-DeviceTestProcess -FilePath $Adb -ArgumentList @('-s', $Serial, 'wait-for-device') -TimeoutSeconds 60)
-        $rootDeadline = (Get-Date).AddSeconds(10)
-        do {
-            if ((Invoke-AndroidShell -Adb $Adb -Serial $Serial -Command @('id', '-u') -TimeoutSeconds 10) -ceq '0') {
-                $seconds = [int][Math]::Round(((Get-Date) - $started).TotalSeconds)
-                $script:AndroidRootedSerial = $Serial
-                Write-Host ([string]::Format([System.Globalization.CultureInfo]::InvariantCulture, 'adbd on {0} runs as root ({1} s)', $Serial, $seconds))
-                return $true
-            }
-
-            Start-Sleep -Seconds 1
-        } while ((Get-Date) -lt $rootDeadline)
-
-        Write-Host "adbd on $Serial stays unrooted ($(($root.Output + $root.Error).Trim())); the device evidence of a failing run will be partial."
-    }
-    catch {
-        Write-Host "adbd on $Serial stays unrooted ($($_.Exception.Message)); the device evidence of a failing run will be partial."
-    }
-
-    return $false
-}
-
-function Test-AndroidBluetoothOn {
-    param([string]$Adb, [string]$Serial)
-
-    $bluetoothState = Invoke-AndroidShell -Adb $Adb -Serial $Serial -Command @('dumpsys', 'bluetooth_manager') -TimeoutSeconds 20
-    return $bluetoothState -match '(?m)^\s*enabled: true\s*$'
-}
-
-function Stop-AndroidBluetooth {
-    # Android 11's Bluetooth app can crash when a media session changes (MediaPlayerWrapper.isMetadataSynced). A second crash within a minute
-    # opens "Bluetooth keeps stopping", which keeps the window focus for 5 minutes, and no soft keyboard shows meanwhile. Headless tests need
-    # no Bluetooth. The shell user lacks BLUETOOTH_ADMIN, so 'svc bluetooth disable' only works once adbd runs as root.
-    param([string]$Adb, [string]$Serial)
-
-    $wasOn = Test-AndroidBluetoothOn -Adb $Adb -Serial $Serial
-    $isRooted = Enable-AndroidRootShell -Adb $Adb -Serial $Serial
-    if ($isRooted) {
-        [void](Invoke-AndroidShell -Adb $Adb -Serial $Serial -Command @('svc', 'bluetooth', 'disable'))
-        if ($wasOn) {
-            $script:AndroidBluetoothTurnedOffSerial = $Serial
-        }
-    }
-
-    $deadline = (Get-Date).AddSeconds(15)
-    do {
-        $bluetoothState = Invoke-AndroidShell -Adb $Adb -Serial $Serial -Command @('dumpsys', 'bluetooth_manager') -TimeoutSeconds 20
-        if ($bluetoothState -match '(?m)^\s*enabled: false\s*$') {
-            return
-        }
-
-        if (-not $isRooted) {
-            break
-        }
-
-        Start-Sleep -Seconds 1
-    } while ((Get-Date) -lt $deadline)
-
-    Write-DeviceTestWarning "Bluetooth is still on for $Serial (API 30), so its crash dialog may take the window focus from the keyboard tests (adbd root: $isRooted)."
-}
-
-function Disable-AndroidFullScreenMessage {
-    # Android's message "Viewing full screen" is a window that takes the focus. It once stayed open for 45 minutes after a System UI restart: the status
-    # bar stayed hidden, and 117 tests that needed the bar or the focus failed. "confirmed" is what a tap on "Got it" saves.
-    param([string]$Adb, [string]$Serial)
-
-    if ($null -eq (Invoke-AndroidShell -Adb $Adb -Serial $Serial -Command @('settings', 'put', 'secure', 'immersive_mode_confirmations', 'confirmed'))) {
-        Write-DeviceTestWarning "$Serial may show the message 'Viewing full screen', which takes the window focus from the tests: its setting could not be changed."
-    }
-}
-
-function Start-AndroidEvidenceWatch {
-    # A job and not a timer event: the main runspace is blocked in xharness's pipeline, which prints nothing while the app hangs.
-    param([string]$Adb, [string]$Serial, [string]$PackageName, [string]$Directory, [datetime]$DeadlineUtc)
-
-    try {
-        return Start-Job -ArgumentList @((Join-Path $PSScriptRoot 'devices-shared.ps1'), $Adb, $Serial, $PackageName, $Directory, $DeadlineUtc.Ticks) -ScriptBlock {
-            param($sharedScript, $adb, $serial, $packageName, $directory, $deadlineTicks)
-            . $sharedScript
-            $deadline = [datetime]::new([long]$deadlineTicks, [System.DateTimeKind]::Utc)
-            $wait = ($deadline - [datetime]::UtcNow).TotalSeconds
-            if ($wait -gt 0) { Start-Sleep -Seconds ([int][Math]::Ceiling($wait)) }
-            [void](Save-AndroidDeviceEvidence -Adb $adb -Serial $serial -PackageName $packageName -Directory $directory -Phase 'at -Timeout, while xharness still waited for the app')
-        }
-    }
-    catch {
-        Write-DeviceTestWarning "The device evidence watch did not start: $($_.Exception.Message)"
-        return $null
-    }
-}
-
-function Stop-AndroidEvidenceWatch {
-    # Lets a watch that is due finish, and says out loud when it failed, because its output and errors are otherwise lost.
-    param($Job, [bool]$DeadlinePassed)
-
-    if ($null -eq $Job) {
-        return
-    }
-
-    if ($DeadlinePassed) {
-        [void](Wait-Job -Job $Job -Timeout $script:AndroidEvidenceGraceSeconds -ErrorAction SilentlyContinue)
-    }
-
-    $stillRunning = $Job.State -eq 'Running'
-    Stop-Job -Job $Job -ErrorAction SilentlyContinue
-    Receive-Job -Job $Job -ErrorAction SilentlyContinue -ErrorVariable jobErrors 6>$null
-    $failed = $Job.State -eq 'Failed' -or @($jobErrors).Count -gt 0
-    $stillRunningPastDeadline = $DeadlinePassed -and $stillRunning
-    if ($failed -or $stillRunningPastDeadline) {
-        $detail = if (@($jobErrors).Count -gt 0) { "$($jobErrors[0])" } elseif ($stillRunningPastDeadline) { 'it was still running when the grace period ended' } else { "job state $($Job.State)" }
-        Write-DeviceTestWarning "The device evidence watch did not finish: $detail"
-    }
-
-    Remove-Job -Job $Job -Force -ErrorAction SilentlyContinue
 }
 
 function Wait-AndroidDevice {
@@ -273,10 +140,8 @@ function Start-AndroidEmulator {
         return New-Object PSObject -Property @{ Error = "AVD '$Name' does not exist. Create it with avdmanager (see eng/devices/README.md)." }
     }
 
-    # Headless flags from dotnet/maui's android.cake; -no-snapshot-save keeps the AVD's snapshot unchanged. -feature -HardwareDecoder makes
-    # Android decode video with its own software decoder: the emulator's hardware decoder never returns a frame on some hosts, and Android 17
-    # denies it its memory.
-    $arguments = @('-avd', $Name, '-port', "$Port", '-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot-save', '-gpu', 'swiftshader_indirect', '-feature', '-HardwareDecoder')
+    # Headless flags from dotnet/maui's android.cake; -no-snapshot-save keeps the AVD's snapshot unchanged.
+    $arguments = @('-avd', $Name, '-port', "$Port", '-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot-save', '-gpu', 'swiftshader_indirect')
     Write-Host "> $emulator $(Format-DeviceTestCommandLine $arguments)"
     $process = Start-Process -FilePath $emulator -ArgumentList $arguments -PassThru `
         -RedirectStandardOutput (Join-Path $LogDirectory 'emulator.log') `
@@ -440,7 +305,7 @@ function Find-AndroidUiThreadWatchdogInLog {
 }
 
 function Invoke-AndroidDeviceTests {
-    param($Context, $Project, [string]$Adb, [string]$Serial, [string]$Abi, $CoverageSession, [int]$ApiLevel)
+    param($Context, $Project, [string]$Adb, [string]$Serial, [string]$Abi)
 
     $androidOutput = Join-Path $Context.Results $Project.Name
     Initialize-DeviceTestResultsDirectory -Path $androidOutput
@@ -466,13 +331,11 @@ function Invoke-AndroidDeviceTests {
         "--device-id=$Serial",
         "--device-arch=$Abi",
         "--output-directory=$androidOutput",
-        # The evidence watch needs the app alive at -Timeout, and xharness uninstalls it at its own timeout.
-        "--timeout=$([System.TimeSpan]::FromSeconds($Context.TimeoutSeconds + $script:AndroidEvidenceGraceSeconds).ToString('c', [System.Globalization.CultureInfo]::InvariantCulture))",
+        "--timeout=$($Context.Timeout)",
         "--launch-timeout=$($Context.LaunchTimeout)",
         '--verbosity=Debug',
         "--arg=TestFilter=$($Context.TestFilter)"
     )
-    $androidArguments += Get-DeviceTestCoverageArguments -Session $CoverageSession -Project $Project -ApplicationId $applicationId
     $androidArguments += $XHarnessArgs
 
     return Invoke-DeviceTestWithRetries -Context $Context -Project $Project -Directory $androidOutput -Attempt {
@@ -486,8 +349,6 @@ function Invoke-AndroidDeviceTests {
             $goneVerdict | Add-Member -NotePropertyName 'NoRetry' -NotePropertyValue $true
             return $goneVerdict
         }
-
-        [void](Enable-AndroidRootShell -Adb $Adb -Serial $Serial)
 
         $settleStart = Get-Date
         $settleWarning = Wait-AndroidBroadcastsIdle -Adb $Adb -Serial $Serial
@@ -510,26 +371,8 @@ function Invoke-AndroidDeviceTests {
         # when the run ended. Each attempt sets it again because the size does not survive a restart of the device.
         [void](Invoke-DeviceTestProcess -FilePath $Adb -ArgumentList @('-s', $Serial, 'logcat', '-G', '64M') -TimeoutSeconds 30)
 
-        $evidenceDirectory = Join-Path $androidOutput 'device-evidence'
-        $watchDeadlineUtc = [datetime]::UtcNow.AddSeconds($Context.TimeoutSeconds)
-        $evidenceWatch = Start-AndroidEvidenceWatch -Adb $Adb -Serial $Serial -PackageName $applicationId -Directory $evidenceDirectory -DeadlineUtc $watchDeadlineUtc
-        try {
-            $androidExitCode = Invoke-XHarness -ArgumentList $androidArguments -OutputDirectory $androidOutput
-        }
-        finally {
-            $ranPastTimeout = [datetime]::UtcNow -ge $watchDeadlineUtc
-            Stop-AndroidEvidenceWatch -Job $evidenceWatch -DeadlinePassed $ranPastTimeout
-        }
-
+        $androidExitCode = Invoke-XHarness -ArgumentList $androidArguments -OutputDirectory $androidOutput
         $verdict = Get-DeviceTestVerdict -Platform 'android' -Directory $androidOutput -RunnerExitCode $androidExitCode -Attempt $attemptNumber
-        # The grace period beyond -Timeout must never turn a run that was still going at -Timeout into anything but a timeout.
-        if ($ranPastTimeout -and $verdict.ExitCode -ne 70) {
-            $xharnessResult = "$($verdict.ExitCode) ($($verdict.ExitCodeName))"
-            $verdict.ExitCode = 70
-            $verdict.ExitCodeName = Get-DeviceTestExitCodeName 70
-            $verdict.Reasons = @($verdict.Reasons) + "the run was still going at -Timeout ($($Context.Timeout)), and it counts as timed out whatever XHarness reports afterwards (it ended with $xharnessResult within the $($script:AndroidEvidenceGraceSeconds) s it waits longer)"
-        }
-
         if ($dialog.Warning) {
             $verdict.Warnings = @($verdict.Warnings) + $dialog.Warning
         }
@@ -552,22 +395,6 @@ function Invoke-AndroidDeviceTests {
             $verdict | Add-Member -NotePropertyName 'NoRetry' -NotePropertyValue $true -Force
         }
 
-        # Every failure, test failures included: an in-app SIGQUIT and a native crash leave their stacks only in /data/anr and
-        # /data/tombstones. This runs before the retry's reinstall and before the emulator stops.
-        if ($verdict.ExitCode -ne 0 -and -not (Test-Path -LiteralPath $evidenceDirectory) -and (Test-AndroidDeviceListed -Adb $Adb -Serial $Serial)) {
-            try {
-                [void](Enable-AndroidRootShell -Adb $Adb -Serial $Serial)
-                [void](Save-AndroidDeviceEvidence -Adb $Adb -Serial $Serial -PackageName $applicationId -Directory $evidenceDirectory -Phase "after exit code $($verdict.ExitCode) ($($verdict.ExitCodeName))")
-            }
-            catch {
-                Write-DeviceTestWarning "Collecting device evidence failed: $($_.Exception.Message)"
-            }
-        }
-
-        if (Test-Path -LiteralPath $evidenceDirectory) {
-            $verdict | Add-Member -NotePropertyName 'Evidence' -NotePropertyValue $evidenceDirectory -Force
-        }
-
         $verdict
     } -BeforeRetry {
         # Waiting only helps a device that is still listed (offline, or booting again)
@@ -577,24 +404,16 @@ function Invoke-AndroidDeviceTests {
                 Write-DeviceTestWarning $retryError
             }
         }
-    } -FindPlatformCrash {
-        param($attemptVerdict)
-
-        Get-AndroidPlatformCrash -Verdict $attemptVerdict -Directory $androidOutput -ApiLevel $ApiLevel -PackageName $applicationId
     }
 }
 
 $exitCode = 71
-$script:AndroidRootedSerial = ''
-$script:AndroidBluetoothTurnedOffSerial = ''
 $emulatorInstance = $null
 $adbPath = ''
-$coverageSession = $null
 try {
     $context = Initialize-DeviceTestRun -Platform 'android' -Leg 'android' -Target $Target -Project $Project -Configuration $Configuration `
         -Results $Results -BinlogDir $BinlogDir -TestFilter $TestFilter -TestFilterIsBound $PSBoundParameters.ContainsKey('TestFilter') `
-        -Timeout $Timeout -LaunchTimeout $LaunchTimeout -InfraRetries $InfraRetries `
-        -Coverage $Coverage.IsPresent -CoverageIsBound $PSBoundParameters.ContainsKey('Coverage')
+        -Timeout $Timeout -LaunchTimeout $LaunchTimeout -InfraRetries $InfraRetries
 
     $sdkRoot = Get-AndroidSdkRoot
     if ($sdkRoot) {
@@ -607,7 +426,7 @@ try {
         $buildProperties += "AndroidSdkDirectory=$sdkRoot"
     }
 
-    $coverageSession = Invoke-DeviceTestAppBuilds -Context $context -Platform 'android' -Target $Target -Property $buildProperties -BuildArgs $BuildArgs
+    Invoke-DeviceTestAppBuilds -Context $context -Platform 'android' -Property $buildProperties -BuildArgs $BuildArgs
 
     if ($Target -ne 'buildOnly') {
         Invoke-DeviceTestToolRestore
@@ -674,17 +493,7 @@ try {
             }
 
             $apiLevel = Invoke-AndroidShell -Adb $adbPath -Serial $serial -Command @('getprop', 'ro.build.version.sdk')
-            $apiLevelNumber = 0
-            [void][int]::TryParse([string]$apiLevel, [System.Globalization.NumberStyles]::None, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$apiLevelNumber)
             $context.DeviceDescription = "$serial, API $apiLevel, $abi"
-
-            if ($serial -like 'emulator-*' -and $apiLevelNumber -eq 30) {
-                Stop-AndroidBluetooth -Adb $adbPath -Serial $serial
-            }
-
-            if ($serial -like 'emulator-*') {
-                Disable-AndroidFullScreenMessage -Adb $adbPath -Serial $serial
-            }
         }
 
         foreach ($item in $context.Projects) {
@@ -695,16 +504,13 @@ try {
                 $verdict = New-DeviceTestVerdict -ExitCode 81 -Directory (Join-Path $context.Results $item.Name) -Reason $deviceError
             }
             else {
-                $verdict = Invoke-AndroidDeviceTests -Context $context -Project $item -Adb $adbPath -Serial $serial -Abi $abi -CoverageSession $coverageSession -ApiLevel $apiLevelNumber
+                $verdict = Invoke-AndroidDeviceTests -Context $context -Project $item -Adb $adbPath -Serial $serial -Abi $abi
             }
 
             $verdict.Project = $item.Name
             New-Item -ItemType Directory -Force -Path $verdict.Directory | Out-Null
             Add-DeviceTestVerdict -Context $context -Verdict $verdict
         }
-
-        Complete-DeviceTestCoverage -Session $coverageSession
-        $coverageSession = $null
     }
 
     $exitCode = Complete-DeviceTestRun -Context $context
@@ -713,20 +519,6 @@ catch {
     $exitCode = Write-DeviceTestException $_
 }
 finally {
-    # Only when an error stopped the run: reports the coverage recorded so far and puts the original assemblies back.
-    Complete-DeviceTestCoverage -Session $coverageSession
-
-    # Leaves a developer's emulator as it was; an emulator this script stops anyway needs no unroot.
-    $stoppingEmulator = $null -ne $emulatorInstance -and $emulatorInstance.Started -and -not $KeepDevice
-    # 'svc bluetooth disable' saves the setting, so a developer's emulator would otherwise keep Bluetooth off.
-    if ($script:AndroidBluetoothTurnedOffSerial -and $adbPath -and -not $stoppingEmulator -and (Test-AndroidDeviceListed -Adb $adbPath -Serial $script:AndroidBluetoothTurnedOffSerial)) {
-        [void](Invoke-AndroidShell -Adb $adbPath -Serial $script:AndroidBluetoothTurnedOffSerial -Command @('svc', 'bluetooth', 'enable'))
-    }
-
-    if ($script:AndroidRootedSerial -and $adbPath -and -not $stoppingEmulator -and (Test-AndroidDeviceListed -Adb $adbPath -Serial $script:AndroidRootedSerial)) {
-        [void](Invoke-DeviceTestProcess -FilePath $adbPath -ArgumentList @('-s', $script:AndroidRootedSerial, 'unroot') -TimeoutSeconds 30)
-    }
-
     if ($null -ne $emulatorInstance -and $emulatorInstance.Started -and -not $KeepDevice -and $adbPath) {
         Stop-AndroidEmulator -Adb $adbPath -Emulator $emulatorInstance
     }

@@ -43,11 +43,12 @@ $script:DeviceTestExitCodeNames = @{
 }
 
 # Test failures (1), crashes (80, 93), hangs (70) and missing results (94) are never retried, so a retry cannot hide a
-# real problem. The one exception is a known Android platform crash that explains the whole failure (Get-AndroidPlatformCrash).
-# Get-DeviceTestVerdict never returns one of the codes below for results that contain a failed test, and
+# real problem. Get-DeviceTestVerdict never returns one of the codes below for results that contain a failed test, and
 # Invoke-DeviceTestWithRetries never retries such a verdict.
 $script:DeviceTestInfraExitCodes = @(78, 81, 83, 84, 86, 88, 89, 90, 91, 92)
-$script:DeviceTestPlatformCrashRetries = 2
+
+# What XHarness's runner logs when the tests start.
+$script:XHarnessRunnerStartMarker = '[Runner executing:'
 
 function Get-DeviceTestExitCodeName {
     param([int]$ExitCode)
@@ -426,9 +427,7 @@ function Initialize-DeviceTestRun {
         [bool]$TestFilterIsBound,
         [string]$Timeout,
         [string]$LaunchTimeout,
-        [int]$InfraRetries,
-        [bool]$Coverage,
-        [bool]$CoverageIsBound
+        [int]$InfraRetries
     )
 
     $projects = Resolve-DeviceTestProjects -Project $Project
@@ -447,10 +446,6 @@ function Initialize-DeviceTestRun {
         }
     }
 
-    if (-not $CoverageIsBound) {
-        $Coverage = $env:DEVICE_TEST_COVERAGE -eq 'true'
-    }
-
     $context = New-Object PSObject -Property @{
         Platform        = $Platform
         Leg             = $Leg
@@ -465,7 +460,6 @@ function Initialize-DeviceTestRun {
         LaunchTimeout   = $LaunchTimeout
         LaunchSeconds   = (ConvertTo-DeviceTestSeconds -TimeSpan $LaunchTimeout -Name 'LaunchTimeout')
         InfraRetries    = $InfraRetries
-        Coverage        = $Coverage
         BuildFailures   = @{}
         Builds          = (New-Object System.Collections.ArrayList)
         Verdicts        = (New-Object System.Collections.ArrayList)
@@ -482,10 +476,6 @@ function Initialize-DeviceTestRun {
     Write-Host "Results:       $($context.Results)"
     Write-Host "Binlogs:       $($context.BinlogDir)"
     Write-Host "Timeouts:      run $Timeout, launch $LaunchTimeout, infra retries $InfraRetries"
-    if ($Coverage -and $Target -ne 'buildOnly') {
-        Write-Host "Coverage:      the assemblies of your projects instrumented with coverlet, report in $(Join-Path $context.Results 'coverage')"
-    }
-
     return $context
 }
 
@@ -598,6 +588,25 @@ function Invoke-DeviceTestBuild {
 
     Write-Host "Built $label in $([int]$stopwatch.Elapsed.TotalSeconds) s"
     return $true
+}
+
+function Invoke-DeviceTestAppBuilds {
+    param(
+        [Parameter(Mandatory = $true)]$Context,
+        [Parameter(Mandatory = $true)][string]$Platform,
+        [string[]]$Property = @(),
+        [string[]]$BuildArgs = @(),
+        [string]$Command = 'build'
+    )
+
+    if ($Context.Target -eq 'testOnly') {
+        return
+    }
+
+    foreach ($item in $Context.Projects) {
+        $framework = Get-DeviceTestTargetFramework -Project $item -Platform $Platform
+        [void](Invoke-DeviceTestBuild -Context $Context -Project $item -TargetFramework $framework -Command $Command -BuildArgs $BuildArgs -Property $Property)
+    }
 }
 
 function Add-DeviceTestVerdict {
@@ -989,7 +998,6 @@ function Get-DeviceTestVerdict {
         DeviceOs       = $deviceOs
         Attempt        = $Attempt
         Retried        = @()
-        Attempts       = @()
         Directory      = $Directory
         Project        = ''
         Duration       = [System.TimeSpan]::Zero
@@ -1016,27 +1024,10 @@ function New-DeviceTestVerdict {
         DeviceOs       = ''
         Attempt        = 1
         Retried        = @()
-        Attempts       = @()
         Directory      = $Directory
         Project        = ''
         Duration       = [System.TimeSpan]::Zero
     }
-}
-
-function Get-DeviceTestPlatformCrashMessage {
-    param($Verdict, $PlatformCrash, [int]$Number, [string]$Evidence, [bool]$WillRetry, [string]$NotRetriedBecause)
-
-    $outcome = [string]::Format([System.Globalization.CultureInfo]::InvariantCulture, 'Attempt {0} ended with {1} ({2})', $Number, $Verdict.ExitCode, $Verdict.ExitCodeName)
-    if ($PlatformCrash.Error) {
-        return "$outcome. The check for known platform crashes failed ($($PlatformCrash.Error)); the leg was not retried."
-    }
-
-    $known = "$outcome in a known platform crash: $($PlatformCrash.Title). Evidence: $Evidence."
-    if ($WillRetry) {
-        return "$known The leg ran again as attempt $($Number + 1)."
-    }
-
-    return "$known It was not retried: $NotRetriedBecause."
 }
 
 function Invoke-DeviceTestWithRetries {
@@ -1045,15 +1036,11 @@ function Invoke-DeviceTestWithRetries {
         [Parameter(Mandatory = $true)]$Project,
         [Parameter(Mandatory = $true)][string]$Directory,
         [Parameter(Mandatory = $true)][scriptblock]$Attempt,
-        [scriptblock]$BeforeRetry,
-        [scriptblock]$FindPlatformCrash
+        [scriptblock]$BeforeRetry
     )
 
     $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
     $retried = @()
-    $retriedPlatformCrashIds = @()
-    $attempts = @()
-    $notes = @()
     $number = 1
     while ($true) {
         $verdict = & $Attempt $number
@@ -1061,113 +1048,23 @@ function Invoke-DeviceTestWithRetries {
         $hasFailedTests = ($verdict.Failed + $verdict.Errors) -gt 0
         # An attempt can say that another one cannot help (NoRetry), for example when the device it ran on is gone.
         $noRetry = $null -ne $verdict.PSObject.Properties['NoRetry'] -and $verdict.NoRetry
-        $hasRetryLeft = $number -le $Context.InfraRetries
-
-        $platformCrash = $null
-        if ($null -ne $FindPlatformCrash -and $verdict.ExitCode -ne 0 -and -not $isInfrastructureFailure -and -not $noRetry) {
-            try {
-                $found = @(& $FindPlatformCrash $verdict)
-                if ($found.Count -eq 1) {
-                    $platformCrash = $found[0]
-                }
-            }
-            catch {
-                $platformCrash = New-Object PSObject -Property @{ Id = ''; Title = ''; Explained = $false; Blocker = ''; Evidence = @(); Error = $_.Exception.Message }
-            }
-        }
-
-        $isPlatformCrashRetry = $null -ne $platformCrash -and $platformCrash.Explained -eq $true -and -not $platformCrash.Error
-        $isInfrastructureRetry = $isInfrastructureFailure -and -not $hasFailedTests
-        # Two different platform bugs can hit one leg. The same bug twice in a row, or a third one, needs a person to look at it.
-        $wasEveryRetryForAnotherPlatformCrash = $isPlatformCrashRetry -and $retried.Count -eq $retriedPlatformCrashIds.Count -and $retriedPlatformCrashIds -cnotcontains $platformCrash.Id
-        $hasPlatformCrashRetryLeft = $Context.InfraRetries -gt 0 -and $retried.Count -lt $script:DeviceTestPlatformCrashRetries -and $wasEveryRetryForAnotherPlatformCrash
-        $willRetry = $verdict.ExitCode -ne 0 -and -not $noRetry -and (($isInfrastructureRetry -and $hasRetryLeft) -or $hasPlatformCrashRetryLeft)
-
-        $attemptRecord = New-Object PSObject -Property ([ordered]@{
-            Attempt           = $number
-            ExitCode          = $verdict.ExitCode
-            ExitCodeName      = $verdict.ExitCodeName
-            Folder            = '.'
-            PlatformCrashId   = ''
-            PlatformCrash     = ''
-            Evidence          = ''
-            Retried           = $willRetry
-            NotRetriedBecause = ''
-        })
-
-        $platformCrashMessage = ''
-        if ($null -ne $platformCrash) {
-            $attemptRecord.PlatformCrashId = $platformCrash.Id
-            $attemptRecord.PlatformCrash = $platformCrash.Title
-            # Every evidence file moves into attempt-N/ with the retry.
-            $evidencePrefix = ''
-            if ($willRetry) {
-                $evidencePrefix = "attempt-$number/"
-            }
-
-            $evidencePath = (@($platformCrash.Evidence | Where-Object { $_ } | ForEach-Object { "$evidencePrefix$_" }) -join '; ')
-
-            $attemptRecord.Evidence = $evidencePath
-            if (-not $willRetry) {
-                if ($platformCrash.Error) {
-                    $attemptRecord.NotRetriedBecause = "the check failed: $($platformCrash.Error)"
-                }
-                elseif (-not $platformCrash.Explained) {
-                    $attemptRecord.NotRetriedBecause = $platformCrash.Blocker
-                }
-                elseif ($retriedPlatformCrashIds -ccontains $platformCrash.Id) {
-                    $attemptRecord.NotRetriedBecause = 'an earlier attempt was already retried for the same crash'
-                }
-                elseif ($retried.Count -gt 0) {
-                    $attemptRecord.NotRetriedBecause = "no retry is left after $($retried -join ' and ')"
-                }
-                else {
-                    $attemptRecord.NotRetriedBecause = 'it would be retried once on CI (-InfraRetries is 0 here)'
-                }
-            }
-
-            $platformCrashMessage = Get-DeviceTestPlatformCrashMessage -Verdict $verdict -PlatformCrash $platformCrash -Number $number -Evidence $evidencePath -WillRetry $willRetry -NotRetriedBecause $attemptRecord.NotRetriedBecause
-            $notes += $platformCrashMessage
-        }
-
-        if (-not $willRetry) {
-            $attempts += $attemptRecord
+        if (-not $isInfrastructureFailure -or $hasFailedTests -or $noRetry -or $number -gt $Context.InfraRetries) {
             break
         }
 
-        if ($willRetry -and $isPlatformCrashRetry) {
-            Write-DeviceTestWarning -Title "Device tests ($($Context.Leg))" -Message "$($Project.Name): attempt $number ended with $($verdict.ExitCode) ($($verdict.ExitCodeName)) in the known platform crash $($platformCrash.Id); retrying."
-            $retried += "$($verdict.ExitCode) ($($verdict.ExitCodeName)), known platform crash $($platformCrash.Id)"
-            $retriedPlatformCrashIds += $platformCrash.Id
-        }
-        else {
-            Write-DeviceTestWarning -Title "Device tests ($($Context.Leg))" -Message "$($Project.Name): attempt $number ended with $($verdict.ExitCode) ($($verdict.ExitCodeName)), an infrastructure failure; retrying."
-            $retried += "$($verdict.ExitCode) ($($verdict.ExitCodeName))"
-        }
-
+        Write-DeviceTestWarning -Title "Device tests ($($Context.Leg))" -Message "$($Project.Name): attempt $number ended with $($verdict.ExitCode) ($($verdict.ExitCodeName)), an infrastructure failure; retrying."
+        $retried += "$($verdict.ExitCode) ($($verdict.ExitCodeName))"
         Move-DeviceTestAttempt -Path $Directory -Attempt $number
-        $attemptRecord.Folder = "attempt-$number"
-        $attempts += $attemptRecord
-        $verdict.Attempts = $attempts
-        if ($platformCrashMessage) {
-            $verdict.Reasons = @($verdict.Reasons) + $platformCrashMessage
-        }
-
         Write-DeviceTestGateFile -Verdict $verdict -Directory (Join-Path $Directory "attempt-$number")
         if ($null -ne $BeforeRetry) {
-            & $BeforeRetry $platformCrash
+            & $BeforeRetry
         }
 
         $number++
     }
 
     $stopwatch.Stop()
-    if ($notes.Count -gt 0) {
-        $verdict.Reasons = @($verdict.Reasons) + @($notes | Where-Object { @($verdict.Reasons) -notcontains $_ })
-    }
-
     $verdict.Retried = $retried
-    $verdict.Attempts = $attempts
     $verdict.Project = $Project.Name
     $verdict.Duration = $stopwatch.Elapsed
     return $verdict
@@ -1176,7 +1073,7 @@ function Invoke-DeviceTestWithRetries {
 function Write-DeviceTestGateFile {
     param($Verdict, [string]$Directory)
 
-    $Verdict | Select-Object ExitCode, ExitCodeName, RunnerExitCode, Total, Passed, Failed, Skipped, Errors, Attempt, Retried, Attempts, Reasons, Warnings, Device, DeviceOs, ResultFiles |
+    $Verdict | Select-Object ExitCode, ExitCodeName, RunnerExitCode, Total, Passed, Failed, Skipped, Errors, Attempt, Retried, Reasons, Warnings, Device, DeviceOs, ResultFiles |
         ConvertTo-Json -Depth 4 |
         ForEach-Object { [System.IO.File]::WriteAllText((Join-Path $Directory 'gate.json'), $_, (New-Object System.Text.UTF8Encoding($false))) }
 }
@@ -1286,10 +1183,6 @@ function Write-DeviceTestSummary {
 
         foreach ($warning in $verdict.Warnings) {
             $lines.Add("- Warning: $(Format-DeviceTestMarkdownText $warning 500)")
-        }
-
-        if ($null -ne $verdict.PSObject.Properties['Evidence'] -and $verdict.Evidence) {
-            $lines.Add("- Device evidence: $(Format-DeviceTestMarkdownText $verdict.Evidence 500) (collect.log lists what was saved)")
         }
 
         if ($verdict.Device) {
@@ -1653,346 +1546,6 @@ function Get-AndroidDevices {
     return , $devices
 }
 
-# XHarness uninstalls the app as soon as its own timeout ends, so it waits this much longer than -Timeout and the evidence watch saves
-# the stacks of an app that is still running at -Timeout first.
-$script:AndroidEvidenceGraceSeconds = 180
-$script:AndroidEvidenceBudgetSeconds = 150
-
-function Add-AndroidEvidenceLogLine {
-    param([string]$Directory, [string]$Message)
-
-    $stamp = [datetime]::UtcNow.ToString('HH:mm:ss.fff', [System.Globalization.CultureInfo]::InvariantCulture)
-    [System.IO.File]::AppendAllText((Join-Path $Directory 'collect.log'), "[$stamp] $Message`n", (New-Object System.Text.UTF8Encoding($false)))
-}
-
-function Save-AndroidEvidenceOutput {
-    param([string]$Adb, [string]$Serial, [string]$Directory, [string]$FileName, [string[]]$Command, [int]$TimeoutSeconds = 30)
-
-    $invariant = [System.Globalization.CultureInfo]::InvariantCulture
-    $started = [datetime]::UtcNow
-    $result = Invoke-DeviceTestProcess -FilePath $Adb -ArgumentList (@('-s', $Serial, 'shell') + $Command) -TimeoutSeconds $TimeoutSeconds
-    $text = [string]$result.Output
-    if ($result.Error) {
-        $text = $text + "`n--- stderr ---`n" + $result.Error
-    }
-
-    [System.IO.File]::WriteAllText((Join-Path $Directory $FileName), $text, (New-Object System.Text.UTF8Encoding($false)))
-    $seconds = [int][Math]::Round(([datetime]::UtcNow - $started).TotalSeconds)
-    if ($result.TimedOut) {
-        Add-AndroidEvidenceLogLine -Directory $Directory -Message ([string]::Format($invariant, '{0}: timed out after {1} s', $FileName, $TimeoutSeconds))
-    }
-    else {
-        Add-AndroidEvidenceLogLine -Directory $Directory -Message ([string]::Format($invariant, '{0}: exit {1}, {2} chars, {3} s', $FileName, $result.ExitCode, $text.Length, $seconds))
-    }
-
-    return $result
-}
-
-function Get-AndroidEvidenceProcesses {
-    # toybox 'ps -A' (API 26+) and toolbox 'ps' (API 25) both print the user first, the pid second and the name last.
-    param([string]$PsOutput)
-
-    $processes = @()
-    $lines = @(([string]$PsOutput) -split "`r?`n" | Select-Object -Skip 1)
-    foreach ($line in $lines) {
-        $tokens = @($line.Trim() -split '\s+')
-        $processId = 0
-        if ($tokens.Count -ge 3 -and [int]::TryParse($tokens[1], [System.Globalization.NumberStyles]::None, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$processId)) {
-            $processes += New-Object PSObject -Property @{ Id = $processId; Name = $tokens[$tokens.Count - 1] }
-        }
-    }
-
-    return , $processes
-}
-
-function Get-AndroidEvidenceListingEntries {
-    # Keyed by size and name: toybox pads the other columns to the widest owner, so whole lines change when a new file appears.
-    param([string]$Listing)
-
-    $entries = @()
-    foreach ($line in @(([string]$Listing) -split "`r?`n")) {
-        $tokens = @($line.Trim() -split '\s+')
-        if ($tokens.Count -ge 6 -and -not $line.TrimStart().StartsWith('total', [System.StringComparison]::Ordinal)) {
-            $entries += New-Object PSObject -Property @{ Key = "$($tokens[$tokens.Count - 4]) $($tokens[$tokens.Count - 1])"; Name = $tokens[$tokens.Count - 1] }
-        }
-    }
-
-    return $entries
-}
-
-function Save-AndroidNativeStacks {
-    param([string]$Adb, [string]$Serial, [string]$Directory, [string]$Name, [int]$ProcessId)
-
-    $shortName = @($Name -split '/')[-1]
-    $safeName = [regex]::Replace($shortName, '[^A-Za-z0-9._@-]', '_', [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
-    $fileName = "stacks-$safeName-$ProcessId.txt"
-    $stacks = Save-AndroidEvidenceOutput -Adb $Adb -Serial $Serial -Directory $Directory -FileName $fileName -Command @('debuggerd', '-b', "$ProcessId") -TimeoutSeconds 30
-    if (($stacks.Output + $stacks.Error).IndexOf('not found', [System.StringComparison]::Ordinal) -ge 0) {
-        [void](Save-AndroidEvidenceOutput -Adb $Adb -Serial $Serial -Directory $Directory -FileName $fileName -Command @('debuggerd64', '-b', "$ProcessId") -TimeoutSeconds 30)
-    }
-}
-
-function Save-AndroidDeviceEvidence {
-    # Best effort: whatever the device still gives is saved, and nothing here fails the job.
-    param([string]$Adb, [string]$Serial, [string]$PackageName, [string]$Directory, [string]$Phase)
-
-    $invariant = [System.Globalization.CultureInfo]::InvariantCulture
-    $started = [datetime]::UtcNow
-    $skipped = New-Object System.Collections.Generic.List[string]
-    $hasBudget = {
-        param([string]$Step)
-        if (([datetime]::UtcNow - $started).TotalSeconds -ge $script:AndroidEvidenceBudgetSeconds) {
-            $skipped.Add($Step)
-            return $false
-        }
-        return $true
-    }
-
-    try {
-        New-Item -ItemType Directory -Force -Path $Directory | Out-Null
-        Add-AndroidEvidenceLogLine -Directory $Directory -Message "phase: $Phase; device $Serial; package $PackageName; started $($started.ToString('o', $invariant))"
-
-        $userId = Invoke-DeviceTestProcess -FilePath $Adb -ArgumentList @('-s', $Serial, 'shell', 'id', '-u') -TimeoutSeconds 10
-        if ($userId.ExitCode -ne 0) {
-            Add-AndroidEvidenceLogLine -Directory $Directory -Message "device not reachable: $($userId.Error)"
-            return $Directory
-        }
-
-        if ($userId.Output.Trim() -cne '0') {
-            Add-AndroidEvidenceLogLine -Directory $Directory -Message "adbd is not root: /data/anr, /data/tombstones, the binder logs and other processes' stacks cannot be read"
-        }
-
-        $processes = @()
-        if (& $hasBudget 'process lists') {
-            $processList = Save-AndroidEvidenceOutput -Adb $Adb -Serial $Serial -Directory $Directory -FileName 'processes.txt' -Command @('ps', '-A')
-            if ($processList.ExitCode -ne 0 -or $processList.Output.IndexOf('bad pid', [System.StringComparison]::Ordinal) -ge 0 -or @($processList.Output -split "`r?`n").Count -lt 5) {
-                $processList = Save-AndroidEvidenceOutput -Adb $Adb -Serial $Serial -Directory $Directory -FileName 'processes.txt' -Command @('ps')
-            }
-
-            $threadList = Save-AndroidEvidenceOutput -Adb $Adb -Serial $Serial -Directory $Directory -FileName 'threads.txt' -Command @('ps', '-A', '-T')
-            if ($threadList.ExitCode -ne 0 -or $threadList.Output.IndexOf('bad pid', [System.StringComparison]::Ordinal) -ge 0 -or @($threadList.Output -split "`r?`n").Count -lt 5) {
-                [void](Save-AndroidEvidenceOutput -Adb $Adb -Serial $Serial -Directory $Directory -FileName 'threads.txt' -Command @('ps', '-t'))
-            }
-
-            $processes = Get-AndroidEvidenceProcesses -PsOutput $processList.Output
-        }
-
-        $appProcesses = @($processes | Where-Object { $_.Name -ceq $PackageName })
-        if ($appProcesses.Count -eq 0) {
-            Add-AndroidEvidenceLogLine -Directory $Directory -Message 'the app is not running'
-        }
-        else {
-            Add-AndroidEvidenceLogLine -Directory $Directory -Message "app pid: $(($appProcesses | ForEach-Object { $_.Id }) -join ', ')"
-        }
-
-        if (& $hasBudget 'binder logs') {
-            $binderBase = '/sys/kernel/debug/binder'
-            $binderFs = Invoke-DeviceTestProcess -FilePath $Adb -ArgumentList @('-s', $Serial, 'shell', 'ls', '/dev/binderfs/binder_logs/state') -TimeoutSeconds 10
-            if ($binderFs.ExitCode -eq 0) {
-                $binderBase = '/dev/binderfs/binder_logs'
-            }
-
-            foreach ($name in @('state', 'transactions', 'failed_transaction_log', 'transaction_log')) {
-                [void](Save-AndroidEvidenceOutput -Adb $Adb -Serial $Serial -Directory $Directory -FileName "binder-$name.txt" -Command @('cat', "$binderBase/$name"))
-            }
-        }
-
-        # The app's native stacks come first: on API 25 the kill -3 below makes ART abort the app.
-        foreach ($app in $appProcesses) {
-            if (-not (& $hasBudget "native stacks of $PackageName")) { break }
-            Save-AndroidNativeStacks -Adb $Adb -Serial $Serial -Directory $Directory -Name $PackageName -ProcessId $app.Id
-        }
-
-        if ($appProcesses.Count -gt 0 -and (& $hasBudget 'app Java stacks')) {
-            $appId = $appProcesses[0].Id
-            $anrBefore = Invoke-DeviceTestProcess -FilePath $Adb -ArgumentList @('-s', $Serial, 'shell', 'ls', '-l', '/data/anr') -TimeoutSeconds 10
-            $knownEntries = @(Get-AndroidEvidenceListingEntries -Listing $anrBefore.Output | ForEach-Object { $_.Key })
-            $quit = Invoke-DeviceTestProcess -FilePath $Adb -ArgumentList @('-s', $Serial, 'shell', 'kill', '-3', "$appId") -TimeoutSeconds 10
-            Add-AndroidEvidenceLogLine -Directory $Directory -Message "kill -3 ${appId}: exit $($quit.ExitCode)"
-            $dumpName = ''
-            for ($second = 0; $second -lt 15 -and -not $dumpName; $second++) {
-                Start-Sleep -Seconds 1
-                # Checked before the scan so a dump written just before the app died is still found.
-                $appWasDead = (Invoke-DeviceTestProcess -FilePath $Adb -ArgumentList @('-s', $Serial, 'shell', 'kill', '-0', "$appId") -TimeoutSeconds 10).ExitCode -ne 0
-                $anrNow = Invoke-DeviceTestProcess -FilePath $Adb -ArgumentList @('-s', $Serial, 'shell', 'ls', '-l', '/data/anr') -TimeoutSeconds 10
-                # Every pass greps each new file again: a dump may still be growing when it is first listed.
-                foreach ($entry in @(Get-AndroidEvidenceListingEntries -Listing $anrNow.Output)) {
-                    if ($knownEntries -ccontains $entry.Key) { continue }
-                    $match = Invoke-DeviceTestProcess -FilePath $Adb -ArgumentList @('-s', $Serial, 'shell', 'grep', '-c', '-e', "'----- pid $appId '", "/data/anr/$($entry.Name)") -TimeoutSeconds 10
-                    if ($match.ExitCode -eq 0) {
-                        $dumpName = $entry.Name
-                        break
-                    }
-                }
-
-                if (-not $dumpName -and $appWasDead) {
-                    break
-                }
-            }
-
-            $alive = Invoke-DeviceTestProcess -FilePath $Adb -ArgumentList @('-s', $Serial, 'shell', 'kill', '-0', "$appId") -TimeoutSeconds 10
-            if ($alive.ExitCode -ne 0) {
-                Add-AndroidEvidenceLogLine -Directory $Directory -Message 'kill -3 ended the app (see tombstones/)'
-            }
-
-            if ($dumpName) {
-                Add-AndroidEvidenceLogLine -Directory $Directory -Message "app Java stacks: /data/anr/$dumpName"
-            }
-            else {
-                Add-AndroidEvidenceLogLine -Directory $Directory -Message "no dump for pid $appId found in /data/anr after kill -3"
-            }
-        }
-
-        if (& $hasBudget 'dmesg') {
-            [void](Save-AndroidEvidenceOutput -Adb $Adb -Serial $Serial -Directory $Directory -FileName 'dmesg.txt' -Command @('dmesg'))
-        }
-
-        if (& $hasBudget 'data listing and pulls') {
-            [void](Save-AndroidEvidenceOutput -Adb $Adb -Serial $Serial -Directory $Directory -FileName 'data-listing.txt' -Command @('ls', '-la', '/data/anr', '/data/tombstones'))
-            foreach ($remote in @('/data/anr', '/data/tombstones')) {
-                $pull = Invoke-DeviceTestProcess -FilePath $Adb -ArgumentList @('-s', $Serial, 'pull', $remote, $Directory) -TimeoutSeconds 60
-                $lastLine = [string](@(($pull.Output + "`n" + $pull.Error) -split "`r?`n" | Where-Object { $_.Trim() }) | Select-Object -Last 1)
-                Add-AndroidEvidenceLogLine -Directory $Directory -Message "pull $($remote): exit $($pull.ExitCode); $lastLine"
-            }
-        }
-    }
-    catch {
-        Write-DeviceTestWarning "Collecting device evidence failed: $($_.Exception.Message)"
-        try { Add-AndroidEvidenceLogLine -Directory $Directory -Message "collection stopped: $($_.Exception.Message)" } catch { Write-Verbose "No collect.log: $($_.Exception.Message)" }
-        return $Directory
-    }
-
-    if ($skipped.Count -gt 0) {
-        Add-AndroidEvidenceLogLine -Directory $Directory -Message "budget of $($script:AndroidEvidenceBudgetSeconds) s used up; skipped: $($skipped -join ', ')"
-    }
-
-    $elapsed = [int][Math]::Round(([datetime]::UtcNow - $started).TotalSeconds)
-    Add-AndroidEvidenceLogLine -Directory $Directory -Message ([string]::Format($invariant, 'done in {0} s', $elapsed))
-    Write-Host "Saved device evidence ($Phase) to $Directory"
-    return $Directory
-}
-
-# Known Android platform crashes that a failed leg may retry, once for each of up to two different ones (see Invoke-DeviceTestWithRetries).
-# Strings are matched ordinally: Turkish casing would corrupt these ASCII keywords.
-$script:AndroidCrashDeadlineChecks = 5000
-$script:AndroidCrashDebugWindow = 150
-$script:XHarnessRunnerStartMarker = '[Runner executing:'
-# XHarness's main branch writes '    <test> [FAIL]' when a test fails, its release/11.0 branch '\t[FAIL] <test>', and a version bump can switch between
-# builds of the two. The summary at the end of the run repeats each failure with a number in front.
-$script:AndroidFailedTestMarker = '[FAIL]'
-$script:AndroidFailedTestPattern = '^\S+ \S+.* DOTNET\s*:\s+(?!\s*\d+\) )(?<before>.*?)\[FAIL\](?<after>.*)$'
-$script:AndroidFatalSignalPattern = ' F libc\s*: Fatal signal 11 \(SIGSEGV\), code (-?\d+)(?: \([A-Z_]+\))?, fault addr 0x([0-9a-f]+) in tid (\d+) \(([^)]*)\), pid \d+ \(([^)]*)\)'
-
-# Android 11 lacks the null check of AOSP 162f643 (https://android.googlesource.com/platform/frameworks/native/+/162f643), so
-# Surface.setFrameRate, which video players call, crashes surfaceflinger. Signal code 1 and both backtrace frames are the exact CI tombstone; looser matching could retry an unrelated surfaceflinger crash.
-$script:AndroidSurfaceFlingerSignalCode = 1
-$script:AndroidSurfaceFlingerRequiresFrames = $true
-$script:AndroidSurfaceFlingerConsoleMarker = 'INSTRUMENTATION_ABORTED: System has crashed.'
-$script:AndroidSurfaceFlingerFrame = 'libsurfaceflinger.so (android::Layer::setFrameRate('
-$script:AndroidSurfaceFlingerTaskFrame = 'SurfaceFlinger12setFrameRate'
-
-# Android 8 updates a SurfaceView's position on a hwui worker, which dereferences a null pointer right after the surface is destroyed.
-$script:AndroidRenderWorkerConsoleMarker = 'shortMsg=Process crashed.'
-$script:AndroidRenderWorkerThreadPattern = '^(hwuiTask\d+|RenderThread)$'
-$script:AndroidSurfaceTeardownMarker = 'SurfaceViewImpl: Surface destroyed.'
-$script:AndroidSurfaceTeardownLayerMarker = 'Failed to find layer (SurfaceView - '
-
-function Read-AndroidLogcatMarkers {
-    # One streaming pass; the logcat of a long run has about 250,000 lines.
-    param([string]$Path, [string]$PackageName, [datetime]$DeadlineUtc)
-
-    $invariant = [System.Globalization.CultureInfo]::InvariantCulture
-    $ordinal = [System.StringComparison]::Ordinal
-    $markers = New-Object PSObject -Property @{
-        Path            = $Path
-        LineCount       = 0
-        RunnerStartLine = 0
-        FailedTests     = New-Object System.Collections.Generic.List[string]
-        Signals         = New-Object System.Collections.Generic.List[object]
-        DebugHeaders    = New-Object System.Collections.Generic.List[object]
-        FrameLines      = New-Object System.Collections.Generic.List[int]
-        TaskFrameLines  = New-Object System.Collections.Generic.List[int]
-        TeardownLines   = New-Object System.Collections.Generic.List[int]
-    }
-
-    if ([datetime]::UtcNow -ge $DeadlineUtc) {
-        throw 'the time budget for reading the logcat ran out before it started'
-    }
-
-    $layerMarker = $script:AndroidSurfaceTeardownLayerMarker + $PackageName + '/'
-    $number = 0
-    foreach ($line in [System.IO.File]::ReadLines($Path)) {
-        $number++
-        if (($number % $script:AndroidCrashDeadlineChecks) -eq 0 -and [datetime]::UtcNow -ge $DeadlineUtc) {
-            throw "the time budget for reading the logcat ran out at line $number"
-        }
-
-        if ($line.IndexOf(' DOTNET', $ordinal) -ge 0) {
-            if ($markers.RunnerStartLine -eq 0 -and $line.IndexOf($script:XHarnessRunnerStartMarker, $ordinal) -ge 0) {
-                $markers.RunnerStartLine = $number
-            }
-            elseif ($line.IndexOf($script:AndroidFailedTestMarker, $ordinal) -ge 0) {
-                $failed = [regex]::Match($line, $script:AndroidFailedTestPattern, [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
-                if ($failed.Success) {
-                    $markers.FailedTests.Add(($failed.Groups['before'].Value + $failed.Groups['after'].Value).Trim())
-                }
-            }
-        }
-        elseif ($line.IndexOf('Fatal signal 11', $ordinal) -ge 0) {
-            $signal = [regex]::Match($line, $script:AndroidFatalSignalPattern, [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
-            $address = [uint64]0
-            if ($signal.Success -and [uint64]::TryParse($signal.Groups[2].Value, [System.Globalization.NumberStyles]::AllowHexSpecifier, $invariant, [ref]$address)) {
-                $markers.Signals.Add((New-Object PSObject -Property @{
-                            Line    = $number
-                            Code    = [int]$signal.Groups[1].Value
-                            Address = $address
-                            Tid     = $signal.Groups[3].Value
-                            Thread  = $signal.Groups[4].Value
-                            Process = $signal.Groups[5].Value
-                        }))
-            }
-        }
-        elseif ($line.IndexOf(' DEBUG', $ordinal) -ge 0) {
-            if ($line.IndexOf('>>> ', $ordinal) -ge 0) {
-                $markers.DebugHeaders.Add((New-Object PSObject -Property @{ Line = $number; Text = $line }))
-            }
-            elseif ($line.IndexOf(' #00 ', $ordinal) -ge 0 -and $line.IndexOf($script:AndroidSurfaceFlingerFrame, $ordinal) -ge 0) {
-                $markers.FrameLines.Add($number)
-            }
-            elseif ($line.IndexOf($script:AndroidSurfaceFlingerTaskFrame, $ordinal) -ge 0) {
-                $markers.TaskFrameLines.Add($number)
-            }
-        }
-        elseif ($line.IndexOf('SurfaceView', $ordinal) -ge 0) {
-            if ($line.IndexOf($script:AndroidSurfaceTeardownMarker, $ordinal) -ge 0 -or $line.IndexOf($layerMarker, $ordinal) -ge 0) {
-                $markers.TeardownLines.Add($number)
-            }
-        }
-    }
-
-    $markers.LineCount = $number
-    return $markers
-}
-
-function Get-AndroidCrashBlocker {
-    param($Markers, $Verdict)
-
-    if ($Markers.RunnerStartLine -eq 0) {
-        return 'the logcat has no runner start line, so it may not cover the whole run'
-    }
-
-    if ($Markers.FailedTests.Count -gt 0) {
-        $names = @($Markers.FailedTests | Select-Object -First 5) -join ', '
-        return "$($Markers.FailedTests.Count) test(s) failed before the crash and are not explained by it (first: $names)"
-    }
-
-    if (($Verdict.Failed + $Verdict.Errors) -gt 0) {
-        return "the results file reports $($Verdict.Failed + $Verdict.Errors) failed test(s)"
-    }
-
-    return ''
-}
-
 function Test-DeviceTestTextInFile {
     param([string]$Path, [string]$Text)
 
@@ -2001,131 +1554,4 @@ function Test-DeviceTestTextInFile {
     }
 
     return [System.IO.File]::ReadAllText($Path).IndexOf($Text, [System.StringComparison]::Ordinal) -ge 0
-}
-
-function Test-AndroidSurfaceFlingerSetFrameRateCrash {
-    param($Markers)
-
-    $ordinal = [System.StringComparison]::Ordinal
-    foreach ($signal in $Markers.Signals) {
-        if ($signal.Thread -cne 'surfaceflinger' -or $signal.Process -cne 'surfaceflinger' -or $signal.Address -ge 0x10000) {
-            continue
-        }
-
-        if ($script:AndroidSurfaceFlingerSignalCode -ge 0 -and $signal.Code -ne $script:AndroidSurfaceFlingerSignalCode) {
-            continue
-        }
-
-        $last = $signal.Line + $script:AndroidCrashDebugWindow
-        $isSurfaceFlinger = @($Markers.DebugHeaders | Where-Object { $_.Line -gt $signal.Line -and $_.Line -le $last -and $_.Text.IndexOf('>>> /system/bin/surfaceflinger <<<', $ordinal) -ge 0 }).Count -gt 0
-        if (-not $isSurfaceFlinger) {
-            continue
-        }
-
-        if ($script:AndroidSurfaceFlingerRequiresFrames) {
-            $hasFrame = @($Markers.FrameLines | Where-Object { $_ -gt $signal.Line -and $_ -le $last }).Count -gt 0
-            $hasTask = @($Markers.TaskFrameLines | Where-Object { $_ -gt $signal.Line -and $_ -le $last }).Count -gt 0
-            if (-not ($hasFrame -and $hasTask)) {
-                continue
-            }
-        }
-
-        return $signal
-    }
-
-    return $null
-}
-
-function Test-AndroidSurfaceViewRenderWorkerCrash {
-    param($Markers, [string]$PackageName)
-
-    $ordinal = [System.StringComparison]::Ordinal
-    foreach ($signal in $Markers.Signals) {
-        if ($signal.Address -ge 0x1000 -or -not [regex]::IsMatch($signal.Thread, $script:AndroidRenderWorkerThreadPattern, [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)) {
-            continue
-        }
-
-        $last = $signal.Line + $script:AndroidCrashDebugWindow
-        $threadText = "tid: $($signal.Tid), name: $($signal.Thread) "
-        $appText = ">>> $PackageName <<<"
-        $isApp = @($Markers.DebugHeaders | Where-Object { $_.Line -gt $signal.Line -and $_.Line -le $last -and $_.Text.IndexOf($threadText, $ordinal) -ge 0 -and $_.Text.IndexOf($appText, $ordinal) -ge 0 }).Count -gt 0
-        if (-not $isApp) {
-            continue
-        }
-
-        $first = $signal.Line - 300
-        $last = $signal.Line + 20
-        $afterTeardown = @($Markers.TeardownLines | Where-Object { $_ -ge $first -and $_ -le $last }).Count -gt 0
-        if ($afterTeardown) {
-            return $signal
-        }
-    }
-
-    return $null
-}
-
-function Get-AndroidPlatformCrash {
-    # Never throws and never changes the verdict: an error here must not turn into a retry or a pass.
-    param($Verdict, [string]$Directory, [int]$ApiLevel, [string]$PackageName, [int]$TimeoutSeconds = 60)
-
-    try {
-        $noRetry = $null -ne $Verdict.PSObject.Properties['NoRetry'] -and $Verdict.NoRetry
-        if ($noRetry -or $Verdict.ExitCode -eq 0) {
-            return $null
-        }
-
-        $deadline = [datetime]::UtcNow.AddSeconds($TimeoutSeconds)
-        $exitCode = [int]$Verdict.ExitCode
-        $consolePath = Join-Path $Directory 'xharness-console.log'
-        $logcat = @(Get-ChildItem -LiteralPath $Directory -Filter 'adb-logcat-*.log' -File -ErrorAction SilentlyContinue | Select-Object -First 1)
-
-        $isSurfaceFlinger = $ApiLevel -eq 30 -and ($exitCode -eq 80 -or $exitCode -eq 82) -and (Test-DeviceTestTextInFile -Path $consolePath -Text $script:AndroidSurfaceFlingerConsoleMarker)
-        $isRenderWorker = ($ApiLevel -eq 26 -or $ApiLevel -eq 27) -and $exitCode -eq 80 -and (Test-DeviceTestTextInFile -Path $consolePath -Text $script:AndroidRenderWorkerConsoleMarker)
-        if (($isSurfaceFlinger -or $isRenderWorker) -and $logcat.Count -gt 0) {
-            $markers = Read-AndroidLogcatMarkers -Path $logcat[0].FullName -PackageName $PackageName -DeadlineUtc $deadline
-            if ($isSurfaceFlinger) {
-                $signal = Test-AndroidSurfaceFlingerSetFrameRateCrash -Markers $markers
-                if ($null -ne $signal) {
-                    return New-AndroidPlatformCrash -Id 'surfaceflinger-setframerate-api30' `
-                        -Title 'Android 11 SurfaceFlinger crash in Layer::setFrameRate (the API 30 image lacks AOSP 162f643)' `
-                        -Blocker (Get-AndroidCrashBlocker -Markers $markers -Verdict $Verdict) -Evidence @("$($logcat[0].Name) line $($signal.Line)")
-                }
-            }
-            else {
-                $signal = Test-AndroidSurfaceViewRenderWorkerCrash -Markers $markers -PackageName $PackageName
-                if ($null -ne $signal) {
-                    return New-AndroidPlatformCrash -Id 'surfaceview-renderworker-api26-27' `
-                        -Title "Android 8 SurfaceView render-worker crash (SIGSEGV on $($signal.Thread) right after a SurfaceView teardown)" `
-                        -Blocker (Get-AndroidCrashBlocker -Markers $markers -Verdict $Verdict) -Evidence @("$($logcat[0].Name) line $($signal.Line)")
-                }
-            }
-
-            return $null
-        }
-    }
-    catch {
-        return New-Object PSObject -Property @{
-            Id        = ''
-            Title     = 'the check for known platform crashes'
-            Explained = $false
-            Blocker   = 'the check failed'
-            Evidence  = @()
-            Error     = $_.Exception.Message
-        }
-    }
-
-    return $null
-}
-
-function New-AndroidPlatformCrash {
-    param([string]$Id, [string]$Title, [string]$Blocker, [string[]]$Evidence)
-
-    return New-Object PSObject -Property @{
-        Id        = $Id
-        Title     = $Title
-        Explained = [string]::IsNullOrEmpty($Blocker)
-        Blocker   = $Blocker
-        Evidence  = @($Evidence)
-        Error     = ''
-    }
 }

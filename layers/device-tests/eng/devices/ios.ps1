@@ -14,15 +14,9 @@
     --reset-simulator to xharness (that kills every simulator on the Mac). Every simctl call has a timeout, and a
     simctl failure is a simulator failure (88), never a script error.
 
-    The device type of the new simulator is always one that its runtime lists as supported, because 'simctl create'
-    refuses any other. Without -DeviceType it is the runtime's first iPhone with one built-in screen: iPhone Duo
-    (two screens) shows the status bar on its right edge, where tests of the screen layout don't expect it.
-    Without -Runtime, the runtime is the newest one that lists such an iPhone (with -DeviceType, the newest one that
-    lists that device type). When several runtimes match -Runtime (the xcode-27 runner image has two iOS 27.2 runtimes),
-    it is the first that lists such an iPhone (with -DeviceType, that lists that device type). If no runtime lists such
-    an iPhone, the runtime is the first (newest, without -Runtime) one that lists an iPhone whose screens could not be
-    counted, else any iPhone, else the first match, and the simulator is its first iPhone whose screens could not be
-    counted, else its first iPhone, with a warning.
+    Without -Runtime, the runtime is the newest one that lists an iPhone (with -DeviceType, the newest one that lists that
+    device type); of two runtimes with one version, it is the one that lists more iPhones. Without -DeviceType, the
+    simulator is the runtime's first iPhone. A runtime lists only the device types that 'simctl create' accepts on it.
 
     Exit codes use xharness's vocabulary: 0 passed, 1 test failures, 3 invalid arguments, 4 app not built,
     70 timed out, 71 build or script failure, 80 app crash, 88 simulator failure, 94 no results or no tests ran.
@@ -60,11 +54,6 @@ param(
     # Retries for infrastructure failures only. Defaults to 1 on CI and 0 locally.
     [int]$InfraRetries = -1,
 
-    # Collect code coverage of the assemblies of your projects with coverlet: the app is built with instrumented assemblies (a -Target testOnly run
-    # builds it too), and <Results>/coverage/<Results folder name>.cobertura.xml gets the report. On by default when
-    # $env:DEVICE_TEST_COVERAGE is 'true'.
-    [switch]$Coverage,
-
     # Use this existing simulator instead of creating one.
     [string]$Udid,
 
@@ -93,7 +82,6 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'devices-shared.ps1')
-. (Join-Path $PSScriptRoot 'devices-coverage.ps1')
 
 # simctl talks to CoreSimulatorService, which can take minutes to answer on a busy CI runner (3 cores): the first device listing loads every
 # simulator of the runner image, and a create or a delete waits for the service. Every simctl call therefore has a timeout, and no simctl
@@ -173,242 +161,45 @@ function Get-SimulatorRuntimes {
     return $runtimes
 }
 
-function Get-MatchingSimulatorRuntimes {
-    # There is no default runtime here: the newest one may not list the device type that is needed (iOS 27.1 lists only iPhone Duo), so
-    # Select-SimulatorRuntimeAndDeviceType chooses the runtime and the device type together, and only a requested runtime is resolved here.
-    param([string]$Requested)
-
-    $runtimes = @(Get-SimulatorRuntimes)
-    $matching = @($runtimes | Where-Object {
-        $_.identifier -eq $Requested -or $_.identifier.EndsWith(".$Requested", [System.StringComparison]::Ordinal) -or $_.version -eq $Requested -or $_.name -eq $Requested
-    })
-    if ($matching.Count -eq 0) {
-        throw "iOS runtime '$Requested' is not available. Available: $(($runtimes | ForEach-Object { $_.identifier }) -join ', ')."
-    }
-
-    return $matching
-}
-
-function Select-MatchingSimulatorRuntimeThatListsDeviceType {
-    # The xcode-27 runner image has two iOS 27.2 runtimes, and one lists only iPhone Duo, so the first match must not win when another
-    # match lists the device type.
-    param([object[]]$Matching, [string]$DeviceType)
-
-    foreach ($candidateRuntime in $Matching) {
-        if ($null -ne (Find-SupportedSimulatorDeviceType -SelectedRuntime $candidateRuntime -Requested $DeviceType)) {
-            return $candidateRuntime
-        }
-    }
-
-    return $Matching[0]
-}
-
-function Select-MatchingSimulatorRuntimeCandidates {
-    # The xcode-27 runner image has two iOS 27.2 runtimes, and one lists only iPhone Duo, so the first match must not win when another
-    # match lists an iPhone with one built-in screen.
-    param([object[]]$Matching)
-
-    $screenCounts = @{}
-    $examined = @()
-    foreach ($candidateRuntime in $Matching) {
-        $candidates = Get-SimulatorIPhoneCandidates -SelectedRuntime $candidateRuntime -ScreenCounts $screenCounts
-        if (@($candidates.IPhones | Where-Object { $_.Screens -eq 1 }).Count -gt 0) {
-            return $candidates
-        }
-
-        Write-Host "$($candidateRuntime.name) ($($candidateRuntime.buildversion)) lists no iPhone known to have one built-in screen."
-        $examined += $candidates
-    }
-
-    return (Select-SimulatorCandidatesToFallBackOn -Examined $examined)
-}
-
-function Select-SimulatorCandidatesToFallBackOn {
-    # An iPhone whose screens could not be counted may have one, so its runtime goes before one whose iPhones are all known to have more.
-    param([object[]]$Examined)
-
-    $withUncountedIPhone = @($Examined | Where-Object { @($_.IPhones | Where-Object { $null -eq $_.Screens }).Count -gt 0 })
-    $withAnyIPhone = @($Examined | Where-Object { $_.IPhones.Count -gt 0 })
-    return ($withUncountedIPhone + $withAnyIPhone + $Examined)[0]
-}
-
-function Get-SimulatorBuiltInScreenCount {
-    param($DeviceType)
-
-    if (-not $DeviceType.bundlePath) {
-        return $null
-    }
-
-    $capabilities = Join-Path ([string]$DeviceType.bundlePath) 'Contents/Resources/capabilities.plist'
-    if (-not (Test-Path -LiteralPath $capabilities -PathType Leaf)) {
-        return $null
-    }
-
-    $converted = Invoke-DeviceTestNativeCapture -FilePath 'plutil' -ArgumentList @('-convert', 'json', '-o', '-', $capabilities)
-    if ($converted.ExitCode -ne 0) {
-        return $null
-    }
-
-    try {
-        $displays = (($converted.Output -join "`n") | ConvertFrom-Json -AsHashtable)['capabilities']['displays']
-    }
-    catch {
-        return $null
-    }
-
-    if ($null -eq $displays) {
-        return $null
-    }
-
-    # The list also has the TV out, CarPlay and resizable scene outputs. iPhone Duo's profile names its screens primary and primary-1.
-    # Ordinal: -like folds case with the current culture, and Turkish maps I to dotless ı.
-    return @($displays | Where-Object {
-        [string]::Equals([string]$_['displayType'], 'integrated', [System.StringComparison]::OrdinalIgnoreCase) -or ([string]$_['deviceName']).StartsWith('primary', [System.StringComparison]::OrdinalIgnoreCase)
-    }).Count
-}
-
-function Get-SimulatorSupportedDeviceTypes {
-    # simctl builds supportedDeviceTypes with the same check that 'simctl create' makes, which refuses any other device type (SimError 403,
-    # Incompatible device), and a runtime made for particular devices lists only those: the iOS 27.1 runtime of Xcode 27.1 lists only iPhone
-    # Duo. A missing or null supportedDeviceTypes lists none, which @($null) alone would count as one.
-    param($SelectedRuntime)
-
-    return @($SelectedRuntime.supportedDeviceTypes | Where-Object { $null -ne $_ })
-}
-
-function Find-SupportedSimulatorDeviceType {
-    param($SelectedRuntime, [string]$Requested)
-
-    foreach ($candidate in (Get-SimulatorSupportedDeviceTypes -SelectedRuntime $SelectedRuntime)) {
-        if ($candidate.identifier -eq $Requested -or $candidate.identifier.EndsWith(".$Requested", [System.StringComparison]::Ordinal) -or $candidate.name -eq $Requested) {
-            return $candidate
-        }
-    }
-}
-
-function Get-SimulatorIPhones {
-    # $ScreenCounts is shared between the runtimes, so that plutil reads each device type's profile once.
-    param([object[]]$DeviceTypes, [hashtable]$ScreenCounts)
-
-    foreach ($deviceType in $DeviceTypes) {
-        if ($deviceType.productFamily -eq 'iPhone') {
-            $identifier = [string]$deviceType.identifier
-            if (-not $ScreenCounts.ContainsKey($identifier)) {
-                $ScreenCounts[$identifier] = Get-SimulatorBuiltInScreenCount -DeviceType $deviceType
-            }
-
-            New-Object PSObject -Property @{ DeviceType = $deviceType; Screens = $ScreenCounts[$identifier] }
-        }
-    }
-}
-
-function Format-SimulatorIPhones {
-    param([object[]]$IPhones)
-
-    if ($IPhones.Count -eq 0) {
-        return 'none'
-    }
-
-    $descriptions = foreach ($iPhone in $IPhones) {
-        $screens = $iPhone.Screens
-        if ($null -eq $screens) {
-            $screens = 'unknown'
-        }
-
-        "$($iPhone.DeviceType.name) ($screens)"
-    }
-
-    return ($descriptions -join ', ')
-}
-
-function Get-SimulatorIPhoneCandidates {
-    param($SelectedRuntime, [hashtable]$ScreenCounts)
-
-    $supported = @(Get-SimulatorSupportedDeviceTypes -SelectedRuntime $SelectedRuntime)
-    $iPhones = @(Get-SimulatorIPhones -DeviceTypes $supported -ScreenCounts $ScreenCounts)
-    Write-Host "iPhones for $($SelectedRuntime.name) ($($SelectedRuntime.buildversion)), with their built-in screens: $(Format-SimulatorIPhones $iPhones)"
-    return New-Object PSObject -Property @{ Runtime = $SelectedRuntime; IPhones = $iPhones }
-}
-
-function Select-SimulatorIPhone {
-    param($Candidates)
-
-    $iPhones = $Candidates.IPhones
-    if ($iPhones.Count -eq 0) {
-        throw "$($Candidates.Runtime.identifier) supports no iPhone device type."
-    }
-
-    # iPhone Duo has two built-in screens and shows the status bar on its right edge, where tests of the screen layout don't expect it.
-    foreach ($iPhone in $iPhones) {
-        if ($iPhone.Screens -eq 1) {
-            return $iPhone.DeviceType
-        }
-
-        if ($iPhone.Screens -gt 1) {
-            Write-Host "Passing over $($iPhone.DeviceType.name): it has $($iPhone.Screens) built-in screens (-DeviceType selects it)."
-        }
-    }
-
-    # An iPhone whose screens could not be counted may have one; an iPhone known to have more does not.
-    $fallback = (@($iPhones | Where-Object { $null -eq $_.Screens }) + $iPhones)[0]
-    Write-DeviceTestWarning "No iPhone for $($Candidates.Runtime.identifier) is known to have one built-in screen, so tests of the status bar or the screen layout may fail."
-    return $fallback.DeviceType
-}
-
-function Select-SimulatorDeviceType {
-    param($SelectedRuntime, [string]$Requested)
-
-    $found = Find-SupportedSimulatorDeviceType -SelectedRuntime $SelectedRuntime -Requested $Requested
-    if ($null -eq $found) {
-        throw "Device type '$Requested' is not supported by $($SelectedRuntime.identifier)."
-    }
-
-    return $found
-}
-
 function Select-SimulatorRuntimeAndDeviceType {
+    # A runtime lists the only device types that 'simctl create' accepts on it. Some list iPhone Duo alone, for example iOS 27.1 of
+    # Xcode 27.1 and one of the two iOS 27.2 runtimes that a Mac can have, so of two runtimes with one version the one with more iPhones wins.
     param([string]$Runtime, [string]$DeviceType)
 
+    $runtimes = @(Get-SimulatorRuntimes)
     if ($Runtime) {
-        $matching = @(Get-MatchingSimulatorRuntimes -Requested $Runtime)
-        if ($DeviceType) {
-            $selectedRuntime = Select-MatchingSimulatorRuntimeThatListsDeviceType -Matching $matching -DeviceType $DeviceType
-            return New-Object PSObject -Property @{ Runtime = $selectedRuntime; DeviceType = (Select-SimulatorDeviceType -SelectedRuntime $selectedRuntime -Requested $DeviceType) }
+        $matching = @($runtimes | Where-Object {
+            $_.identifier -eq $Runtime -or $_.identifier.EndsWith(".$Runtime", [System.StringComparison]::Ordinal) -or $_.version -eq $Runtime -or $_.name -eq $Runtime
+        })
+        if ($matching.Count -eq 0) {
+            throw "iOS runtime '$Runtime' is not available. Available: $(($runtimes | ForEach-Object { $_.identifier }) -join ', ')."
         }
 
-        $candidates = Select-MatchingSimulatorRuntimeCandidates -Matching $matching
-        return New-Object PSObject -Property @{ Runtime = $candidates.Runtime; DeviceType = (Select-SimulatorIPhone -Candidates $candidates) }
+        $runtimes = $matching
     }
 
-    $runtimes = @(Get-SimulatorRuntimes | Sort-Object { [version]$_.version } -Descending)
-    if ($DeviceType) {
-        # The newest runtime may not list a device type that an older one lists: the iOS 27.1 runtime of Xcode 27.1 lists only iPhone Duo.
-        foreach ($candidateRuntime in $runtimes) {
-            $found = Find-SupportedSimulatorDeviceType -SelectedRuntime $candidateRuntime -Requested $DeviceType
-            if ($null -ne $found) {
-                return New-Object PSObject -Property @{ Runtime = $candidateRuntime; DeviceType = $found }
+    $newestFirst = $runtimes | Sort-Object -Descending `
+        @{ Expression = { [version]$_.version } },
+        @{ Expression = { @($_.supportedDeviceTypes | Where-Object { $_.productFamily -eq 'iPhone' }).Count } }
+    foreach ($candidateRuntime in $newestFirst) {
+        foreach ($candidate in $candidateRuntime.supportedDeviceTypes) {
+            $isWanted = $candidate.productFamily -eq 'iPhone'
+            if ($DeviceType) {
+                $isWanted = $candidate.identifier -eq $DeviceType -or $candidate.identifier.EndsWith(".$DeviceType", [System.StringComparison]::Ordinal) -or $candidate.name -eq $DeviceType
+            }
+
+            if ($isWanted) {
+                return New-Object PSObject -Property @{ Runtime = $candidateRuntime; DeviceType = $candidate }
             }
         }
-
-        throw "Device type '$DeviceType' is not supported by any available iOS runtime ($(($runtimes | ForEach-Object { $_.identifier }) -join ', '))."
     }
 
-    # The status bar tests need an iPhone with one built-in screen, which an older runtime may list when the newest does not: the iOS 27.1
-    # runtime of Xcode 27.1 lists only iPhone Duo.
-    $screenCounts = @{}
-    $examined = @()
-    foreach ($candidateRuntime in $runtimes) {
-        $candidates = Get-SimulatorIPhoneCandidates -SelectedRuntime $candidateRuntime -ScreenCounts $screenCounts
-        if (@($candidates.IPhones | Where-Object { $_.Screens -eq 1 }).Count -gt 0) {
-            return New-Object PSObject -Property @{ Runtime = $candidateRuntime; DeviceType = (Select-SimulatorIPhone -Candidates $candidates) }
-        }
-
-        Write-Host "$($candidateRuntime.name) ($($candidateRuntime.buildversion)) lists no iPhone known to have one built-in screen."
-        $examined += $candidates
+    $wanted = 'an iPhone'
+    if ($DeviceType) {
+        $wanted = "the device type '$DeviceType'"
     }
 
-    $chosen = Select-SimulatorCandidatesToFallBackOn -Examined $examined
-    return New-Object PSObject -Property @{ Runtime = $chosen.Runtime; DeviceType = (Select-SimulatorIPhone -Candidates $chosen) }
+    throw "No iOS simulator runtime supports $wanted ($(($runtimes | ForEach-Object { $_.identifier }) -join ', '))."
 }
 
 function Wait-Simulator {
@@ -469,199 +260,35 @@ function New-TestSimulator {
     return New-Object PSObject -Property @{ Simulator = $simulator; Error = (Wait-Simulator -Identifier $udid -TimeoutSeconds $BootTimeoutSeconds) }
 }
 
-# The device log of a failed leg is often lost: on iOS 27 launchd_sim kills logd when the app starts and the xharness log stream dies with it.
-# The errors of the simulator's unified log and its process table are therefore saved before the simulator is deleted.
-$script:SimulatorEvidenceBudgetSeconds = 170
 $script:AppCrashReportWaitSeconds = 60
-$script:SimulatorErrorLogPredicate = 'messageType == error OR messageType == fault'
-
-function Save-SimulatorEvidenceCommand {
-    param([string]$Directory, [string]$FileName, [string]$FilePath, [string[]]$ArgumentList, [int]$TimeoutSeconds, [datetime]$Deadline)
-
-    $invariant = [System.Globalization.CultureInfo]::InvariantCulture
-    try {
-        $remaining = [int][Math]::Floor(($Deadline - [datetime]::UtcNow).TotalSeconds)
-        if ($remaining -lt 5) {
-            Add-AndroidEvidenceLogLine -Directory $Directory -Message "$($FileName): skipped, the evidence time budget is used up"
-            return $null
-        }
-
-        $timeout = [Math]::Min($TimeoutSeconds, $remaining)
-        $started = [datetime]::UtcNow
-        $result = Invoke-DeviceTestProcess -FilePath $FilePath -ArgumentList $ArgumentList -TimeoutSeconds $timeout
-        $text = [string]$result.Output
-        if ($result.Error) {
-            $text = $text + "`n--- stderr ---`n" + $result.Error
-        }
-
-        [System.IO.File]::WriteAllText((Join-Path $Directory $FileName), $text, (New-Object System.Text.UTF8Encoding($false)))
-        $seconds = [int][Math]::Round(([datetime]::UtcNow - $started).TotalSeconds)
-        if ($result.TimedOut) {
-            Add-AndroidEvidenceLogLine -Directory $Directory -Message ([string]::Format($invariant, '{0}: timed out after {1} s, {2} chars saved', $FileName, $timeout, $text.Length))
-        }
-        else {
-            Add-AndroidEvidenceLogLine -Directory $Directory -Message ([string]::Format($invariant, '{0}: exit {1}, {2} chars, {3} s', $FileName, $result.ExitCode, $text.Length, $seconds))
-        }
-
-        return $result
-    }
-    catch {
-        try {
-            Add-AndroidEvidenceLogLine -Directory $Directory -Message "$($FileName): failed: $($_.Exception.Message)"
-        }
-        catch {
-            Write-Verbose "Could not write collect.log: $($_.Exception.Message)"
-        }
-
-        return $null
-    }
-}
-
-function Get-SimulatorProcessLines {
-    param([string]$PsOutput, [string]$Udid)
-
-    # Only launchd_sim has the UDID in its command line; the daemons are its descendants and run from the runtime root shared by all simulators.
-    $parsed = @()
-    foreach ($line in @(([string]$PsOutput) -split "`r?`n" | Select-Object -Skip 1)) {
-        $fields = $line.Trim() -split '\s+', 3
-        $processId = 0
-        $parentId = 0
-        if ($fields.Count -ge 3 -and
-            [int]::TryParse($fields[0], [System.Globalization.NumberStyles]::None, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$processId) -and
-            [int]::TryParse($fields[1], [System.Globalization.NumberStyles]::None, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parentId)) {
-            $parsed += [pscustomobject]@{ ProcessId = $processId; ParentId = $parentId; Line = $line }
-        }
-    }
-
-    $owned = [System.Collections.Generic.HashSet[int]]::new()
-    foreach ($entry in $parsed) {
-        if ($entry.Line.IndexOf("/Devices/$Udid/", [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
-            [void]$owned.Add($entry.ProcessId)
-        }
-    }
-
-    $changed = $owned.Count -gt 0
-    while ($changed) {
-        $changed = $false
-        foreach ($entry in $parsed) {
-            if ($owned.Contains($entry.ParentId) -and $owned.Add($entry.ProcessId)) {
-                $changed = $true
-            }
-        }
-    }
-
-    return @($parsed | Where-Object { $owned.Contains($_.ProcessId) })
-}
-
-function Get-HostProcessTable {
-    param([string]$Directory, [datetime]$Deadline)
-
-    try {
-        $remaining = [int][Math]::Floor(($Deadline - [datetime]::UtcNow).TotalSeconds)
-        if ($remaining -lt 5) {
-            Add-AndroidEvidenceLogLine -Directory $Directory -Message 'ps: skipped, the evidence time budget is used up'
-            return $null
-        }
-
-        $result = Invoke-DeviceTestProcess -FilePath 'ps' -ArgumentList @('-axo', 'pid,ppid,lstart,etime,command') -TimeoutSeconds ([Math]::Min(40, $remaining))
-        if ($result.TimedOut) {
-            return $null
-        }
-
-        return $result
-    }
-    catch {
-        return $null
-    }
-}
 
 function Save-AppCrashReport {
-    param([string]$Directory, [string]$Udid, [string]$ExecutableName, [datetime]$LaunchedAfter, [datetime]$Deadline)
-
     # XHarness stops waiting for crash reports once any new .ips exists, and simulator daemons always write some on iOS 27,
-    # so the app's own report can arrive after XHarness has finished looking.
-    $invariant = [System.Globalization.CultureInfo]::InvariantCulture
-    try {
-        if (-not $ExecutableName) {
-            Add-AndroidEvidenceLogLine -Directory $Directory -Message 'app crash report: not looked for, the app executable name is unknown'
+    # so the app's own report can arrive after XHarness has finished looking. It alone has the stack of a native crash.
+    param([string]$Directory, [string]$Udid, [string]$ExecutableName, [datetime]$LaunchedAfter)
+
+    $reportsDirectory = Join-Path $HOME (Join-Path 'Library' (Join-Path 'Logs' 'DiagnosticReports'))
+    $deadline = [datetime]::UtcNow.AddSeconds($script:AppCrashReportWaitSeconds)
+    while ($true) {
+        # Simulators share this folder, so a report can be of another run's app.
+        $reports = @(Get-ChildItem -LiteralPath $reportsDirectory -Filter '*.ips' -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name.StartsWith("$ExecutableName-", [System.StringComparison]::Ordinal) -and $_.LastWriteTimeUtc -gt $LaunchedAfter } |
+            Where-Object { $owner = Get-CrashReportSimulatorId -Directory $reportsDirectory -ReportName $_.Name; -not $owner -or $owner -eq $Udid })
+        if ($reports.Count -gt 0) {
+            foreach ($report in $reports) {
+                Copy-Item -LiteralPath $report.FullName -Destination (Join-Path $Directory $report.Name) -Force
+                Write-Host "Saved the crash report $($report.Name)"
+            }
+
             return
         }
 
-        $reportsDirectory = Join-Path $HOME (Join-Path 'Library' (Join-Path 'Logs' 'DiagnosticReports'))
-        $started = [datetime]::UtcNow
-        $ignored = New-Object 'System.Collections.Generic.HashSet[string]'
-        while ($true) {
-            $candidates = @(Get-ChildItem -LiteralPath $reportsDirectory -Filter '*.ips' -File -ErrorAction SilentlyContinue |
-                Where-Object { $_.Name.StartsWith("$ExecutableName-", [System.StringComparison]::Ordinal) -and $_.LastWriteTimeUtc -gt $LaunchedAfter } |
-                Sort-Object LastWriteTimeUtc)
-            $copied = 0
-            foreach ($report in $candidates) {
-                $owner = Get-CrashReportSimulatorId -Directory $reportsDirectory -ReportName $report.Name
-                if ($owner -and $owner -ne $Udid) {
-                    if ($ignored.Add($report.Name)) {
-                        Add-AndroidEvidenceLogLine -Directory $Directory -Message "app crash report: ignored $($report.Name), it belongs to simulator $owner"
-                    }
-
-                    continue
-                }
-
-                Copy-Item -LiteralPath $report.FullName -Destination (Join-Path $Directory $report.Name) -Force
-                Add-AndroidEvidenceLogLine -Directory $Directory -Message ([string]::Format($invariant, 'app crash report: copied {0} of simulator {1} after {2} s', $report.Name, $Udid, [int][Math]::Round(([datetime]::UtcNow - $started).TotalSeconds)))
-                $copied++
-            }
-
-            if ($copied -gt 0) {
-                return
-            }
-
-            if ([datetime]::UtcNow.AddSeconds(3) -gt $Deadline) {
-                break
-            }
-
-            Start-Sleep -Seconds 3
+        if ([datetime]::UtcNow.AddSeconds(3) -gt $deadline) {
+            Write-Host "No crash report of $ExecutableName after $($script:AppCrashReportWaitSeconds) s"
+            return
         }
 
-        Add-AndroidEvidenceLogLine -Directory $Directory -Message ([string]::Format($invariant, 'app crash report: no report of {0} for this simulator after {1} s', $ExecutableName, [int][Math]::Round(([datetime]::UtcNow - $started).TotalSeconds)))
-    }
-    catch {
-        try {
-            Add-AndroidEvidenceLogLine -Directory $Directory -Message "app crash report: failed: $($_.Exception.Message)"
-        }
-        catch {
-            Write-Verbose "Could not write collect.log: $($_.Exception.Message)"
-        }
-    }
-}
-
-function Save-SimulatorEvidence {
-    param([string]$Udid, [string]$ResultsDirectory, [string]$ExecutableName, [datetime]$LaunchedAfter)
-
-    $directory = Join-Path $ResultsDirectory 'device-evidence'
-    try {
-        New-Item -ItemType Directory -Force -Path $directory | Out-Null
-        $deadline = [datetime]::UtcNow.AddSeconds($script:SimulatorEvidenceBudgetSeconds)
-        $crashReportDeadline = [datetime]::UtcNow.AddSeconds($script:AppCrashReportWaitSeconds)
-        Add-AndroidEvidenceLogLine -Directory $directory -Message "collecting evidence of simulator $Udid (budget $($script:SimulatorEvidenceBudgetSeconds) s)"
-
-        # The log is the main evidence, so it runs first and the slower, less certain steps use what is left.
-        [void](Save-SimulatorEvidenceCommand -Directory $directory -FileName 'log-errors.txt' -FilePath 'xcrun' `
-            -ArgumentList @('simctl', 'spawn', $Udid, 'log', 'show', '--last', '60m', '--style', 'compact', '--predicate', $script:SimulatorErrorLogPredicate) -TimeoutSeconds 50 -Deadline $deadline)
-
-        $processes = Get-HostProcessTable -Directory $directory -Deadline $deadline
-        if ($null -eq $processes) {
-            Add-AndroidEvidenceLogLine -Directory $directory -Message 'processes.txt: not saved, ps failed or timed out'
-        }
-        else {
-            $owned = @(Get-SimulatorProcessLines -PsOutput $processes.Output -Udid $Udid)
-            $header = "pid ppid lstart etime command (launchd_sim of this simulator and its descendants with start time and age)`n"
-            [System.IO.File]::WriteAllText((Join-Path $directory 'processes.txt'), ($header + (($owned | ForEach-Object { $_.Line }) -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding($false)))
-            Add-AndroidEvidenceLogLine -Directory $directory -Message "processes.txt: $($owned.Count) processes of this simulator"
-        }
-
-        Save-AppCrashReport -Directory $directory -Udid $Udid -ExecutableName $ExecutableName -LaunchedAfter $LaunchedAfter -Deadline $crashReportDeadline
-    }
-    catch {
-        Write-DeviceTestWarning "Collecting simulator evidence failed: $($_.Exception.Message)"
+        Start-Sleep -Seconds 3
     }
 }
 
@@ -683,7 +310,6 @@ function Get-AppExecutableName {
 
 $exitCode = 71
 $simulator = $null
-$coverageSession = $null
 try {
     if (-not $IsMacOS) {
         throw (New-Object System.ArgumentException 'iOS device tests need macOS with Xcode.')
@@ -691,13 +317,12 @@ try {
 
     $context = Initialize-DeviceTestRun -Platform 'ios' -Leg 'ios' -Target $Target -Project $Project -Configuration $Configuration `
         -Results $Results -BinlogDir $BinlogDir -TestFilter $TestFilter -TestFilterIsBound $PSBoundParameters.ContainsKey('TestFilter') `
-        -Timeout $Timeout -LaunchTimeout $LaunchTimeout -InfraRetries $InfraRetries `
-        -Coverage $Coverage.IsPresent -CoverageIsBound $PSBoundParameters.ContainsKey('Coverage')
+        -Timeout $Timeout -LaunchTimeout $LaunchTimeout -InfraRetries $InfraRetries
 
     $runtimeIdentifier = "iossimulator-$(Get-DeviceTestHostArchitecture)"
     $buildProperties = @("RuntimeIdentifier=$runtimeIdentifier", 'CodesignRequireProvisioningProfile=false')
 
-    $coverageSession = Invoke-DeviceTestAppBuilds -Context $context -Platform 'ios' -Target $Target -Property $buildProperties -BuildArgs $BuildArgs
+    Invoke-DeviceTestAppBuilds -Context $context -Platform 'ios' -Property $buildProperties -BuildArgs $BuildArgs
 
     if ($Target -ne 'buildOnly') {
         Invoke-DeviceTestToolRestore
@@ -787,7 +412,7 @@ try {
                 $launchStarted = [datetime]::UtcNow.AddSeconds(-5)
                 $verdict = Invoke-AppleDeviceTests -Context $context -Project $item -Platform 'ios' -RuntimeIdentifier $runtimeIdentifier `
                     -XHarnessTarget 'ios-simulator-64' -Device $simulator.Udid -XcodeRoot $xcodeRoot `
-                    -ExtraArguments ($XHarnessArgs + (Get-DeviceTestCoverageArguments -Session $coverageSession -Project $item)) `
+                    -ExtraArguments $XHarnessArgs `
                     -BeforeRetry {
                         if ($simulator.Created) {
                             [void](Invoke-Simctl -ArgumentList @('shutdown', $simulator.Udid))
@@ -805,7 +430,7 @@ try {
                     -OnFailure {
                         param($failureOutput, $failedAppBundle)
                         [void](Invoke-Simctl -ArgumentList @('io', $simulator.Udid, 'screenshot', (Join-Path $failureOutput 'screenshot.png')) -TimeoutSeconds 60)
-                        Save-SimulatorEvidence -Udid $simulator.Udid -ResultsDirectory $failureOutput -ExecutableName (Get-AppExecutableName -AppBundle $failedAppBundle) -LaunchedAfter $launchStarted
+                        Save-AppCrashReport -Directory $failureOutput -Udid $simulator.Udid -ExecutableName (Get-AppExecutableName -AppBundle $failedAppBundle) -LaunchedAfter $launchStarted
                     }
             }
 
@@ -813,9 +438,6 @@ try {
             New-Item -ItemType Directory -Force -Path $verdict.Directory | Out-Null
             Add-DeviceTestVerdict -Context $context -Verdict $verdict
         }
-
-        Complete-DeviceTestCoverage -Session $coverageSession
-        $coverageSession = $null
     }
 
     $exitCode = Complete-DeviceTestRun -Context $context
@@ -824,9 +446,6 @@ catch {
     $exitCode = Write-DeviceTestException $_
 }
 finally {
-    # Only when an error stopped the run: reports the coverage recorded so far and puts the original assemblies back.
-    Complete-DeviceTestCoverage -Session $coverageSession
-
     if ($null -ne $simulator -and -not $KeepDevice) {
         if ($simulator.Created) {
             Remove-Simulator -Identifier $simulator.Udid

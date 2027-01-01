@@ -8,13 +8,6 @@
         "xharness"
       ],
       "rollForward": false
-    },
-    "coverlet.console": {
-      "version": "10.1.1",
-      "commands": [
-        "coverlet"
-      ],
-      "rollForward": false
     }
   }
 }
