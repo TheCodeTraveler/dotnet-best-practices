@@ -32,15 +32,17 @@ jobs:
   device-tests:
     name: Device tests layer (${{ matrix.platform }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: ${{ matrix.minutes }}
     strategy:
       fail-fast: false
       matrix:
+        # The first runs on GitHub took 19 minutes on Android, 14 on Windows and 13 on Mac Catalyst. iOS takes far longer, and no run
+        # of it has been measured yet.
         include:
-          - { platform: android, os: ubuntu-26.04, workload: maui-android }
-          - { platform: ios, os: xcode-27, workload: maui }
-          - { platform: maccatalyst, os: xcode-27, workload: maui }
-          - { platform: windows, os: windows-2025, workload: maui }
+          - { platform: android, os: ubuntu-26.04, workload: maui-android, minutes: 45 }
+          - { platform: ios, os: xcode-27, workload: maui, minutes: 120 }
+          - { platform: maccatalyst, os: xcode-27, workload: maui, minutes: 45 }
+          - { platform: windows, os: windows-2025, workload: maui, minutes: 45 }
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
