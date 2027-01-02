@@ -23,7 +23,7 @@ None
 - [ ] The title says what the pull request does, starts with a verb and matches the diff
 - [ ] Every issue this fixes is listed above
 - [ ] Up to date with the target branch, then built and tested
-- [ ] Has tests
+- [ ] Has tests, and device tests when the change depends on what a platform does and the repository has them
 - [ ] Has samples
 - [ ] Docs are created or updated
 - [ ] Follows [CONTRIBUTING.md](../blob/HEAD/CONTRIBUTING.md) and the instruction files

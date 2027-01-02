@@ -7,6 +7,17 @@ applyTo: 'tests/DeviceTests/**'
 
 Tests that run inside a .NET MAUI app on a device, a simulator or this computer. [tests/DeviceTests/README.md](../../tests/DeviceTests/README.md) shows how to write one, and [eng/devices/README.md](../../eng/devices/README.md) how to run them. The test rules in `tests.instructions.md` apply here too, except what they say about NUnit and about where tests live.
 
+## The rule that is broken most often
+
+### A change that depends on a platform comes with a device test
+<!-- since 2027-01-01 -->
+
+A change comes with a device test that proves it when it depends on what a platform does: a handler, a platform view, a platform service, a window, the app's lifecycle, a claim about how a platform behaves, or a workaround for a bug in the framework. What a unit test can check stays a unit test. If you leave a device test out, the pull request says why.
+
+When you review, flag a change of this kind that has no device test.
+
+Why: a unit test runs none of the platform's code, so it passes while the feature is broken on a device.
+
 ## What runs them
 
 ### xUnit v2 here, NUnit for unit tests
