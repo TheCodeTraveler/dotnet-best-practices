@@ -646,7 +646,7 @@ class LoadBotAction(unittest.TestCase):
             # Only local repositories, so a changed address fails here instead of reaching the network.
             GIT_ALLOW_PROTOCOL="file", GIT_CONFIG_COUNT="1",
             GIT_CONFIG_KEY_0="url.file://%s.insteadOf" % self.source, GIT_CONFIG_VALUE_0=BOT_REPOSITORY_URL)
-        self.git("init", "--quiet")
+        self.git("init", "--quiet", "--initial-branch", "main")
         # As on GitHub: a commit can be fetched by its id, whatever ref holds it.
         self.git("config", "uploadpack.allowReachableSHA1InWant", "true")
         self.recorded_commit = self.commit_bot("recorded")
@@ -669,11 +669,17 @@ class LoadBotAction(unittest.TestCase):
         self.git("commit", "--quiet", "--message", version)
         return self.git("rev-parse", "HEAD")
 
-    def run_action(self, record: Optional[str]) -> "subprocess.CompletedProcess[str]":
+    def commit_bot_on_another_branch(self, branch: str) -> str:
+        self.git("checkout", "--quiet", "-b", branch)
+        commit = self.commit_bot("not merged")
+        self.git("checkout", "--quiet", "main")
+        return commit
+
+    def run_action(self, record: Optional[str], script: Optional[str] = None) -> "subprocess.CompletedProcess[str]":
         if record is not None:
             self.write(os.path.join(self.checkout, ".github", "best-practices.json"), record)
         # The options that GitHub gives a step with `shell: bash`.
-        return subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", action_script()], cwd=self.checkout,
+        return subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script or action_script()], cwd=self.checkout,
                               env=self.environment, capture_output=True, encoding="utf-8", errors="replace")
 
     def files_below(self, folder: str) -> List[str]:
@@ -719,21 +725,40 @@ class LoadBotAction(unittest.TestCase):
         self.assertNotEqual(0, result.returncode)
         self.assertEqual([], self.environment_lines())
 
-    def test_a_commit_that_only_a_pull_request_holds_stops_the_step(self) -> None:
-        # Arrange
-        self.git("checkout", "--quiet", "-b", "from-a-fork")
-        commit = self.commit_bot("a stranger's")
-        self.git("update-ref", "refs/pull/1/head", commit)
-        self.git("checkout", "--quiet", "-")
-        self.git("branch", "--quiet", "-D", "from-a-fork")
-
+    def assert_refused(self, commit: str) -> None:
         # Act
         result = self.run_action(json.dumps({"commit": commit}))
 
         # Assert
         self.assertNotEqual(0, result.returncode)
-        self.assertIn("::error::The commit %s in .github/best-practices.json isn't on a branch" % commit, result.stdout)
+        self.assertIn("::error::The commit %s in .github/best-practices.json isn't on the branch main of " % commit, result.stdout)
         self.assertEqual([], self.environment_lines())
+
+    def test_a_commit_that_only_a_pull_request_holds_stops_the_step(self) -> None:
+        commit = self.commit_bot_on_another_branch("from-a-fork")
+        self.git("update-ref", "refs/pull/1/head", commit)
+        self.git("branch", "--quiet", "-D", "from-a-fork")
+        self.assert_refused(commit)
+
+    def test_a_commit_on_a_branch_that_is_not_merged_stops_the_step(self) -> None:
+        self.assert_refused(self.commit_bot_on_another_branch("open-pull-request"))
+
+    def test_a_repo_can_name_another_branch_or_a_fork_in_the_action(self) -> None:
+        # Arrange
+        commit = self.commit_bot_on_another_branch("try-a-rule")
+        script = action_script()
+        for line, own_line in (("branch=main\n", "branch=try-a-rule\n"),
+                               ("repository=TheCodeTraveler/dotnet-best-practices\n", "repository=someone/a-fork\n")):
+            self.assertEqual(1, script.count(line))
+            script = script.replace(line, own_line)
+        self.environment["GIT_CONFIG_VALUE_0"] = "https://github.com/someone/a-fork"
+
+        # Act
+        result = self.run_action(json.dumps({"commit": commit}), script)
+
+        # Assert
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(["not merged"], read_lines(self.environment_lines()[0].partition("=")[2]))
 
     def test_a_commit_that_the_repository_does_not_have_stops_the_step(self) -> None:
         result = self.run_action(json.dumps({"commit": "0" * 40}))

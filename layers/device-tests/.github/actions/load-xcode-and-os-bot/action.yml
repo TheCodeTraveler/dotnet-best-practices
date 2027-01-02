@@ -10,6 +10,9 @@ runs:
         -   name: Fetch the bot at the commit in .github/best-practices.json
             shell: bash
             run: |
+                # Only merged commits. If you take the best practices from a fork or from another branch on purpose, name it here.
+                repository=TheCodeTraveler/dotnet-best-practices
+                branch=main
                 record=.github/best-practices.json
                 if [ ! -f "$record" ]; then
                     echo "::error::$record is missing, and it names the commit that the bot comes from. apply.ps1 writes it."
@@ -21,10 +24,10 @@ runs:
                     exit 1
                 fi
                 bot="$RUNNER_TEMP/best-practices-bot"
-                git clone --quiet --no-checkout https://github.com/TheCodeTraveler/dotnet-best-practices "$bot"
+                git clone --quiet --no-checkout --single-branch --branch "$branch" "https://github.com/$repository" "$bot"
                 # GitHub also serves commits of forks and pull requests by their id. Anyone can make one, and this code gets the token.
-                if [ -z "$(git -C "$bot" branch --remotes --contains "$commit" 2>/dev/null)" ]; then
-                    echo "::error::The commit $commit in $record isn't on a branch of TheCodeTraveler/dotnet-best-practices."
+                if ! git -C "$bot" merge-base --is-ancestor "$commit" HEAD 2>/dev/null; then
+                    echo "::error::The commit $commit in $record isn't on the branch $branch of $repository. .github/actions/load-xcode-and-os-bot/action.yml names both."
                     exit 1
                 fi
                 git -C "$bot" checkout --quiet "$commit" -- bots/device-tests

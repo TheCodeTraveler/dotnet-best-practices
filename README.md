@@ -329,7 +329,7 @@ Otherwise the pull request waits for you, and the issue says why. If a rule asks
 
 ### What you trust, and what it costs
 
-* The bot's code isn't copied into your repo. Each run fetches it from this repo, at the commit in `.github/best-practices.json`, so it changes only when you merge an update. It takes only commits that are on a branch of this repo. A fix in the bot arrives as an update that changes only the record. The bot runs with your token: a harmful commit here could reach your repo that way.
+* The bot's code isn't copied into your repo. Each run fetches it from this repo, at the commit in `.github/best-practices.json`, so it changes only when you merge an update. It takes only commits that are on `main` of this repo. If you take the best practices from a fork or from another branch on purpose, name it in the first lines of the script in `.github/actions/load-xcode-and-os-bot/action.yml`. A fix in the bot arrives as an update that changes only the record. The bot runs with your token: a harmful commit here could reach your repo that way.
 * A private repository needs a paid GitHub plan for environment secrets, rulesets and auto-merge. The bot's short macOS job every night costs minutes there.
 * If a ruleset has Copilot review each push, each push of the bot is a review, billed to the token's owner or your organization. The bot pushes when something is new, and again when `main` moved while its pull request is open.
 
