@@ -233,6 +233,8 @@ pwsh ../dotnet-best-practices/apply.ps1
 
 The script merges what changed here into your files, and keeps [what you changed](#keep-your-own-exceptions). It stages the changes and never commits.
 
+Run the script of the clone that you pulled: an older copy ignores [`paths`](#move-a-layers-files).
+
 It names the commit that it took and its date, and lists the commits since your last update that touched your layers. An old date means that your clone needs a `git pull`.
 
 When it adds a workflow, set its `SOLUTION`, `runs-on` and extra steps as in [Set up GitHub](#set-up-github) before you commit.
@@ -253,10 +255,10 @@ The record is `.github/best-practices.json`: the layers, the commit they came fr
 
 ## Move a layer's files
 
-A repo can keep a layer's folders and files at paths of its own. On a clean working tree, give `-Move` each one as `<path in the layer>=<path in your repo>`. Here the four device test projects move into `src/`, and the rest of their folder to `eng/device-tests/`:
+A repo can keep a layer's folders and files at paths of its own. On a clean working tree, give `-Move` each one as `<path in the layer>=<path in your repo>`. Here the folder of the device tests moves into `src/`:
 
 ```shell
-pwsh ../dotnet-best-practices/apply.ps1 -Move tests/DeviceTests/MyApp.DeviceTests=src/MyLibrary.DeviceTests,tests/DeviceTests/DeviceTests.Shared=src/MyLibrary.DeviceTests.Shared,tests/DeviceTests/DeviceTests.Runners=src/MyLibrary.DeviceTests.Runners,tests/DeviceTests/DeviceTests.Runners.SourceGen=src/MyLibrary.DeviceTests.Runners.SourceGen,tests/DeviceTests=eng/device-tests
+pwsh ../dotnet-best-practices/apply.ps1 -Move tests/DeviceTests=src/DeviceTests
 ```
 
 The script moves the files with `git mv`, your own files in those folders too, writes `paths` to the record and updates. Review with `git diff --cached`, then commit. From then on, updates change the files where they are, also those of the [weekly bot](#updates-by-pull-request), and a layer's new files arrive there.
@@ -265,14 +267,29 @@ The script moves the files with `git mv`, your own files in those folders too, w
 * The left side is always the path in the layer, also when you move something again. To move it back, write that path on both sides.
 * An entry is a folder or a single file, such as a project file that you rename. The longest entry wins.
 * Give a folder a new or empty folder. Nothing is overwritten: when something is in the way, the script says what, and changes nothing.
-* Let `-Move` write `paths`. When a change by hand leaves a file at an old place, the script stops and names it.
+* Let `-Move` write `paths`. When a change by hand leaves a file at an old place and none at the new one, the script stops and names it. With a file at both places, updates go to the new one.
+* For files that you moved by hand before, `-Move` only records the place. Compare them with `layers/<layer>/` once: updates that ran in between skipped them.
 
 `-Move` changes where files are, not what is in them. Paths that files name are yours to change, and updates keep your changes. After the command above:
 
-* In the project files, fix the `ProjectReference` paths to the renamed folders.
-* MSBuild and NuGet read `Directory.Build.props`, `Directory.Build.targets`, `Directory.Packages.props`, `NuGet.config` and `.editorconfig` only in a project's folder or above it. `eng/device-tests/` isn't above `src/`, so import or merge them where the projects see them.
-* In `eng/devices/devices-shared.ps1`, set `$script:DeviceTestsRoot` to the folder with `.config/dotnet-tools.json` and `NuGet.config`. The scripts also look for the app below it, so name yours with `-Project`, also in `device-tests.yml`.
-* Replace `tests/DeviceTests` in `eng/device-tests.layer.props`, `.github/workflows/device-tests.yml`, `.github/dependabot.yml` and `.github/instructions/device-tests.instructions.md`.
+* In `eng/devices/devices-shared.ps1`, set `$script:DeviceTestsRoot` to the new folder.
+* Replace `tests/DeviceTests` in `eng/device-tests.layer.props`, `eng/devices/README.md`, `.github/workflows/device-tests.yml`, `.github/dependabot.yml` and `.github/instructions/device-tests.instructions.md`.
+* In your solution file, fix the paths of the four projects.
+
+To split a folder, give several entries, separated by commas. Here each of the four projects gets a folder of its own in `src/`, and the rest of the folder goes to `eng/device-tests/`:
+
+```shell
+pwsh ../dotnet-best-practices/apply.ps1 -Move tests/DeviceTests/MyApp.DeviceTests=src/MyLibrary.DeviceTests,tests/DeviceTests/DeviceTests.Shared=src/MyLibrary.DeviceTests.Shared,tests/DeviceTests/DeviceTests.Runners=src/MyLibrary.DeviceTests.Runners,tests/DeviceTests/DeviceTests.Runners.SourceGen=src/MyLibrary.DeviceTests.Runners.SourceGen,tests/DeviceTests=eng/device-tests
+```
+
+Make the changes above with your new paths. `$script:DeviceTestsRoot` is the folder with `.config/dotnet-tools.json` and `NuGet.config`, here `eng/device-tests`. This split needs more:
+
+* The scripts look for the app below `$script:DeviceTestsRoot`, so name yours with `-Project`, also in `device-tests.yml`.
+* Fix the `ProjectReference` paths between the projects, and the one to your library.
+* MSBuild and NuGet read `Directory.Build.props`, `Directory.Build.targets`, `Directory.Packages.props` and `NuGet.config` only in a project's folder or above it. In each of the four project folders, not in `src/`, where your library would get them too:
+  * Add the three `Directory.*` files, each importing its namesake, such as `<Project><Import Project="../../eng/device-tests/Directory.Build.props" /></Project>`.
+  * Copy `NuGet.config`.
+* In the three folders of copied code, add an `.editorconfig` with `[*.cs]` and `generated_code = true`. Without it, your style rules check that code.
 
 ## Updates by pull request
 
