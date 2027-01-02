@@ -44,7 +44,7 @@ They use xUnit v2, the runner of dotnet/maui and [XHarness](https://github.com/d
 9. Push. In your ruleset, require the check `Device Tests`.
 10. If your library needs a newer OS version, set `SupportedOSPlatformVersion` for that platform in the app project.
 
-You can rename the `MyApp.DeviceTests` folder and project, best before step 2. Keep the `.DeviceTests` ending, and replace `MyApp.DeviceTests` in every file of the folder, also in `Platforms/Windows/App.xaml`. Updates then leave the app's files alone.
+You can rename the `MyApp.DeviceTests` folder and project, best before step 2. Keep the `.DeviceTests` ending, and replace `MyApp.DeviceTests` in every file of the folder, also in `Platforms/Windows/App.xaml`. Updates then leave the app's files alone, unless you rename them with [`-Move`](https://github.com/TheCodeTraveler/dotnet-best-practices#move-a-layers-files), which makes updates follow.
 
 For Visual Studio, copy the two entries of [NuGet.config](NuGet.config) into the `NuGet.config` in the root of your repo. [It restores a solution without the files in project folders](https://learn.microsoft.com/nuget/consume-packages/configuring-nuget-behavior).
 

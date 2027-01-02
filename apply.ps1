@@ -281,24 +281,28 @@ $asked = @(foreach ($moveEntry in $moveEntries) {
 $oldSourcePaths = Get-SourcePaths $record.commit $oldLayers $newPaths
 $newSourcePaths = Get-SourcePaths $new $presentLayers $newPaths
 
+# The files of the layers that the repo took at the last update. Only these can be somewhere in the repo.
+$formerFiles = @($oldSourcePaths.Values) -replace '^layers/[^/]+/'
+
 # A file that is still where an earlier record had it means that 'paths' was changed by hand. The update would miss it.
 if ($record.commit -and ($paths.Count -or (git log -1 --no-show-signature --format=%H '-S"paths"' -- $recordFile))) {
-    $pastPaths = @{}
+    $pastRecords = @{}
     foreach ($id in @(git log --no-show-signature --format=%H -- $recordFile)) {
         try { $past = git show "${id}:$recordFile" 2>$null | Out-String | ConvertFrom-Json }
         catch { continue }
         # A record without a commit was written by hand before the first run, so no file was ever there.
         if (!$past.commit) { continue }
-        $json = "$($past.paths | ConvertTo-Json -Compress)"
-        if (!$pastPaths.ContainsKey($json)) { $pastPaths[$json] = Read-Paths $past -SkipBadEntries }
+        $json = "$($past.layers)$($past.paths | ConvertTo-Json -Compress)"
+        if (!$pastRecords.ContainsKey($json)) { $pastRecords[$json] = @{ Layers = @($past.layers); Paths = Read-Paths $past -SkipBadEntries } }
     }
-    $formerFiles = @($oldSourcePaths.Values) -replace '^layers/[^/]+/'
     $places = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($file in $formerFiles) { [void] $places.Add((Resolve-RepoPath $file $paths)) }
-    $leftBehind = @(foreach ($file in $formerFiles) {
+    $leftBehind = @(foreach ($source in $oldSourcePaths.Values) {
+            $null, $layer, $file = $source -split '/', 3
             $place = Resolve-RepoPath $file $paths
-            foreach ($past in $pastPaths.Values) {
-                $former = Resolve-RepoPath $file $past
+            # A record without the layer never had the file anywhere.
+            foreach ($past in $pastRecords.Values | Where-Object { $layer -in $_.Layers }) {
+                $former = Resolve-RepoPath $file $past.Paths
                 if ($places.Contains($former)) { continue }
                 if ($tracked.ContainsKey($former)) {
                     if ($former -notin $ownFiles) { "$($tracked[$former]) -> $place" }
@@ -320,7 +324,7 @@ if ($record.commit -and ($paths.Count -or (git log -1 --no-show-signature --form
 $moves = [ordered]@{}
 $layerPlaces = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 if ($asked) {
-    foreach ($file in @(@($oldSourcePaths.Values) + @($newSourcePaths.Values)) -replace '^layers/[^/]+/' | Select-Object -Unique) {
+    foreach ($file in $formerFiles) {
         $current = Resolve-RepoPath $file $paths
         $target = Resolve-RepoPath $file $newPaths
         [void] $layerPlaces.Add($current)
@@ -335,8 +339,10 @@ foreach ($layerPath in $asked | Sort-Object Length -Descending) {
     if ($current -ceq $target) { continue }
     $keptByOthers = @($paths.Keys | Where-Object { $_ -ne $layerPath } | ForEach-Object { Resolve-RepoPath $_ $paths } |
             Where-Object { $_ -ne $current -and (Test-InFolder $_ $current) })
+    # A folder that the repo never took holds only its own files, which stay.
+    $isTaken = [bool] ($formerFiles | Where-Object { Test-InFolder $_ $layerPath })
     foreach ($file in $knownFiles) {
-        if (!(Test-InFolder $file $current) -or $moves.Contains($file) -or $layerPlaces.Contains($file)) { continue }
+        if (!$isTaken -or !(Test-InFolder $file $current) -or $moves.Contains($file) -or $layerPlaces.Contains($file)) { continue }
         if ($keptByOthers | Where-Object { Test-InFolder $file $_ }) { continue }
         $moves[$file] = $target + $file.Substring($current.Length)
     }
@@ -354,13 +360,13 @@ $destinations = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ord
 foreach ($file in @($moves.Keys)) {
     if (!$tracked.ContainsKey($file)) { continue }
     $destination = $moves[$file]
-    $isTaken = !$destinations.Add($destination) -or $tracked.ContainsKey($destination) -or (Test-Path -LiteralPath $destination)
-    for ($folder = $destination; !$isTaken -and $folder.Contains('/'); ) {
+    $isBlocked = !$destinations.Add($destination) -or $tracked.ContainsKey($destination) -or (Test-Path -LiteralPath $destination)
+    for ($folder = $destination; !$isBlocked -and $folder.Contains('/'); ) {
         $folder = $folder.Substring(0, $folder.LastIndexOf('/'))
         # A link can lead out of the repo.
-        $isTaken = (Test-Path -LiteralPath $folder -PathType Leaf) -or (Get-Item -LiteralPath $folder -Force -ErrorAction Ignore).LinkType
+        $isBlocked = (Test-Path -LiteralPath $folder -PathType Leaf) -or (Get-Item -LiteralPath $folder -Force -ErrorAction Ignore).LinkType
     }
-    if ($isTaken) { Stop-WithMessage "Can't move $file to ${destination}: something is already there. Move or delete that first. Nothing was changed." }
+    if ($isBlocked) { Stop-WithMessage "Can't move $file to ${destination}: something is already there. Move or delete that first. Nothing was changed." }
 }
 # An entry that only says what would happen anyway is left out.
 foreach ($layerPath in $asked) {
@@ -485,7 +491,10 @@ New-Item -ItemType Directory -Force (Split-Path $recordFile) | Out-Null
 $newRecord = [ordered]@{ commit = $new; layers = @($allLayers); ownFiles = @($ownFiles) }
 if ($newPaths.Count) {
     $newRecord.paths = [ordered]@{}
-    foreach ($entry in $newPaths.Keys | Sort-Object) { $newRecord.paths[$entry] = $newPaths[$entry] }
+    # Ordinal, so that every computer writes the same record. Sort-Object sorts by its culture.
+    $entries = [string[]] $newPaths.Keys
+    [Array]::Sort($entries, [StringComparer]::Ordinal)
+    foreach ($entry in $entries) { $newRecord.paths[$entry] = $newPaths[$entry] }
 }
 $recordJson = $newRecord | ConvertTo-Json
 Set-Content -LiteralPath $recordFile ($recordJson.ReplaceLineEndings("`n") + "`n") -NoNewline

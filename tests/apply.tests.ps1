@@ -840,6 +840,22 @@ Test-Case '-Move on the first run adds the files at the chosen paths, also a sin
     Assert ((Read-File $target 'build/Device.props') -eq (Get-Lines '<Project></Project>')) 'Not changed'
 }
 
+Test-Case "On the first take of a layer, -Move leaves the repo's own files where they are, and later runs go on" {
+    $source = New-FolderSource
+    $target = New-Repo
+    Assert-Exit (Invoke-Apply $target $source 'every-repo') 0
+    Set-Files $target @{ 'tests/Device/build.props' = Get-Lines 'ours'; 'tests/Device/App/Mine.cs' = Get-Lines 'mine' }
+    Save-Commit $target
+
+    $result = Invoke-Apply $target $source 'device' '-Move', 'tests/Device=build/device'
+
+    Assert-Exit $result 0
+    Assert (!$result.Output.Contains('Moved (')) 'Something was moved'
+    Assert-Files $target 'tests/Device/build.props', 'tests/Device/App/Mine.cs', 'build/device/build.props', 'build/device/App/Tests.cs'
+    Save-Commit $target
+    Assert-Exit (Invoke-Apply $target $source) 0
+}
+
 Test-Case 'A folder can move again, and a longer entry keeps its files where it says' {
     $source = New-FolderSource
     $target = New-FolderTarget $source
@@ -905,6 +921,16 @@ Test-Case 'Paths with Windows separators work, and the record keeps them with fo
     Assert-Exit $result 0
     Assert-Files $target 'src/Lib.App/Tests.cs', 'src/Lib.Shared/Base.cs'
     Assert ((Get-RecordPaths $target) -ceq 'tests/Device/App=src/Lib.App;tests/Device/Shared=src/Lib.Shared') "Wrong paths: $(Get-RecordPaths $target)"
+}
+
+Test-Case 'The record keeps its paths in the same order on every computer' {
+    $source = New-FolderSource
+    $target = New-Repo
+
+    $result = Invoke-Apply $target $source 'device' '-Move', 'tests/Device/build.props=build/device.props,tests/Device/Shared=src/Lib.Shared'
+
+    Assert-Exit $result 0
+    Assert ((Get-RecordPaths $target) -ceq 'tests/Device/Shared=src/Lib.Shared;tests/Device/build.props=build/device.props') "Wrong order: $(Get-RecordPaths $target)"
 }
 
 Test-Case '-Move changes nothing when something else is at the new path' {

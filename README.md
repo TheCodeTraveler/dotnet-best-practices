@@ -105,7 +105,7 @@ A unit test can't check a handler, a native view or a platform API. The `device-
 pwsh ../dotnet-best-practices/apply.ps1 -Layers every-repo,github,dotnet,maui,device-tests
 ```
 
-Commit, then [set up the tests](layers/device-tests/tests/DeviceTests/README.md#set-up). Its steps add the projects to your solution and run the example tests, and say what Visual Studio needs.
+Commit, then [set up the tests](layers/device-tests/tests/DeviceTests/README.md#set-up). Its steps add the projects to your solution and run the example tests, and say what Visual Studio needs. To keep the projects somewhere else, such as `src/`, [move them](#move-a-layers-files).
 
 ## Apply to an existing repo
 
@@ -249,7 +249,30 @@ When it adds a workflow, set its `SOLUTION`, `runs-on` and extra steps as in [Se
 
 To add a layer later, run it with `-Layers`, for example `-Layers maui`. The layers the repo already has are updated too.
 
-The record is `.github/best-practices.json`: the layers, the commit they came from, and your own files (`ownFiles`). Commit it.
+The record is `.github/best-practices.json`: the layers, the commit they came from, your own files (`ownFiles`) and what you [moved](#move-a-layers-files) (`paths`). Commit it.
+
+## Move a layer's files
+
+A repo can keep a layer's folders and files at paths of its own. On a clean working tree, give `-Move` each one as `<path in the layer>=<path in your repo>`. Here the four device test projects move into `src/`, and the rest of their folder to `eng/device-tests/`:
+
+```shell
+pwsh ../dotnet-best-practices/apply.ps1 -Move tests/DeviceTests/MyApp.DeviceTests=src/MyLibrary.DeviceTests,tests/DeviceTests/DeviceTests.Shared=src/MyLibrary.DeviceTests.Shared,tests/DeviceTests/DeviceTests.Runners=src/MyLibrary.DeviceTests.Runners,tests/DeviceTests/DeviceTests.Runners.SourceGen=src/MyLibrary.DeviceTests.Runners.SourceGen,tests/DeviceTests=eng/device-tests
+```
+
+The script moves the files with `git mv`, your own files in those folders too, writes `paths` to the record and updates. Review with `git diff --cached`, then commit. From then on, updates change the files where they are, also those of the [weekly bot](#updates-by-pull-request), and a layer's new files arrive there.
+
+* To choose paths when you first take a layer, add `-Layers`.
+* The left side is always the path in the layer, also when you move something again. To move it back, write that path on both sides.
+* An entry is a folder or a single file, such as a project file that you rename. The longest entry wins.
+* Give a folder a new or empty folder. Nothing is overwritten: when something is in the way, the script says what, and changes nothing.
+* Let `-Move` write `paths`. When a change by hand leaves a file at an old place, the script stops and names it.
+
+`-Move` changes where files are, not what is in them. Paths that files name are yours to change, and updates keep your changes. After the command above:
+
+* In the project files, fix the `ProjectReference` paths to the renamed folders.
+* MSBuild and NuGet read `Directory.Build.props`, `Directory.Build.targets`, `Directory.Packages.props`, `NuGet.config` and `.editorconfig` only in a project's folder or above it. `eng/device-tests/` isn't above `src/`, so import or merge them where the projects see them.
+* In `eng/devices/devices-shared.ps1`, set `$script:DeviceTestsRoot` to the folder with `.config/dotnet-tools.json` and `NuGet.config`. The scripts also look for the app below it, so name yours with `-Project`, also in `device-tests.yml`.
+* Replace `tests/DeviceTests` in `eng/device-tests.layer.props`, `.github/workflows/device-tests.yml`, `.github/dependabot.yml` and `.github/instructions/device-tests.instructions.md`.
 
 ## Updates by pull request
 
@@ -294,6 +317,7 @@ dotnet_diagnostic.IDE1006.severity = warning
 * To relax a code that `Directory.Build.props` lists as a warning that fails the build, delete it from its line. A severity in `.editorconfig` doesn't do that.
 * When you and this repo change the same or neighboring lines, git marks a conflict. Edit the file, then `git add` it.
 * In a conflict about a version, keep the newer one. Put your own packages in an `ItemGroup` of their own, below "Tests".
+* To keep a layer's files at other paths, [move them](#move-a-layers-files).
 * To stop updates for a layer, remove it from the record. Its files stay.
 * To add a layer, use `-Layers`, not the record. To get a deleted file back, copy it from `layers/<layer>/` in your clone and commit it. If it is listed under `ownFiles`, take it off that list. Updates then merge it again.
 
