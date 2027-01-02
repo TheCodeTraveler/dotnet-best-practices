@@ -21,7 +21,7 @@ We follow the [Contributor Covenant](https://www.contributor-covenant.org/versio
 1. Check the open issues. For something new, ask first, so that you don't build what can't be merged.
 2. Fork and create a branch.
 3. Make the change. Keep it small: merge it, then improve.
-4. Add tests. In code that users see, also update the samples and docs, when the repository has them.
+4. Add tests. When the repository has device tests, a change that depends on what a platform does also gets a device test. In code that users see, also update the samples and docs, when the repository has them.
 5. Bring your branch up to date with the default branch, then build and test.
 6. Open a pull request and fill in the template.
 

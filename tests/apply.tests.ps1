@@ -1286,6 +1286,40 @@ Test-Case 'The newest .NET bot builds and tests like the build workflow' {
     }
 }
 
+Test-Case 'A platform file builds only for the platform in its name' {
+    $folder = Join-Path $workFolder 'suffixes'
+    $deviceTests = Join-Path $folder 'tests/DeviceTests'
+    New-Item -ItemType Directory -Force $deviceTests | Out-Null
+    Copy-Item (Join-Path $repoRoot 'layers/maui/eng/maui.layer.targets') (Join-Path $folder 'Directory.Build.targets')
+    Copy-Item (Join-Path $repoRoot 'layers/device-tests/tests/DeviceTests/Directory.Build.targets') $deviceTests
+    # Without an SDK, so that only the rules of the two files decide.
+    $project = '<Project><ItemGroup><Compile Include="**\*.cs" /></ItemGroup><Import Project="Directory.Build.targets" /></Project>'
+    $names = 'android', 'ios', 'maccatalyst', 'macos', 'macios', 'windows'
+    foreach ($root in $folder, $deviceTests) {
+        Set-Content (Join-Path $root 'Suffixes.proj') $project
+        foreach ($name in $names) { Set-Content (Join-Path $root "File.$name.cs") '' }
+    }
+    $expected = @{
+        android = 'android'; ios = 'ios macios'; maccatalyst = 'maccatalyst macios macos'; windows = 'windows'
+    }
+
+    # The names of the files in the project's own folder that would be compiled for a platform.
+    function Get-BuiltSuffixes([string] $root, [string] $platform) {
+        $json = dotnet msbuild (Join-Path $root 'Suffixes.proj') -getItem:Compile -p:TargetFrameworks=any -p:TargetFramework=any "-p:_PlatformSuffixTarget=$platform" "-p:_DeviceTestPlatform=$platform" | Out-String
+        @(($json | ConvertFrom-Json).Items.Compile.Identity | Where-Object { $_ -and $_ -notmatch '[\\/]' } | ForEach-Object { $_.Split('.')[1] } | Sort-Object) -join ' '
+    }
+
+    foreach ($platform in $expected.Keys) {
+        foreach ($root in $folder, $deviceTests) {
+            $built = Get-BuiltSuffixes $root $platform
+            Assert ($built -ceq $expected[$platform]) "$platform in $(Split-Path $root -Leaf): built '$built', expected '$($expected[$platform])'"
+        }
+    }
+
+    $built = Get-BuiltSuffixes $folder 'macos'
+    Assert ($built -ceq 'macos') "A macOS target built '$built', expected 'macos'"
+}
+
 Test-Case 'AGENTS.md stays short enough for agents to read it all' {
     $agents = Join-Path $repoRoot 'layers/every-repo/AGENTS.md'
 

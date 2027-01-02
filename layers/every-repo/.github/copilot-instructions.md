@@ -6,6 +6,7 @@ The rules of this repository are in [AGENTS.md](../AGENTS.md) and [.github/instr
 
 - A comment that says what the code does instead of why.
 - A change in behavior without a test.
+- When the repository has device tests (`instructions/device-tests.instructions.md`): a change that depends on what a platform does without a device test.
 - A pull request title that doesn't say what the diff changes. Suggest a better one.
 - A fixed issue without a `- Fixes #N` line, or a closing keyword before an issue that the pull request doesn't fix.
 - A change that can break users, when the description doesn't say what breaks and how to migrate.

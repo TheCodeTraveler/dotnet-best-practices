@@ -85,6 +85,7 @@ In a project with several target frameworks, name a C# file for the platform it 
 | `.android.cs` | Android |
 | `.ios.cs` | iOS |
 | `.maccatalyst.cs` | Mac Catalyst |
+| `.macos.cs` | Mac Catalyst, and a macOS target. An older name that some repos keep: use `.maccatalyst.cs` in a new repo |
 | `.macios.cs` | iOS and Mac Catalyst |
 | `.windows.cs` | Windows |
 
