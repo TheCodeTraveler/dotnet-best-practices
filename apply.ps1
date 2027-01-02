@@ -269,6 +269,10 @@ $asked = @(foreach ($moveEntry in $moveEntries) {
         if (!($takenFiles | Where-Object { Test-InFolder $_ $layerPath })) {
             Stop-WithMessage "No layer that this repo takes has '$layerPath'. Write the path as the layer has it, also after an earlier -Move."
         }
+        # 'git mv' would put the file into that folder. Here the right side is the whole new path.
+        if ($to -match '[\\/]\s*$' -and $takenFiles -contains $layerPath) {
+            Stop-WithMessage "$layerPath is a file. Write its whole new path, such as $repoPath/$(Split-Path $layerPath -Leaf)."
+        }
         # A link can lead out of the repo, and git writes no file through one.
         for ($folder = $repoPath; $folder; $folder = $folder.Substring(0, [Math]::Max(0, $folder.LastIndexOf('/')))) {
             if ((Get-Item -LiteralPath $folder -Force -ErrorAction Ignore).LinkType) { Stop-WithMessage "Can't move $layerPath to ${repoPath}: $folder is a link." }
@@ -307,14 +311,8 @@ if ($record.commit -and ($paths.Count -or (git log -1 --no-show-signature --form
             foreach ($past in $pastRecords.Values | Where-Object { $layer -in $_.Layers }) {
                 $former = Resolve-RepoPath $file $past.Paths
                 if ($places.Contains($former)) { continue }
-                if ($tracked.ContainsKey($former)) {
-                    if ($former -notin $ownFiles) { "$($tracked[$former]) -> $place" }
-                }
-                elseif ($former -in $ownFiles -and $tracked.ContainsKey($place)) {
-                    # A person moved their own file. It stays their own.
-                    [void] $ownFiles.Remove(($ownFiles | Where-Object { $_ -eq $former } | Select-Object -First 1))
-                    $ownFiles.Add($tracked[$place])
-                }
+                # With a file at the new place, the one at the old place is another file of this repo.
+                if ($tracked.ContainsKey($former) -and !$tracked.ContainsKey($place) -and $former -notin $ownFiles) { "$($tracked[$former]) -> $place" }
             }
         })
     if ($leftBehind) {
@@ -390,7 +388,15 @@ foreach ($file in @($moves.Keys)) {
     [void] $tracked.Remove($file)
     $tracked[$destination] = $destination
     $movedFiles.Add("$file -> $destination")
+    # Git leaves the emptied folders. This deletes only an empty one, and a folder that stays is no reason to stop.
+    for ($folder = $file; $folder.Contains('/'); ) {
+        $folder = $folder.Substring(0, $folder.LastIndexOf('/'))
+        try { [IO.Directory]::Delete((Join-Path $PWD.ProviderPath $folder)) }
+        catch { break }
+    }
 }
+# The files come from a hashtable, in another order on each run.
+$movedFiles.Sort([StringComparer]::Ordinal)
 
 $oldTree = New-LayerTree $record.commit $oldLayers $tracked $newPaths
 $newTree = New-LayerTree $new $presentLayers $tracked $newPaths
