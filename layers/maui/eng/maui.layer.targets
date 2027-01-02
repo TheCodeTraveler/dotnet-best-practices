@@ -7,6 +7,7 @@
   <!--
     In a project with several target frameworks, a file builds only for the platform in its name:
     .android.cs, .ios.cs (iOS only), .maccatalyst.cs (Mac Catalyst only), .macios.cs (both), .windows.cs and .net.cs (no platform).
+    .macos.cs is an older name for Mac Catalyst files that some repos keep. It also builds for a macOS target.
     .shared.cs has no filter. Folder names don't count: a folder such as Net or Windows often holds code for every platform.
   -->
   <PropertyGroup Condition="'$(TargetFrameworks)' != '' AND '$(TargetFramework)' != ''">
@@ -23,6 +24,10 @@
   <ItemGroup Condition="'$(TargetFrameworks)' != '' AND '$(TargetFramework)' != '' AND '$(_PlatformSuffixTarget)' != 'maccatalyst'">
     <Compile Remove="**\*.maccatalyst.cs" />
     <None Include="**\*.maccatalyst.cs" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFrameworks)' != '' AND '$(TargetFramework)' != '' AND '$(_PlatformSuffixTarget)' != 'maccatalyst' AND '$(_PlatformSuffixTarget)' != 'macos'">
+    <Compile Remove="**\*.macos.cs" />
+    <None Include="**\*.macos.cs" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFrameworks)' != '' AND '$(TargetFramework)' != '' AND '$(_PlatformSuffixTarget)' != 'ios' AND '$(_PlatformSuffixTarget)' != 'maccatalyst'">
     <Compile Remove="**\*.macios.cs" />
