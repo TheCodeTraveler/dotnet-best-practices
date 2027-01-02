@@ -21,7 +21,11 @@ runs:
                     exit 1
                 fi
                 bot="$RUNNER_TEMP/best-practices-bot"
-                git init --quiet "$bot"
-                git -C "$bot" fetch --quiet --depth 1 https://github.com/TheCodeTraveler/dotnet-best-practices "$commit"
-                git -C "$bot" checkout --quiet FETCH_HEAD -- bots/device-tests
+                git clone --quiet --no-checkout https://github.com/TheCodeTraveler/dotnet-best-practices "$bot"
+                # GitHub also serves commits of forks and pull requests by their id. Anyone can make one, and this code gets the token.
+                if [ -z "$(git -C "$bot" branch --remotes --contains "$commit" 2>/dev/null)" ]; then
+                    echo "::error::The commit $commit in $record isn't on a branch of TheCodeTraveler/dotnet-best-practices."
+                    exit 1
+                fi
+                git -C "$bot" checkout --quiet "$commit" -- bots/device-tests
                 echo "XCODE_AND_OS_BOT=$bot/bots/device-tests/run.py" >> "$GITHUB_ENV"

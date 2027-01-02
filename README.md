@@ -320,6 +320,7 @@ Otherwise the pull request waits for you, and the issue says why. If a rule asks
 ### Day to day
 
 * Close the pull request to reject its versions. Only newer ones come after that. To get the rejected ones back: `gh workflow run nightly-newest-xcode-and-os.yml -f reopen-rejected=true`.
+* If an update conflicts on a version that the bot moves, keep the newer one. That is usually yours.
 * Once a person commits to its branch, the bot leaves the pull request to you. Auto-merge stays on, so if your ruleset asks for no review, your commit merges too once the checks pass.
 * Closing the issue hides what it lists. A problem that turns the run red comes back while it lasts.
 * To see what the bot would do, run `gh workflow run nightly-newest-xcode-and-os.yml -f dry-run=true` and read the run summary. It changes nothing.
@@ -328,7 +329,7 @@ Otherwise the pull request waits for you, and the issue says why. If a rule asks
 
 ### What you trust, and what it costs
 
-* The bot's code isn't copied into your repo. Each run fetches it from this repo, at the commit in `.github/best-practices.json`, so it changes only when you merge an update. A fix in the bot arrives as an update that changes only the record. The bot runs with your token: a harmful commit here could reach your repo that way.
+* The bot's code isn't copied into your repo. Each run fetches it from this repo, at the commit in `.github/best-practices.json`, so it changes only when you merge an update. It takes only commits that are on a branch of this repo. A fix in the bot arrives as an update that changes only the record. The bot runs with your token: a harmful commit here could reach your repo that way.
 * A private repository needs a paid GitHub plan for environment secrets, rulesets and auto-merge. The bot's short macOS job every night costs minutes there.
 * If a ruleset has Copilot review each push, each push of the bot is a review, billed to the token's owner or your organization. The bot pushes when something is new, and again when `main` moved while its pull request is open.
 

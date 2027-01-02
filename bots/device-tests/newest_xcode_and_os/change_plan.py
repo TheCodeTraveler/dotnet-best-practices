@@ -163,7 +163,7 @@ def _why_the_jobs_are_off(job_ids: Iterable[str], pinned: PinnedVersions) -> str
     not_judged = [_why_ci_cannot_judge(job_id, pinned) for job_id in job_ids if job_id in pinned.not_judged_jobs]
     if not_judged:
         return '; '.join(not_judged)
-    return 'the workflow has no job %s' % ' or '.join(job_ids)
+    return 'the workflow has no job %s that runs' % ' or '.join(job_ids)
 
 
 def _find_families_that_are_off(pinned: PinnedVersions) -> Dict[str, str]:

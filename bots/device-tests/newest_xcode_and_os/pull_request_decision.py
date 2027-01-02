@@ -10,7 +10,7 @@ from .errors import GitHubApiError
 from .markers import CLOSED_BY_BOT_MARKER
 from .token_owner import TokenStatus
 
-CLOSED_BY_BOT_NOTE = "Closed by the bot: main has these changes already, or the bot can't make them any more. The newest run's summary says which."
+CLOSED_BY_BOT_NOTE = "Closed by the bot: the base branch has these changes already, or the bot can't make them any more. The newest run's summary says which."
 
 
 @dataclass
@@ -78,7 +78,8 @@ def decide_pull_request_update(plan: Any, token_status: TokenStatus, github: Any
     newest_commit = _newest_commit_of_base(github, base)
     if newest_commit != base_sha:
         decision.main_moved = True
-        decision.notes.append('main moved during this run (now `%s`); the bot tries again next night.' % newest_commit[:7])
+        decision.notes.append('%s moved during this run (now `%s`); the bot tries again next night.'
+                              % (base, newest_commit[:7]))
         return decision
 
     if action == 'close':

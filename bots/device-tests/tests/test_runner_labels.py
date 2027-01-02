@@ -15,10 +15,10 @@ from newest_xcode_and_os.markers import PIN_FILES
 from newest_xcode_and_os.pinned_versions import read_pinned_versions_from_texts
 from newest_xcode_and_os.runner_labels import (
     README_URL, ROLLOUT_STATE_URL, build_runner_label_move, describe_runner_label_move, drop_items_that_the_planned_moves_fix,
-    find_newest_move_target, macos_labels_to_inspect, make_runner_label_pin, parse_rollout_state, parse_runner_images_readme,
+    find_newest_move_target, macos_labels_to_inspect, make_runner_label_pin, parse_rollout_state,
     parse_runner_images_readme_and_duplicate_labels, parse_runner_label_pin, plan_runner_label_changes, read_runner_images)
 
-from .helpers import FakeDownloader, fixture
+from .helpers import FakeDownloader, fixture, parse_runner_images_readme
 
 TODAY_README = fixture('runners/README-0e63d4f9d.md').decode('utf-8')
 LATER_README = fixture('runners/README-c61a86321.md').decode('utf-8')

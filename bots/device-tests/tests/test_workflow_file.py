@@ -354,7 +354,16 @@ class WorkflowStaticChecks(unittest.TestCase):
     def test_environment_is_declared_only_on_the_open_or_update_job(self) -> None:
         with_environment = [name for name, job in read_jobs().items() if "environment" in job]
         self.assertEqual(["open-or-update-pull-request"], with_environment)
-        self.assertEqual(markers.TOKEN_ENVIRONMENT, read_jobs()["open-or-update-pull-request"]["environment"])
+        lines = read_workflow_lines()
+        start = lines.index("        environment:")
+        mapping = []
+        for line in lines[start + 1:]:
+            if indentation_of(line) <= 8:
+                break
+            if without_comment(line).strip():
+                mapping.append(line.strip())
+        # deployment: false keeps the secret and the branch limit, and records no deployment every night.
+        self.assertEqual(["name: %s" % markers.TOKEN_ENVIRONMENT, "deployment: false"], mapping)
         self.assertEqual(1, len([line for _, line in code_lines() if re.match(r"^\s*environment:", line)]))
 
     def test_workflow_never_merges_with_the_command_line_or_admin_rights(self) -> None:
@@ -638,6 +647,7 @@ class LoadBotAction(unittest.TestCase):
             GIT_ALLOW_PROTOCOL="file", GIT_CONFIG_COUNT="1",
             GIT_CONFIG_KEY_0="url.file://%s.insteadOf" % self.source, GIT_CONFIG_VALUE_0=BOT_REPOSITORY_URL)
         self.git("init", "--quiet")
+        # As on GitHub: a commit can be fetched by its id, whatever ref holds it.
         self.git("config", "uploadpack.allowReachableSHA1InWant", "true")
         self.recorded_commit = self.commit_bot("recorded")
         self.commit_bot("newer")
@@ -707,6 +717,22 @@ class LoadBotAction(unittest.TestCase):
     def test_a_record_that_is_not_json_stops_the_step(self) -> None:
         result = self.run_action("<<<<<<< ours")
         self.assertNotEqual(0, result.returncode)
+        self.assertEqual([], self.environment_lines())
+
+    def test_a_commit_that_only_a_pull_request_holds_stops_the_step(self) -> None:
+        # Arrange
+        self.git("checkout", "--quiet", "-b", "from-a-fork")
+        commit = self.commit_bot("a stranger's")
+        self.git("update-ref", "refs/pull/1/head", commit)
+        self.git("checkout", "--quiet", "-")
+        self.git("branch", "--quiet", "-D", "from-a-fork")
+
+        # Act
+        result = self.run_action(json.dumps({"commit": commit}))
+
+        # Assert
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("::error::The commit %s in .github/best-practices.json isn't on a branch" % commit, result.stdout)
         self.assertEqual([], self.environment_lines())
 
     def test_a_commit_that_the_repository_does_not_have_stops_the_step(self) -> None:

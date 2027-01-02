@@ -203,9 +203,11 @@ def collect_items(plan: Optional[Mapping[str, Any]], decision: Optional[Mapping[
     for job_id, result in (job_results or {}).items():
         outcome = result.get('result') if isinstance(result, Mapping) else result
         if outcome == 'failure':
-            items.failures.append(IssueItem(
-                key='failed-job:' + job_id, section=SECTION_FAILURES,
-                text='The job %s failed (%%(log)s). Nothing was changed.' % markdown_code(JOB_NAMES.get(job_id, job_id))))
+            text = 'The job %s failed (%%(log)s).' % markdown_code(JOB_NAMES.get(job_id, job_id))
+            # This one job writes: a step of it can fail after the branch was pushed.
+            if job_id != 'open-or-update-pull-request':
+                text += ' Nothing was changed.'
+            items.failures.append(IssueItem(key='failed-job:' + job_id, section=SECTION_FAILURES, text=text))
     for outcome_name, step_title in STEP_NAMES.items():
         if outcomes.get(outcome_name) == 'failure':
             text = 'The step %s of the bump job failed (%%(log)s).' % markdown_code(step_title)
@@ -386,12 +388,21 @@ def _comment_about_new_items(items: List[IssueItem], run_url: str) -> str:
     return '\n'.join(lines)
 
 
+def _write(github: Any, method: str, path: str, body: Mapping[str, Any]) -> Any:
+    """The client returns a refusal like any answer, and a run must not say that it wrote what GitHub refused."""
+    send = github.post if method == 'POST' else github.patch
+    status, _, data = send(path, body)
+    if not 200 <= status < 300:
+        raise GitHubApiError(method, path, status, str((data or {}).get('message', '')))
+    return data
+
+
 def _close_older_duplicates(github: Any, older_open_issues: List[Dict[str, Any]], issues_path: str) -> None:
     """A create that timed out and was retried can leave two open issues; closed by the bot, they dismiss nothing."""
     for older in older_open_issues:
         body = (older.get('body') or '').rstrip('\n') + '\n\n' + CLOSED_BY_BOT_MARKER + '\n'
-        github.patch('%s/%s' % (issues_path, older['number']), {'body': body, 'state': 'closed',
-                                                                'state_reason': 'not_planned'})
+        _write(github, 'PATCH', '%s/%s' % (issues_path, older['number']),
+               {'body': body, 'state': 'closed', 'state_reason': 'not_planned'})
 
 
 def sync_issue(github: Any, items: Items, run_url: str, now: datetime) -> Dict[str, Any]:
@@ -406,7 +417,7 @@ def sync_issue(github: Any, items: Items, run_url: str, now: datetime) -> Dict[s
     if not open_candidates:
         if current.everything():
             body = render_issue_body(current, run_url, now)
-            _, _, created = github.post(issues_path, {'title': ISSUE_TITLE, 'body': body})
+            created = _write(github, 'POST', issues_path, {'title': ISSUE_TITLE, 'body': body})
             result.update(action='created', number=(created or {}).get('number'))
         return result
 
@@ -423,17 +434,17 @@ def sync_issue(github: Any, items: Items, run_url: str, now: datetime) -> Dict[s
         # What the issue says about that pull request may still hold, so 'nothing needs a person' could be wrong.
         return result
     elif not current.everything():
-        github.patch(path, {'body': _resolved_body(run_url), 'state': 'closed', 'state_reason': 'completed'})
+        _write(github, 'PATCH', path, {'body': _resolved_body(run_url), 'state': 'closed', 'state_reason': 'completed'})
         result.update(action='resolved', closed=True)
         return result
     else:
         body = render_issue_body(current, run_url, now)
 
-    github.patch(path, {'body': body})
+    _write(github, 'PATCH', path, {'body': body})
     result['action'] = 'updated'
     old_keys = set(read_item_keys(old_body))
     new_items = [item for item in current.everything() if item.key not in old_keys]
     if new_items:
-        github.post(path + '/comments', {'body': _comment_about_new_items(new_items, run_url)})
+        _write(github, 'POST', path + '/comments', {'body': _comment_about_new_items(new_items, run_url)})
         result['commented'] = True
     return result

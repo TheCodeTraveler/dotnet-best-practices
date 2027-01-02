@@ -183,30 +183,30 @@ class GaRuleTests(unittest.TestCase):
 
 class RolloutReadyTests(unittest.TestCase):
     def test_the_deployed_build_is_ready_while_a_newer_build_is_deploying(self) -> None:
-        ready, reason = xcode_changes.rollout_ready(listing('xcode-27-20261104'), runner_images()['rollout_states'])
-        self.assertTrue(ready, reason)
+        status, reason = xcode_changes._rollout_readiness(listing('xcode-27-20261104'), runner_images()['rollout_states'])
+        self.assertEqual(status, 'ready', reason)
 
     def test_a_listing_on_the_build_that_is_still_deploying_is_not_ready(self) -> None:
-        ready, reason = xcode_changes.rollout_ready(listing('xcode-27-20261119'), runner_images()['rollout_states'])
-        self.assertFalse(ready)
+        status, reason = xcode_changes._rollout_readiness(listing('xcode-27-20261119'), runner_images()['rollout_states'])
+        self.assertEqual(status, 'not-ready')
         self.assertIn('20261119.0378', reason)
 
     def test_a_listing_on_an_older_build_is_not_ready(self) -> None:
         states = {'xcode-27-arm64': rollout_state('20261119.0378')}
-        self.assertFalse(xcode_changes.rollout_ready(listing('xcode-27-20261104'), states)[0])
+        self.assertEqual(xcode_changes._rollout_readiness(listing('xcode-27-20261104'), states)[0], 'not-ready')
 
     def test_the_listing_on_the_new_build_is_ready_once_it_is_deployed(self) -> None:
         states = {'xcode-27-arm64': rollout_state('20261119.0378')}
-        self.assertTrue(xcode_changes.rollout_ready(listing('xcode-27-20261119'), states)[0])
+        self.assertEqual(xcode_changes._rollout_readiness(listing('xcode-27-20261119'), states)[0], 'ready')
 
     def test_a_missing_state_is_not_ready(self) -> None:
-        ready, reason = xcode_changes.rollout_ready(listing('xcode-27-20261104'), {'xcode-27-arm64': None})
-        self.assertFalse(ready)
+        status, reason = xcode_changes._rollout_readiness(listing('xcode-27-20261104'), {'xcode-27-arm64': None})
+        self.assertEqual(status, 'unknown')
         self.assertIn('unknown', reason)
 
     def test_the_state_may_be_given_as_json(self) -> None:
         states = {'macos-26-arm64': {'deployed_build': '20261117.0516', 'message': 'Deployed', 'deploying_to': None}}
-        self.assertTrue(xcode_changes.rollout_ready(listing('macos-26'), states)[0])
+        self.assertEqual(xcode_changes._rollout_readiness(listing('macos-26'), states)[0], 'ready')
 
 
 RC_NIGHT_BUILD = '20261216.0451'

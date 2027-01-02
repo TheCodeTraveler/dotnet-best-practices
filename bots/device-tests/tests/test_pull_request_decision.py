@@ -22,9 +22,9 @@ def plan_with(action: str, open_pull_request: Any = None) -> Dict[str, Any]:
             'commit_message': 'The message\n\nGenerated-by: x'}
 
 
-def github_client(newest_commit: str = BASE_SHA) -> FakeGitHub:
+def github_client(newest_commit: str = BASE_SHA, base: str = 'main') -> FakeGitHub:
     client = FakeGitHub({
-        'GET /repos/%s/git/ref/heads/main' % REPO: {'object': {'sha': newest_commit}},
+        'GET /repos/%s/git/ref/heads/%s' % (REPO, base): {'object': {'sha': newest_commit}},
         'GET /repos/%s/pulls/7' % REPO: {'body': 'The old body'},
         'PATCH /repos/%s/pulls/7' % REPO: {},
     })
@@ -32,9 +32,9 @@ def github_client(newest_commit: str = BASE_SHA) -> FakeGitHub:
     return client
 
 
-def decide(plan: Dict[str, Any], token: TokenStatus = USABLE, newest_commit: str = BASE_SHA):
-    client = github_client(newest_commit)
-    return decide_pull_request_update(plan, token, client, 'main', BASE_SHA), client
+def decide(plan: Dict[str, Any], token: TokenStatus = USABLE, newest_commit: str = BASE_SHA, base: str = 'main'):
+    client = github_client(newest_commit, base)
+    return decide_pull_request_update(plan, token, client, base, BASE_SHA), client
 
 
 class OpenOrUpdateTests(unittest.TestCase):
@@ -61,10 +61,10 @@ class OpenOrUpdateTests(unittest.TestCase):
 
 class MainMovedTests(unittest.TestCase):
     def test_open_or_update_is_cancelled_with_a_note(self) -> None:
-        decision, client = decide(plan_with('open-or-update'), newest_commit='b' * 40)
+        decision, client = decide(plan_with('open-or-update'), newest_commit='b' * 40, base='trunk')
         self.assertTrue(decision.main_moved)
         self.assertFalse(decision.open_or_update)
-        self.assertIn('main moved during this run (now `bbbbbbb`)', decision.notes[0])
+        self.assertIn('trunk moved during this run (now `bbbbbbb`)', decision.notes[0])
         self.assertEqual(client.write_calls(), [])
 
     def test_close_is_cancelled_too(self) -> None:
@@ -86,6 +86,13 @@ class ClosePathTests(unittest.TestCase):
         self.assertTrue(writes[0].body['body'].startswith('The old body\n\n' + CLOSED_BY_BOT_MARKER))
         self.assertEqual(decision.closed_pull_request, 7)
         self.assertTrue(decision.open_or_update)
+
+    def test_the_note_on_a_closed_pull_request_does_not_guess_the_name_of_the_base_branch(self) -> None:
+        # Act
+        _, client = decide(plan_with('close', 7), base='trunk')
+
+        # Assert
+        self.assertIn('Closed by the bot: the base branch has these changes already', client.write_calls()[0].body['body'])
 
     def test_close_with_unusable_token_still_closes_but_does_not_push(self) -> None:
         decision, client = decide(plan_with('close', 7), UNUSABLE)

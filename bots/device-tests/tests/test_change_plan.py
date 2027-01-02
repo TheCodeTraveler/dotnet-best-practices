@@ -10,7 +10,7 @@ import unittest
 from typing import Any, Dict, List, Optional
 from unittest import mock
 
-from newest_xcode_and_os import bump_pull_request, change_plan, markers, pull_request_text, runner_labels
+from newest_xcode_and_os import bump_pull_request, change_plan, markers, pull_request_text
 from newest_xcode_and_os.android_levels import ANDROID_PIN
 from newest_xcode_and_os.change_plan import (
     CLOSE, LEAVE_ALONE, NOTHING, OPEN_OR_UPDATE, Plan, build_plan, compute_change_list_key, write_plan_files)
@@ -18,7 +18,7 @@ from newest_xcode_and_os.change_validator import validate_changes
 from newest_xcode_and_os.data_types import SafeChange
 from newest_xcode_and_os.line_editor import apply_changes_to_texts
 
-from .helpers import fixture
+from .helpers import fixture, parse_runner_images_readme
 from .test_android_levels import TODAY_RELEASED, android_json
 from .test_xcode_changes import (NOW, listing, listings, required_xcode, required_xcode_with_a_set_for_xcode_28,
                                  rollout_state, runner_images, with_ga_xcode, xcode_28_listing)
@@ -60,7 +60,7 @@ def android_with_37_3() -> Dict[str, Any]:
 
 
 def readme_rows_with_xcode_28() -> List[Dict[str, Any]]:
-    rows = [row.to_json() for row in runner_labels.parse_runner_images_readme(
+    rows = [row.to_json() for row in parse_runner_images_readme(
         fixture('runners/README-0e63d4f9d.md').decode('utf-8'))]
     rows.insert(0, {'name': 'Xcode 28', 'arch': 'arm64', 'labels': ['xcode-28'], 'badges': [],
                     'rollout_state_key': 'xcode-28-arm64'})
@@ -68,7 +68,7 @@ def readme_rows_with_xcode_28() -> List[Dict[str, Any]]:
 
 
 def todays_runner_images(with_xcode_28: bool = False, with_ubuntu_26_04: bool = True) -> Dict[str, Any]:
-    rows = [row.to_json() for row in runner_labels.parse_runner_images_readme(
+    rows = [row.to_json() for row in parse_runner_images_readme(
         fixture('runners/README-0e63d4f9d.md').decode('utf-8'))]
     states = runner_images(with_xcode_28=with_xcode_28)['rollout_states']
     if with_xcode_28:
@@ -923,7 +923,7 @@ class PartsThatAreOffTests(unittest.TestCase):
 
         # Assert
         self.assertEqual(plan.families['xcode']['state'], 'off')
-        self.assertIn('No Xcode or workload set updates: the workflow has no job device_tests_ios or device_tests_maccatalyst.',
+        self.assertIn('No Xcode or workload set updates: the workflow has no job device_tests_ios or device_tests_maccatalyst that runs.',
                       plan.notes)
         self.assertEqual((plan.source_problems, plan.things_to_check), ([], []))
 
@@ -937,7 +937,7 @@ class PartsThatAreOffTests(unittest.TestCase):
         plan = night.plan()
 
         # Assert
-        self.assertEqual(plan.families['android'], {'state': 'off', 'reason': 'the workflow has no job device_tests_android_runtime'})
+        self.assertEqual(plan.families['android'], {'state': 'off', 'reason': 'the workflow has no job device_tests_android_runtime that runs'})
         self.assertEqual(plan.source_problems, [])
 
     def test_without_a_windows_job_the_run_summary_says_that_no_windows_label_moves(self) -> None:
@@ -951,7 +951,7 @@ class PartsThatAreOffTests(unittest.TestCase):
         plan = night.plan()
 
         # Assert
-        self.assertIn('No Windows runner label updates: the workflow has no job device_tests_windows.', plan.notes)
+        self.assertIn('No Windows runner label updates: the workflow has no job device_tests_windows that runs.', plan.notes)
         self.assertEqual(plan.things_to_check, [])
 
     def test_a_windows_job_of_the_repos_own_still_moves_so_nothing_says_that_windows_is_off(self) -> None:

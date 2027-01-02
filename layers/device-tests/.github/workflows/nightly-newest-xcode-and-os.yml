@@ -175,7 +175,10 @@ jobs:
             (github.event_name == 'schedule' || github.ref_name == github.event.repository.default_branch) }}
         runs-on: ubuntu-latest
         # Holds XCODE_AND_OS_TOKEN; only the default branch may use it.
-        environment: xcode-and-os
+        environment:
+            name: xcode-and-os
+            # No deployment record every night: the job only needs the secret.
+            deployment: false
         permissions:
             # contents: write lets GitHub Actions turn on auto-merge and merge a pull request that is already approved and green.
             contents: write

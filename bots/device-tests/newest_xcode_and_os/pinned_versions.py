@@ -47,6 +47,8 @@ _WINDOWS_LABEL = re.compile(r'windows-(\d{4})', re.ASCII)
 _DEVICE_TESTS_NEEDS = re.compile(r'^        needs:[ \t]*\[([^\]]*)\][ \t]*(?:#.*)?$', re.ASCII)
 _NEEDS_OF_A_JOB = re.compile(r'^        needs:[ \t]*(.*?)[ \t]*(?:#.*)?$', re.ASCII)
 _IF_OF_A_JOB = re.compile(r'^        if:')
+# The layer's test app readme turns a platform off this way, so that updates of the workflow still merge.
+_IF_THAT_TURNS_A_JOB_OFF = re.compile(r'^        if:[ \t]*(?:false|\$\{\{[ \t]*false[ \t]*\}\})[ \t]*(?:#.*)?$', re.ASCII)
 _CONTINUE_ON_ERROR_OF_A_JOB = re.compile(r'^        continue-on-error:')
 JOB_ID = re.compile(r'[A-Za-z0-9_-]+', re.ASCII)
 MOVABLE_RUNS_ON_LINE = re.compile(r'^(?P<key>        runs-on:[ \t]*)(?P<label>[a-z0-9.-]+)(?P<rest>[ \t]*)$', re.ASCII)
@@ -70,7 +72,7 @@ class JobBlock(NamedTuple):
 
 class DeviceTestJobs(NamedTuple):
     judged: List[str]  # every job whose failure always fails device_tests
-    missing: List[str]  # jobs of the layer that the workflow doesn't have
+    missing: List[str]  # jobs of the layer that the workflow doesn't have, or has turned off
     not_judged: Dict[str, str]  # jobs of the layer that it has but whose failure device_tests can miss, with the reason
 
     def can_update(self, job_id: str) -> bool:
@@ -278,6 +280,11 @@ def _has_job(lines: List[str], job_id: str) -> bool:
     return True
 
 
+def _is_turned_off(lines: List[str], job_id: str) -> bool:
+    first, last = find_job_block(lines, job_id)
+    return any(_IF_THAT_TURNS_A_JOB_OFF.match(line) for line in lines[first - 1:last])
+
+
 def _read_needs_of_job(block: List[str]) -> Optional[List[str]]:
     """None when the needs are not one job id or a list on one line."""
     values = [match.group(1) for match in map(_NEEDS_OF_A_JOB.match, block) if match is not None]
@@ -312,7 +319,7 @@ def _find_why_device_tests_can_miss_a_failure(lines: List[str], needed: List[str
 
 
 def read_device_test_jobs(lines: List[str]) -> DeviceTestJobs:
-    present = [job_id for job_id in LAYER_JOBS if _has_job(lines, job_id)]
+    present = [job_id for job_id in LAYER_JOBS if _has_job(lines, job_id) and not _is_turned_off(lines, job_id)]
     needed = read_jobs_that_device_tests_needs(lines)
     reasons = _find_why_device_tests_can_miss_a_failure(lines, needed)
     reasons.update({job_id: "`device_tests` doesn't need it" for job_id in present if job_id not in needed})
@@ -324,7 +331,7 @@ def read_device_test_jobs(lines: List[str]) -> DeviceTestJobs:
 def _read_runner_labels(lines: List[str]) -> Tuple[Dict[str, List[str]], List[RunnerLabelOccurrence]]:
     families: Dict[str, List[str]] = {name: [] for name, _ in _RUNNER_FAMILIES}
     occurrences: List[RunnerLabelOccurrence] = []
-    judged_jobs = read_device_test_jobs(lines).judged
+    jobs = read_device_test_jobs(lines)
     job_id = ''
     is_in_jobs = False
     for number, line in enumerate(lines, start=1):
@@ -343,7 +350,9 @@ def _read_runner_labels(lines: List[str]) -> Tuple[Dict[str, List[str]], List[Ru
             job_id = ''
 
         match = _RUNS_ON_VALUE.match(line)
-        if match is None or '${{' in match.group(1):
+        # The label of a job that never runs needs no move, and no item in the issue.
+        is_turned_off = job_id in LAYER_JOBS and job_id in jobs.missing
+        if match is None or is_turned_off or '${{' in match.group(1):
             continue
         label = _TRAILING_COMMENT.sub('', match.group(1)).strip().strip('\'"')
         for name, pattern in _RUNNER_FAMILIES:
@@ -351,7 +360,7 @@ def _read_runner_labels(lines: List[str]) -> Tuple[Dict[str, List[str]], List[Ru
                 families[name].append(label)
         if parse_ubuntu_or_windows_label(label) is not None:
             movable_match = MOVABLE_RUNS_ON_LINE.fullmatch(line)
-            is_movable = job_id in judged_jobs and movable_match is not None and movable_match.group('label') == label
+            is_movable = job_id in jobs.judged and movable_match is not None and movable_match.group('label') == label
             occurrences.append(RunnerLabelOccurrence(DEVICE_TESTS_FILE, number, job_id, label, is_movable))
 
     movable_per_job: Dict[str, int] = {}

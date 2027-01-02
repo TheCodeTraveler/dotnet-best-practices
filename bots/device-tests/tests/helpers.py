@@ -8,6 +8,8 @@ import urllib.parse
 import zipfile
 from typing import Any, Dict, List, Mapping, Optional, Union
 
+from newest_xcode_and_os import runner_labels
+from newest_xcode_and_os.data_types import RunnerImageRow
 from newest_xcode_and_os.errors import DownloadError
 from newest_xcode_and_os.github_client import CaseInsensitiveHeaders
 
@@ -76,6 +78,10 @@ def system_images_index(*extra_entries: str) -> bytes:
 def platforms_index(*extra_entries: str) -> bytes:
     text = fixture('android/repository2-3-2026-12-18.xml').decode('utf-8')
     return text.replace('</sdk:sdk-repository>', ''.join(extra_entries) + '</sdk:sdk-repository>').encode('utf-8')
+
+
+def parse_runner_images_readme(markdown: str) -> List[RunnerImageRow]:
+    return runner_labels.parse_runner_images_readme_and_duplicate_labels(markdown)[0]
 
 
 class FakeDownloader:

@@ -59,10 +59,6 @@ def _table_cells(line: str) -> List[str]:
     return [cell.strip() for cell in text.split('|')]
 
 
-def parse_runner_images_readme(markdown: str) -> List[RunnerImageRow]:
-    return parse_runner_images_readme_and_duplicate_labels(markdown)[0]
-
-
 def parse_runner_images_readme_and_duplicate_labels(markdown: str) -> Tuple[List[RunnerImageRow], List[str]]:
     """A label listed in two rows keeps its first row: the README is edited by hand, and one slip must not stop the bot."""
     lines = markdown.splitlines()

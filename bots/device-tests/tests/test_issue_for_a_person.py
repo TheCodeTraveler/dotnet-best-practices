@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional
 
 from newest_xcode_and_os import issue_for_a_person as module
 from newest_xcode_and_os import token_owner
+from newest_xcode_and_os.errors import GitHubApiError
 from newest_xcode_and_os.markers import CLOSED_BY_BOT_MARKER, ISSUE_MARKER, ISSUE_TITLE, item_marker, read_item_keys
 from tests.helpers import FakeGitHub
 
@@ -94,6 +95,18 @@ class CollectItemsTests(unittest.TestCase):
         items = module.collect_items(plan, None, None, {'open_or_update': 'failure'}, None)
         self.assertEqual([i.key for i in items.changes_for_a_person], ['bump-not-pushed:abcdef012345'])
         self.assertEqual([i.key for i in items.failures], ['failed-step:open-or-update'])
+
+    def test_only_a_job_that_cannot_have_pushed_is_said_to_have_changed_nothing(self) -> None:
+        # Arrange
+        results = {'plan-changes': {'result': 'failure'}, 'open-or-update-pull-request': {'result': 'failure'}}
+
+        # Act
+        items = module.collect_items(None, None, None, None, results, None)
+
+        # Assert
+        texts = {item.key: item.text for item in items.failures}
+        self.assertIn('Nothing was changed.', texts['failed-job:plan-changes'])
+        self.assertNotIn('Nothing was changed', texts['failed-job:open-or-update-pull-request'])
 
     def test_only_failures_count_not_cancelled_or_skipped(self) -> None:
         results = {'plan-changes-extra': {'result': 'failure'}, 'read-latest-versions': {'result': 'cancelled'},
@@ -222,6 +235,33 @@ class SyncIssueTests(unittest.TestCase):
         self.assertIn('Check c.', comments[0].body['body'])
         self.assertNotIn('Check a.', comments[0].body['body'])
         self.assertTrue(result['commented'])
+
+    def refuse(self, write: str, status: int, candidates: List[Dict[str, Any]], items: module.Items) -> None:
+        # Arrange
+        github = fake(candidates)
+        github.responses[write] = (status, {}, {'message': 'Issues are disabled for this repo'})
+
+        # Act & Assert
+        with self.assertRaises(GitHubApiError) as raised:
+            module.sync_issue(github, items, RUN_URL, NOW)
+        self.assertEqual('%s %s' % (raised.exception.method, raised.exception.path), write)
+        self.assertEqual((raised.exception.status, raised.exception.message), (status, 'Issues are disabled for this repo'))
+
+    def test_a_refused_create_is_an_error_and_not_a_created_issue(self) -> None:
+        self.refuse('POST ' + ISSUES, 410, [], self.things('a'))
+
+    def test_a_refused_update_is_an_error(self) -> None:
+        self.refuse('PATCH %s/5' % ISSUES, 403, [issue_entry(5, body_with('a'))], self.things('a'))
+
+    def test_a_refused_close_is_an_error(self) -> None:
+        self.refuse('PATCH %s/5' % ISSUES, 403, [issue_entry(5, body_with('a'))], module.Items())
+
+    def test_a_refused_comment_is_an_error(self) -> None:
+        self.refuse('POST %s/5/comments' % ISSUES, 403, [issue_entry(5, body_with('a'))], self.things('a', 'b'))
+
+    def test_a_refused_close_of_a_duplicate_is_an_error(self) -> None:
+        self.refuse('PATCH %s/5' % ISSUES, 403, [issue_entry(5, body_with('a')), issue_entry(6, body_with('a'))],
+                    self.things('a'))
 
     def test_newest_open_issue_is_the_one_updated(self) -> None:
         github = fake([issue_entry(5, body_with('a')), issue_entry(6, body_with('a'))])

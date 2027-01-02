@@ -11,7 +11,7 @@ import unittest
 from typing import Any, Dict, List, Optional, Tuple
 from unittest import mock
 
-from newest_xcode_and_os import commands, markers, runner_labels
+from newest_xcode_and_os import commands, markers
 from newest_xcode_and_os.android_levels import PLATFORMS_URL, SYSTEM_IMAGES_URL
 from newest_xcode_and_os.change_plan import Plan
 from newest_xcode_and_os.commands import Services, format_step_output, main, write_step_outputs
@@ -21,7 +21,7 @@ from newest_xcode_and_os.required_xcode import DOTNET_RELEASES_INDEX
 from newest_xcode_and_os.runner_labels import README_URL, ROLLOUT_STATE_URL
 from newest_xcode_and_os.token_owner import TokenStatus
 
-from .helpers import FakeDownloader, FakeGitHub, fixture
+from .helpers import FakeDownloader, FakeGitHub, fixture, parse_runner_images_readme
 from .test_change_plan import (BASE, BASE_SHA, BOT_BRANCH, NO_PULL_REQUEST, RUN_URL, Night, android_with_37_3,
                                read_file, todays_runner_images)
 from .test_required_xcode import downloads_for_band_11
@@ -40,7 +40,7 @@ def todays_downloads() -> Dict[str, Any]:
         README_URL: fixture('runners/README-0e63d4f9d.md'),
     }
     mapping.update(downloads_for_band_11())
-    for row in runner_labels.parse_runner_images_readme(fixture('runners/README-0e63d4f9d.md').decode('utf-8')):
+    for row in parse_runner_images_readme(fixture('runners/README-0e63d4f9d.md').decode('utf-8')):
         if row.rollout_state_key:
             url = ROLLOUT_STATE_URL.format(key=row.rollout_state_key)
             mapping[url] = NotFoundError(url)

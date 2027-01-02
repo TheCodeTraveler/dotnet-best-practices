@@ -14,7 +14,7 @@ from newest_xcode_and_os.markdown_text import markdown_code
 from newest_xcode_and_os.pinned_versions import read_pinned_versions_from_texts
 from newest_xcode_and_os.version_numbers import feature_band, parse_android_level, parse_utc
 
-from .helpers import FakeDownloader, fixture
+from .helpers import FakeDownloader, fixture, parse_runner_images_readme
 from .test_change_plan import Night, android_with_37_3, todays_runner_images
 from .test_required_xcode import downloads_for_band_11, pinned_with
 from .test_runner_labels import pinned_versions as pinned_versions_with_labels
@@ -151,7 +151,7 @@ def parse_every_machine_text() -> Dict[str, Any]:
     """Everything the bot parses or formats from outside text, in one comparable value."""
     results: Dict[str, Any] = {}
     readme = fixture('runners/README-0e63d4f9d.md').decode('utf-8')
-    rows = runner_labels.parse_runner_images_readme(readme)
+    rows = parse_runner_images_readme(readme)
     results['readme'] = [row.to_json() for row in rows]
     results['labels-today'] = runner_labels.plan_runner_label_changes(pinned_versions_with_labels(), rows).to_json()
     for key in ('macos-26-arm64', 'xcode-27-arm64', 'ubuntu26'):

@@ -45,6 +45,8 @@ def _image_build(listing: Mapping[str, Any]) -> str:
 
 
 def _rollout_readiness(listing: Mapping[str, Any], rollout_states: Mapping[str, Any]) -> Tuple[str, str]:
+    """A listing on a build that is still deploying counts as ready when it is the deployed build: that build runs wherever
+    the new one hasn't replaced it, and a newer build of the same image keeps the GA Xcodes."""
     image_name = (listing.get('image') or {}).get('name') or ''
     state = _as_rollout_state((rollout_states or {}).get(image_name))
     if state is None:
@@ -54,13 +56,6 @@ def _rollout_readiness(listing: Mapping[str, Any], rollout_states: Mapping[str, 
         return 'ready', '%s is fully deployed on build %s' % (image_name, build)
     return 'not-ready', 'rollout of %s in progress: the listing is on build %s, the deployed build is %s' % (
         image_name, build, state.deployed_build)
-
-
-def rollout_ready(listing: Mapping[str, Any], rollout_states: Mapping[str, Any]) -> Tuple[bool, str]:
-    """A listing on a build that is still deploying counts as ready when it is the deployed build: that build runs wherever
-    the new one hasn't replaced it, and a newer build of the same image keeps the GA Xcodes."""
-    status, reason = _rollout_readiness(listing, rollout_states)
-    return status == 'ready', reason
 
 
 def _readme_rows(runner_images: Optional[Mapping[str, Any]]) -> Optional[List[RunnerImageRow]]:

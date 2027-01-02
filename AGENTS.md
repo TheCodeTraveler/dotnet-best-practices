@@ -38,6 +38,7 @@ These instructions are about changing this repo. The files under `layers/` are t
 * Change no line without need. A repo that changed the same line gets a conflict on its next update.
 * Pin GitHub Actions by full commit SHA, with the version in a comment.
 * Don't move a package or action version in a layer only because a newer one exists. Each repo's Dependabot does that. Move it when a new repo wouldn't build with the old one, or when the old one is vulnerable.
+* Leave the versions that the bot moves as they are (`shared.env`, and the `api-level` and `runs-on` values in `device-tests.yml`), unless the layer needs newer ones. A new value conflicts in each repo whose bot has moved on.
 * `AGENTS.md` of the `every-repo` layer stays under 200 lines and 20 KB. Details go in `.github/instructions/`.
 
 ## Adding a rule
