@@ -7,10 +7,11 @@ These instructions are about changing this repo. The files under `layers/` are t
 ## Layout
 
 * `layers/<layer>/<path>`: each file sits at the path it has in the repo that takes it.
+* `bots/<layer>/`: code that a workflow of that layer runs. It isn't copied: the workflow fetches it at the commit in the repo's record. `bots/device-tests/` is the bot for newer Xcode and OS versions, and its tests read the layer's own files.
 * `apply.ps1`: applies and updates layers.
 * `tests/apply.tests.ps1`: tests of the script and of the layers' layout.
 * `tests/sample.ps1`: applies every layer to an empty folder, then builds, tests and formats new projects in it.
-* `.github/workflows/ci.yml`: runs both on Windows, macOS and Linux, and checks the workflows with actionlint.
+* `.github/workflows/ci.yml`: runs both on Windows, macOS and Linux, tests the bot, and checks the workflows with actionlint.
 * `tests/device-tests.ps1`: applies the `device-tests` layer to an empty folder and runs its tests on one platform, with the library and test cases in `tests/device-tests/`. `.github/workflows/device-tests-layer.yml` runs it on all four.
 * `README.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `THIRD-PARTY-NOTICES.md` and `.github/`: this repo's own community files. They are not copied into other repos.
 
@@ -19,6 +20,7 @@ These instructions are about changing this repo. The files under `layers/` are t
 * `pwsh tests/apply.tests.ps1`
 * After a change to a config, MSBuild or package file, to `build.yml`, to a script in `eng/` or to the generator samples: `pwsh tests/sample.ps1`
 * After a change to the `device-tests` layer, to an MSBuild file of the `dotnet` or `maui` layer, or to `tests/device-tests*`: `pwsh tests/device-tests.ps1 -Platform <android|ios|maccatalyst|windows>`, on each platform that your computer can run
+* After a change to `bots/device-tests/`, or to a workflow, an action or `shared.env` of the `device-tests` layer: `python3 -I -m unittest discover -s bots/device-tests -t bots/device-tests`
 * After a change to a workflow, also in a layer: `actionlint .github/workflows/*.yml layers/*/.github/workflows/*.yml`
 * A change to `apply.ps1` comes with a test that fails without it.
 
@@ -63,5 +65,5 @@ A rule that is already there needs no "Checked by" line until you change it.
 
 ## Code
 
-* PowerShell 7. No modules or packages beyond git, PowerShell and the .NET SDK.
+* PowerShell 7. No modules or packages beyond git, PowerShell and the .NET SDK. The exception is `bots/`: Python 3 without packages.
 * Comments say why, never what.
