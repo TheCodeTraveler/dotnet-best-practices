@@ -218,7 +218,7 @@ class PlanRunnerLabelMovesTests(unittest.TestCase):
                 self.assertEqual({change.new for change in plan.safe_changes}, {'ubuntu-26.04'})
                 self.assertEqual(plan.notes, [
                     "The runner images README lists `ubuntu-28.04` (`%s`), so the bot doesn't move the ubuntu jobs to it: "
-                    'it moves only to GA labels.' % badge])
+                    'it moves only to images that aren\'t marked preview or deprecated.' % badge])
 
     def test_the_2025_format_with_a_word_in_backticks_is_not_ga(self):
         rows = self.rows + [row('Ubuntu 28.04 `beta`', ['ubuntu-28.04'])]
@@ -331,7 +331,7 @@ class RunnerLabelItemTests(unittest.TestCase):
     def test_a_deprecated_label_with_no_newer_ga_label_says_so(self):
         rows = [image_row for image_row in self.deprecated_ubuntu_24_rows() if 'ubuntu-26.04' not in image_row.labels]
         text = self.texts_of(plan_runner_label_changes(pinned_versions(), rows))['runner-label-deprecated:ubuntu-24.04']
-        self.assertTrue(text.endswith(' The README lists no newer GA ubuntu label that the bot can move to yet; the bot moves the jobs once it does.'), text)
+        self.assertTrue(text.endswith(' The README lists no newer ubuntu label that the bot can move to yet; the bot moves the jobs once it does.'), text)
 
     def test_a_deprecated_label_that_an_unmovable_job_also_uses_names_it(self):
         texts = repo_texts()

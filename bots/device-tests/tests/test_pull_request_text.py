@@ -166,10 +166,10 @@ class BodyTests(unittest.TestCase):
         body = render_pull_request_body(plan_with([android_change()], notes=['A note.']))
         lines = body.split('\n')
         self.assertEqual(lines[0], markers.PULL_REQUEST_MARKER)
-        for heading in ('### Description of Change ###', '### Linked Issues ###', '### Additional information ###'):
+        for heading in ('### Description of change', '### Linked issues', '### Additional information'):
             self.assertEqual(lines.count(heading), 1, heading)
-        self.assertLess(body.index('### Description of Change ###'), body.index('### Linked Issues ###'))
-        self.assertLess(body.index('### Linked Issues ###'), body.index('### Additional information ###'))
+        self.assertLess(body.index('### Description of change'), body.index('### Linked issues'))
+        self.assertLess(body.index('### Linked issues'), body.index('### Additional information'))
         self.assertIn('None: an automated bump.', body)
         self.assertIn('- A note.', body)
         self.assertIn('[run](%s)' % RUN_URL, body)
@@ -201,7 +201,7 @@ class BodyTests(unittest.TestCase):
 
         # Assert
         self.assertIn('| `11.0.101.1 with Xcode 27.2` | `11.0.101.2 with Xcode 27.3` |', row)
-        self.assertIn('workload set `11.0.101.2`; Xcode 27.3 GA on `xcode-27` `20261204.0400`', row)
+        self.assertIn('workload set `11.0.101.2`; Xcode 27.3 on `xcode-27` `20261204.0400`', row)
 
     def test_a_body_over_the_limit_is_cut_with_a_note_and_keeps_its_markers(self) -> None:
         notes = ['A long note %d: %s' % (index, 'x' * 500) for index in range(200)]
@@ -217,7 +217,7 @@ class BodyTests(unittest.TestCase):
     def test_a_run_url_without_the_actions_path_gives_a_plain_workflow_name(self) -> None:
         plan = plan_with([android_change()])
         plan.run_url = 'not a url'
-        self.assertIn('nightly ' + markers.WORKFLOW_FILE + ' found', render_pull_request_body(plan))
+        self.assertIn('workflow ' + markers.WORKFLOW_FILE + ' found', render_pull_request_body(plan))
 
     def test_the_body_mentions_that_the_merge_starts_no_workflow_run_on_main(self) -> None:
         body = render_pull_request_body(plan_with([android_change()]))
@@ -252,7 +252,7 @@ class RunSummaryTests(unittest.TestCase):
     def test_the_summary_lists_each_group_with_its_keys(self) -> None:
         plan = plan_with([android_change()], notes=['A note.'], pull_request_action='open-or-update',
                          open_pull_request=5,
-                         families={'android': {'state': 'planned', 'reason': ''},
+                         families={'android': {'state': 'checked', 'reason': ''},
                                    'xcode': {'state': 'deferred', 'reason': 'rollout in progress'}},
                          things_to_check=[ThingToCheck('runner-label-deprecated:macos-15', 'A deprecated label.')],
                          source_problems=[SourceProblem('source:branch-rules', 'branch-rules', 'no access `x`', '')])

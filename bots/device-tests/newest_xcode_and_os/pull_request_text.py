@@ -107,7 +107,7 @@ def _source_cell(change: Any) -> str:
     if workload_set_and_image is not None:
         set_version, label, image_version = workload_set_and_image.groups()
         xcode = parse_workload_set_with_xcode(change.new)[1]
-        return 'workload set %s; Xcode %s GA on %s %s' % (
+        return 'workload set %s; Xcode %s on %s %s' % (
             markdown_code(set_version, in_table=True), xcode, markdown_code(label, in_table=True),
             markdown_code(image_version, in_table=True))
     if source.startswith('workload-sets+macos-runner-image:'):
@@ -116,7 +116,7 @@ def _source_cell(change: Any) -> str:
 
 
 def _change_table(plan: Any) -> List[str]:
-    rows = ['| Pin | File | Was | Now | Source |', '|---|---|---|---|---|']
+    rows = ['| What | File | Was | Now | Source |', '|---|---|---|---|---|']
     for change in plan.safe_changes:
         rows.append('| %s | %s | %s | %s | %s |' % (
             markdown_code(describe_pin(change), in_table=True), markdown_code(markers.read_file_name(change.file), in_table=True),
@@ -140,9 +140,9 @@ def render_pull_request_body(plan: Any) -> str:
         '> Don\'t push to this branch or click "Update branch": the bot rebuilds it on the newest `%s` every night, '
         'and stops updating it when it finds a commit it didn\'t make.' % plan.base,
         '',
-        '### Description of Change ###',
+        '### Description of change',
         '',
-        'The nightly %s found newer OS versions or workload sets (%s). CI on this PR shows whether they work. After checking that '
+        'The workflow %s found newer OS versions or workload sets (%s). CI on this PR shows whether they work. After checking that '
         'it holds exactly these changes, the bot turns on auto-merge, and GitHub Actions approves it if the ruleset asks for a '
         'review. It then merges when the required checks pass. If something is missing for that, the bot\'s issue says what.'
         % (_workflow_link(plan), run_link),
@@ -151,19 +151,19 @@ def render_pull_request_body(plan: Any) -> str:
     lines.extend(_change_table(plan) if plan.safe_changes else ['No changes tonight.'])
     lines.extend([
         '',
-        '### Linked Issues ###',
+        '### Linked issues',
         '',
         'None: an automated bump.',
         '',
-        '### Additional information ###',
+        '### Additional information',
         '',
     ])
     lines.extend('- %s' % note for note in plan.notes)
     lines.extend([
-        "- Pushed with a maintainer's token, so GitHub shows that maintainer as the author; no person wrote it.",
+        '- Pushed with the token in `%s`, so GitHub shows its owner as the author; no person wrote it.'
+        % markers.TOKEN_SECRET_NAME,
         "- Like a Dependabot pull request, this merge starts no workflow run on `%s` (GitHub starts none for a merge that "
         "GitHub Actions turned on). The next push to `%s` does." % (plan.base, plan.base),
-        '- When nothing changed since the last run, the bot keeps the existing commit and checks it the same way.',
         '',
     ])
     return _cut_to_fit('\n'.join(lines))
@@ -185,7 +185,7 @@ def render_run_summary(plan: Any, changes_patch: Optional[str] = None, pull_requ
                  plan.pull_request_action,
                  ' (open pull request #%d)' % plan.open_pull_request if plan.open_pull_request else '',
                  plan.base, plan.base_sha[:7]),
-             '', '### Families', '', '| Family | State | Reason |', '|---|---|---|']
+             '', '### Parts', '', '| Part | State | Reason |', '|---|---|---|']
     for name, state in plan.families.items():
         reason = state.get('reason', '')
         lines.append('| %s | %s | %s |' % (name, state.get('state', ''), markdown_code(reason, in_table=True) if reason else ''))

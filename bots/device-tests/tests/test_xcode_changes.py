@@ -261,8 +261,8 @@ class TheNightOfTheReleaseCandidateTests(unittest.TestCase):
         # Assert
         self.assertEqual(result.notes, [
             "CI stays on workload set `11.0.101.1` with Xcode 27.2. The newer set `11.0.101.2` needs Xcode 27.3, which "
-            "`xcode-27` doesn't have as a GA release. Seen only as a beta or release candidate: "
-            "`Xcode_27.3_Release_Candidate.app` on `xcode-27`. The bot moves to it when a GA Xcode 27.3 is on the image."])
+            "`xcode-27` doesn't have as a release. Seen only as a beta or release candidate: "
+            "`Xcode_27.3_Release_Candidate.app` on `xcode-27`. The bot moves to it when the release of Xcode 27.3 is on the image."])
 
     def test_the_pin_moves_to_the_new_set_with_its_xcode_once_a_ga_folder_is_on_the_image(self) -> None:
         # Arrange
@@ -446,7 +446,7 @@ class SetChangeTests(unittest.TestCase):
         # Assert
         self.assertEqual((result.safe_changes, result.things_to_check, result.deferred, result.source_problems), ([], [], [], []))
         self.assertEqual(result.notes, [
-            'The pinned workload set `12.0.100-preview.1.25555.1` is not a GA workload set version, so the bot leaves it to a person.'])
+            'The pinned workload set `12.0.100-preview.1.25555.1` is not a released workload set version, so the bot leaves it to a person.'])
 
     def test_without_an_apple_job_to_update_nothing_is_planned_or_reported(self) -> None:
         # Arrange
@@ -511,8 +511,8 @@ class MissingXcodeTests(unittest.TestCase):
         self.assertEqual([thing.key for thing in result.things_to_check], ['xcode-missing-on-image:xcode-27:27.2'])
         self.assertEqual(
             "CI can't build for iOS on `xcode-27`: Xcode 27.2, which `shared.env` pins, isn't on the image, and no workload "
-            'set from `11.0.101.1` up needs an Xcode the image has as a GA release (`macos-15` has GA 16.0, 16.1, 16.2, 16.3, 16.4, '
-            '26.0, 26.1, 26.2, 26.3; `macos-26` has GA 26.0, 26.1, 26.2, 26.3, 26.4, 26.5, 26.6; `xcode-27` has GA 27.0, 27.1). '
+            'set from `11.0.101.1` up needs an Xcode the image has as a release (`macos-15` has 16.0, 16.1, 16.2, 16.3, 16.4, '
+            '26.0, 26.1, 26.2, 26.3; `macos-26` has 26.0, 26.1, 26.2, 26.3, 26.4, 26.5, 26.6; `xcode-27` has 27.0, 27.1). '
             'Seen only as a beta or release candidate: `Xcode_27.3_Release_Candidate.app` on `xcode-27`. The bot moves the pin '
             'as soon as a set fits. Until then the Apple jobs fail at Set Xcode Version.', result.things_to_check[0].text)
 
@@ -583,7 +583,7 @@ class LabelMoveTests(unittest.TestCase):
                 # Assert
                 self.assertEqual((result.safe_changes, result.things_to_check, result.deferred), ([], [], []))
                 self.assertIn("The runner images README lists `xcode-28` (%s), so the bot doesn't move the Apple jobs to it: it "
-                              'moves only to GA labels.' % words, result.notes)
+                              'moves only to images that aren\'t marked preview or deprecated.' % words, result.notes)
 
     def test_a_preview_badge_on_the_current_image_does_not_hold_back_its_pair(self) -> None:
         # Arrange
@@ -680,7 +680,7 @@ class LabelMoveTests(unittest.TestCase):
         # Assert
         self.assertEqual((result.safe_changes, result.things_to_check), ([], []))
         self.assertTrue(any('`11.0.102` needs Xcode 28.0' in note for note in result.notes), result.notes)
-        self.assertTrue(any('The bot moves the Apple jobs to `xcode-28` once that image is GA and has it.' in note
+        self.assertTrue(any('The bot moves the Apple jobs to `xcode-28` once that image has it and isn\'t marked as a preview.' in note
                             for note in result.notes), result.notes)
 
     def test_a_new_label_that_has_the_xcode_only_as_a_release_candidate_gets_no_move_and_no_item(self) -> None:

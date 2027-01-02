@@ -53,7 +53,8 @@ def latest_sdk_of_channel(releases_index: bytes, channel: str) -> str:
                 raise WorkloadSetError('the .NET releases index has no latest-sdk for channel %s' % channel)
             if '-' in latest_sdk:
                 raise WorkloadSetError(
-                    'latest-sdk %s of channel %s is a preview, but the workflows install GA SDKs only' % (latest_sdk, channel))
+                    'latest-sdk %s of channel %s is a preview, but the workflows install released SDKs only'
+                    % (latest_sdk, channel))
             return latest_sdk
     raise WorkloadSetError('the .NET releases index has no channel %s' % channel)
 
@@ -89,7 +90,7 @@ def list_listed_ga_versions(index_json: bytes, registration_pages: List[Dict[str
         except ValueError:
             continue
     if not candidates:
-        raise WorkloadSetError('no listed GA version found in the package version index')
+        raise WorkloadSetError('no listed release found in the package version index')
     candidates.sort(reverse=True)
     return [(version, published) for _, version, published in candidates]
 

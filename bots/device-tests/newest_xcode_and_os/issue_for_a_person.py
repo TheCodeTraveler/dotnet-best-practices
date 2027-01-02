@@ -263,7 +263,7 @@ def _render(items: Items, run_url: str, now: datetime, notice_for_keys: Set[str]
     run_id = _run_id_of(run_url)
     parts = [
         ISSUE_MARKER,
-        'The nightly [%s](%s) found things a person needs to act on. Updated by [run %s](%s) on %s UTC.' % (
+        'The workflow [%s](%s) found things a person needs to act on. Updated by [run %s](%s) on %s UTC.' % (
             WORKFLOW_FILE, _workflow_url_of(run_url), run_id, run_url, _timestamp(now)),
         '',
         'Closing this issue dismisses the items listed here: the bot won\'t list them again, and opens a new issue '

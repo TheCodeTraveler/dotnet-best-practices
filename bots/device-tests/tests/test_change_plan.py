@@ -155,7 +155,7 @@ class TodayTests(unittest.TestCase):
         self.assertEqual(plan.source_problems, [])
         self.assertTrue(plan.change_list_key)
         self.assertEqual({name: state['state'] for name, state in plan.families.items()},
-                         {'android': 'planned', 'xcode': 'planned', 'runner-labels': 'planned'})
+                         {'android': 'checked', 'xcode': 'checked', 'runner-labels': 'checked'})
         self.assertEqual(plan.title, '%s: ubuntu-26.04 runners' % pull_request_text.OPERATING_SYSTEMS_TITLE_START)
         for job in UBUNTU_JOBS:
             self.assertIn('- Runner of job %s (device-tests.yml): ubuntu-24.04 -> ubuntu-26.04' % job, plan.commit_message)
@@ -163,7 +163,7 @@ class TodayTests(unittest.TestCase):
     def test_a_night_without_ubuntu_26_04_changes_nothing(self) -> None:
         plan = Night(self).plan()
         self.assertEqual(plan.pull_request_action, NOTHING)
-        self.assertEqual(plan.families['runner-labels']['state'], 'planned')
+        self.assertEqual(plan.families['runner-labels']['state'], 'checked')
         self.assertEqual(plan.safe_changes, [])
         self.assertEqual(plan.things_to_check, [])
         self.assertEqual(plan.change_list_key, '')
@@ -360,7 +360,7 @@ class PlanningTests(unittest.TestCase):
         plan = night.plan()
 
         # Assert
-        self.assertEqual(plan.families['xcode']['state'], 'planned')
+        self.assertEqual(plan.families['xcode']['state'], 'checked')
         self.assertEqual(pairs(plan), [(SET_PIN, '11.0.101 with Xcode 27.2', '11.0.101.1 with Xcode 27.2')])
 
     def test_the_body_of_a_real_xcode_bump_names_the_set_the_xcode_version_and_the_image_build(self) -> None:
@@ -369,8 +369,8 @@ class PlanningTests(unittest.TestCase):
         plan = night.plan()
         self.assertIn((SET_PIN, PAIR_BEFORE, PAIR_AFTER), pairs(plan))
         body = pull_request_text.render_pull_request_body(plan)
-        row = [line for line in body.split('\n') if 'Xcode 27.3 GA on' in line][0]
-        self.assertRegex(row, r'workload set `[0-9.]+`; Xcode 27\.3 GA on `xcode-27` `[0-9.]+`')
+        row = [line for line in body.split('\n') if 'Xcode 27.3 on' in line][0]
+        self.assertRegex(row, r'workload set `[0-9.]+`; Xcode 27\.3 on `xcode-27` `[0-9.]+`')
 
     def test_unreadable_pinned_versions_leave_the_pull_request_alone_and_run_no_planner(self) -> None:
         night = Night(self, android=android_with_37_3())
@@ -677,7 +677,7 @@ class AppleLabelMovePlanTests(unittest.TestCase):
         # Assert
         self.assertEqual((plan.safe_changes, plan.pull_request_action), ([], NOTHING))
         self.assertIn("The runner images README lists `xcode-28` (`preview`), so the bot doesn't move the Apple jobs to it: it "
-                      'moves only to GA labels.', plan.notes)
+                      'moves only to images that aren\'t marked preview or deprecated.', plan.notes)
 
     def test_while_the_new_image_rolls_out_the_open_pull_request_stays_as_it_is(self) -> None:
         # Arrange
@@ -999,7 +999,7 @@ class WritePlanFilesTests(unittest.TestCase):
         plan = night.plan()
         write_plan_files(plan, night.repo, night.out)
         summary = read_file(os.path.join(night.out, 'summary.md'))
-        for text in ('Pull request action: `open-or-update`', '| android | planned |',
+        for text in ('Pull request action: `open-or-update`', '| android | checked |',
                      '| `Runner of job device_tests_android_build` | `device-tests.yml` | `ubuntu-24.04` | `ubuntu-26.04` |',
                      '<details><summary>changes.patch</summary>', '<details><summary>Pull request body</summary>'):
             self.assertIn(text, summary)

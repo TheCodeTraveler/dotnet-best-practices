@@ -40,9 +40,10 @@ DUPLICATE_UBUNTU_OR_WINDOWS_LABEL_NOTE = ("The runner images README lists %s twi
 DUPLICATE_OTHER_LABEL_NOTE = 'The runner images README lists %s twice; the bot used the first row.'
 UNMOVED_PLACES_NOTE = ("The bot doesn't move %s to %s: it moves only the runs-on line of a job whose failure always "
                        'fails the required ' + REQUIRED_CHECK_NAME + ' check.')
-NOT_GA_YET_NOTE = "The runner images README lists %s (%s), so the bot doesn't move the %s jobs to it: it moves only to GA labels."
+NOT_GA_YET_NOTE = ("The runner images README lists %s (%s), so the bot doesn't move the %s jobs to it: it moves only to images "
+                   "that aren't marked preview or deprecated.")
 ARM_IMAGE_NOTE = "The runner images README lists %s on an %s image, so the bot doesn't move the x64 %s jobs to it."
-NO_TARGET_REASON = ' The README lists no newer GA %s label that the bot can move to yet; the bot moves the jobs once it does.'
+NO_TARGET_REASON = ' The README lists no newer %s label that the bot can move to yet; the bot moves the jobs once it does.'
 UNMOVABLE_REASON = (' The bot moves only the runs-on line of a job whose failure always fails the required ' + REQUIRED_CHECK_NAME
                     + ' check; move %s yourself.')
 NOT_IN_TONIGHTS_PULL_REQUEST_REASON = (" The bot isn't moving the jobs to %s tonight: a person closed the bump pull request that held the move "

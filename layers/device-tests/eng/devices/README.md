@@ -98,7 +98,7 @@ The bot reads both files by name and shape, so keep these when you edit them:
 * In `device_tests`, a `needs: [ ... ]` list on one line that names each platform job you keep.
 * The indentation, a `runs-on` label without quotes or a comment, and each `api-level` in single quotes.
 
-The bot moves only what CI can judge, so it leaves a platform alone when its job has an `if` or `continue-on-error`, or needs a job that `device_tests` doesn't need. It moves only the highest `api-level`: keep one entry on that level, and write every level as a number. A job of your own isn't moved; if it uses `shared.env` or an `xcode-NN` label, name it in `needs` too.
+The bot moves a platform's versions only when CI can judge them: not when its job has an `if` or `continue-on-error`, or needs a job that `device_tests` doesn't need. The workload set moves with the Apple jobs, and the Android and Windows jobs build with it too, so let CI judge those as well. The bot moves only the highest `api-level`: keep one entry on that level, and write every level as a number. A job of your own isn't moved; if it uses `shared.env` or an `xcode-NN` label, name it in `needs` too.
 
 ## Where this comes from
 

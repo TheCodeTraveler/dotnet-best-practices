@@ -97,7 +97,7 @@ def _ga_versions_on_each_image(listings: Mapping[str, Any]) -> str:
         if listing.get('status') != 'ok':
             continue
         versions = sorted(ga_xcode_versions(listing), key=numeric_key)
-        parts.append('%s has GA %s' % (markdown_code(label), ', '.join(versions) if versions else 'none'))
+        parts.append('%s has %s' % (markdown_code(label), ', '.join(versions) if versions else 'none'))
     return '; '.join(parts)
 
 
@@ -178,8 +178,9 @@ def _describe_the_skipped_set(skipped: SkippedSet, pinned_xcode: str, listings: 
         if major(xcode) > _read_label_number(apple_label):
             target = markdown_code('xcode-%d' % major(xcode))
             return ("The newer set %s needs Xcode %s, which %s doesn't have. The bot moves the Apple jobs to %s once that image "
-                    'is GA and has it.' % (name, xcode, markdown_code(apple_label), target))
-        return ("The newer set %s needs Xcode %s, which %s doesn't have as a GA release.%s The bot moves to it when a GA Xcode %s is on the image."
+                    "has it and isn't marked as a preview." % (name, xcode, markdown_code(apple_label), target))
+        return ("The newer set %s needs Xcode %s, which %s doesn't have as a release.%s The bot moves to it when the release of "
+                'Xcode %s is on the image.'
                 % (name, xcode, markdown_code(apple_label), _prerelease_suffix(listings, xcode), xcode))
     if skipped.reason == SKIP_IOS_AND_MACCATALYST_DIFFER:
         return ('The newer set %s needs Xcode %s for iOS but %s for Mac Catalyst, and one value drives both, so the bot skips it.'
@@ -206,7 +207,7 @@ def _describe_the_choice(choice: SetChoice, pinned: PinnedVersions, listings: Ma
 
 def _describe_a_pin_left_alone(choice: SetChoice, pinned_set: str) -> str:
     reasons = {
-        LEFT_ALONE_PIN_IS_NOT_A_GA_SET: 'is not a GA workload set version, so the bot leaves it to a person',
+        LEFT_ALONE_PIN_IS_NOT_A_GA_SET: 'is not a released workload set version, so the bot leaves it to a person',
         LEFT_ALONE_PIN_IS_NOT_IN_THE_SETS: 'is not among the workload sets the bot read, so the bot leaves it alone',
         LEFT_ALONE_PIN_IS_UNREADABLE: 'could not be read, so the bot leaves it alone',
     }
@@ -233,7 +234,7 @@ def _report_that_no_set_is_usable(choice: SetChoice, pinned_set: str, pinned_xco
     return ThingToCheck(
         key='%s%s:%s' % (MISSING_XCODE_KEY_PREFIX, apple_label, pinned_xcode),
         text="CI can't build for iOS on %s: Xcode %s, which `shared.env` pins, isn't on the image, and no workload set from "
-             '%s up needs an Xcode the image has as a GA release (%s).%s %s Until then the Apple jobs fail at Set Xcode Version.' % (
+             '%s up needs an Xcode the image has as a release (%s).%s %s Until then the Apple jobs fail at Set Xcode Version.' % (
                  markdown_code(apple_label), pinned_xcode, markdown_code(pinned_set), _ga_versions_on_each_image(listings),
                  ''.join(_prerelease_suffix(listings, needed) for needed in needed_xcodes),
                  _describe_the_way_out(pinned_xcode, apple_label, listings, label_move)))

@@ -152,7 +152,7 @@ def _read_family_state(family_plan: FamilyPlan) -> Dict[str, str]:
         return {'state': 'problem', 'reason': _describe_problems(family_plan.source_problems)}
     if family_plan.deferred:
         return {'state': 'deferred', 'reason': '; '.join(family_plan.deferred)}
-    return {'state': 'planned', 'reason': ''}
+    return {'state': 'checked', 'reason': ''}
 
 
 def _why_ci_cannot_judge(job_id: str, pinned: PinnedVersions) -> str:
