@@ -142,8 +142,9 @@ def render_pull_request_body(plan: Any) -> str:
         '',
         '### Description of Change ###',
         '',
-        'The nightly %s found newer OS versions or workload sets (%s). CI on this PR shows whether they work. GitHub Actions approves it '
-        'after checking that it holds exactly these changes, and it merges itself when the required checks pass.'
+        'The nightly %s found newer OS versions or workload sets (%s). CI on this PR shows whether they work. After checking that '
+        'it holds exactly these changes, the bot turns on auto-merge, and GitHub Actions approves it if the ruleset asks for a '
+        'review. It then merges when the required checks pass. If something is missing for that, the bot\'s issue says what.'
         % (_workflow_link(plan), run_link),
         '',
     ]

@@ -13,12 +13,15 @@ ISSUE_MARKER = '<!-- nightly-newest-xcode-and-os:issue -->'
 CLOSED_BY_BOT_MARKER = '<!-- nightly-newest-xcode-and-os:closed-by-bot -->'
 TOKEN_SECRET_NAME = 'XCODE_AND_OS_TOKEN'
 TOKEN_ENVIRONMENT = 'xcode-and-os'
+TOKEN_RIGHTS = 'read and write access to **Contents**, **Pull requests** and **Workflows** for this repository only'
+NEW_TOKEN_URL = ('https://github.com/settings/personal-access-tokens/new?name=%s&expires_in=366'
+                 '&contents=write&pull_requests=write&workflows=write' % TOKEN_SECRET_NAME)
 ISSUE_TITLE = 'Nightly newest Xcode and OS: a person needs to act'
 PIN_FILES = (
     '.github/workflows/shared.env',
     '.github/workflows/device-tests.yml',
 )
-# The issue job finds the log of the job with this name; test_workflow_file checks the workflow uses the same text.
+# The issue names a failed job by this text; test_workflow_file checks the workflow uses the same one.
 PULL_REQUEST_JOB_NAME = 'Open or update the bump pull request, then turn on auto-merge and approve it'
 
 _ITEM_KEY = re.compile(r'[a-z0-9][a-z0-9._:+_-]*', re.ASCII)

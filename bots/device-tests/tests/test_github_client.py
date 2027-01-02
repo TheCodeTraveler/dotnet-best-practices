@@ -200,10 +200,10 @@ class _Recorder(http.server.BaseHTTPRequestHandler):
         type(self).seen.append({'path': self.path, 'authorization': self.headers.get('Authorization')})
         if type(self).redirect_to and self.path.startswith('/api'):
             self.send_response(302)
-            self.send_header('Location', type(self).redirect_to + '/storage/log.txt')
+            self.send_header('Location', type(self).redirect_to + '/storage/file.json')
             self.end_headers()
             return
-        body = b'log line 1\nlog line 2\n'
+        body = b'{"from": "storage"}'
         self.send_response(200)
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
@@ -235,21 +235,16 @@ class RedirectTests(unittest.TestCase):
         ApiHandler.redirect_to = storage_url
         try:
             client = GitHubClient('secret-token', 'octo-org/my-app', api_url=api_url)
-            text = client.get_text_following_redirect('/api/jobs/1/logs')
+            _, _, data = client.get('/api/file')
         finally:
             api.shutdown()
             storage.shutdown()
             api.server_close()
             storage.server_close()
-        self.assertEqual(text, 'log line 1\nlog line 2\n')
+        self.assertEqual(data, {'from': 'storage'})
         self.assertEqual(ApiHandler.seen[0]['authorization'], 'Bearer secret-token')
         self.assertEqual(len(StorageHandler.seen), 1)
         self.assertIsNone(StorageHandler.seen[0]['authorization'])
-
-    def test_an_error_status_raises(self) -> None:
-        client, _, _ = make_client([http_error(404)])
-        with self.assertRaises(GitHubApiError):
-            client.get_text_following_redirect('/runs/1/logs')
 
 
 class FakeGitHubTests(unittest.TestCase):

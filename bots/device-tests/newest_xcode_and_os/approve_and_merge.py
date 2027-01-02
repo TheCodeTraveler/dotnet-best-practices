@@ -1,4 +1,5 @@
-"""Approves the bump pull request and turns on auto-merge, but only for a commit that holds exactly the planned changes.
+"""Turns on auto-merge for the bump pull request and approves it if the ruleset asks for a review, but only for a commit that
+holds exactly the planned changes, and only when the ruleset requires the check that judges them.
 
 Every call here uses the GITHUB_TOKEN client. That identity is not the pull request's author or pusher, so its approval
 counts under "approval of the most recent push", and it is not a ruleset bypass actor, so GitHub still enforces every rule.
@@ -12,11 +13,14 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from .change_validator import validate_changes
+from .android_levels import ANDROID_PIN
 from .data_types import SafeChange, ThingToCheck
 from .errors import GitHubApiError
 from .line_editor import apply_changes_to_texts
 from .markers import COMMIT_TRAILER, PIN_FILES, WORKFLOW_FILE
-from .required_checks import read_branch_rules
+from .pinned_versions import ANDROID_CHECK_NAME, REQUIRED_CHECK_NAME
+from .required_checks import (asks_for_a_persons_approval, asks_for_an_approval, drops_approvals_after_a_push,
+                              read_branch_rules)
 from .version_numbers import parse_utc
 
 APPROVER_LOGIN = 'github-actions[bot]'
@@ -26,6 +30,7 @@ MERGEABLE_NOW_STATES = ('CLEAN', 'HAS_HOOKS', 'UNSTABLE')
 MERGEABLE_NOW_ERROR_WORDS = ('clean status', 'unstable status', 'has_hooks status')
 AUTO_MERGE_EVENTS_ON = ('auto_merge_enabled', 'auto_squash_enabled', 'auto_rebase_enabled')
 AUTO_MERGE_EVENT_OFF = 'auto_merge_disabled'
+NOT_PERMITTED_TO_APPROVE = 'not permitted to approve'
 REFUSALS_THAT_KEEP_AUTO_MERGE_ON = ('threads', 'conflicts', 'hold')
 
 REFUSAL_REASONS: Dict[str, str] = {
@@ -40,13 +45,18 @@ REFUSAL_REASONS: Dict[str, str] = {
     'validator': 'an edit is not one the bot is allowed to make on its own',
     'threads': 'a review conversation is not resolved',
     'conflicts': 'the pull request has merge conflicts',
-    'last-push-rule': 'the base branch no longer requires approval of the most recent push',
+    'branch-rules': 'the branch rules could not be read',
+    'required-check': 'no ruleset requires the check `%s`' % REQUIRED_CHECK_NAME,
+    'stale-approval': 'an approval would still count after a later push',
     'hold': 'a person turned auto-merge off',
 }
 
+# REST shows the merge settings only to an admin or a maintainer; GraphQL shows them to every reader.
 _READ_PULL_REQUEST_FACTS = """
 query ReadPullRequestFacts($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
+    autoMergeAllowed
+    squashMergeAllowed
     pullRequest(number: $number) {
       id
       isDraft
@@ -83,7 +93,6 @@ class CheckResult:
     refusals: List[str]
     pull_request_facts: Dict[str, Any]
     refusal_details: Dict[str, List[str]] = field(default_factory=dict)
-    branch_rules_were_read: bool = True
 
 
 def _get_ok(github: Any, path: str, params: Optional[Dict[str, Any]] = None) -> Any:
@@ -113,7 +122,8 @@ def _read_graphql_facts(github: Any, number: int) -> Dict[str, Any]:
     after: Optional[str] = None
     while True:
         data = github.graphql(_READ_PULL_REQUEST_FACTS, {'owner': owner, 'name': name, 'number': number, 'after': after})
-        pull_request = data['repository']['pullRequest']
+        repository = data['repository']
+        pull_request = repository['pullRequest']
         threads = pull_request['reviewThreads']
         unresolved_threads += sum(1 for thread in threads['nodes'] if not thread['isResolved'])
         if not threads['pageInfo']['hasNextPage']:
@@ -129,6 +139,8 @@ def _read_graphql_facts(github: Any, number: int) -> Dict[str, Any]:
         'auto_merge_enabled_at': auto_merge['enabledAt'] if auto_merge else None,
         'head_committed_date': commits[0]['commit']['committedDate'] if commits else None,
         'unresolved_threads': unresolved_threads,
+        'auto_merge_allowed': repository['autoMergeAllowed'],
+        'squash_merge_allowed': repository['squashMergeAllowed'],
     }
 
 
@@ -185,9 +197,18 @@ def _commit_problems(commits: List[Dict[str, Any]], owner_login: str, base_sha: 
     return CommitProblems(commit_problems, base_problems)
 
 
-def _last_push_rule_is_on(rules: Dict[str, Any]) -> bool:
-    return (rules.get('status') == 'ok' and bool(rules.get('require_last_push_approval'))
-            and int(rules.get('required_approving_review_count') or 0) >= 1)
+def _what_the_rules_and_settings_ask(rules: Dict[str, Any], facts: Dict[str, Any],
+                                     changes: List[SafeChange]) -> Dict[str, Any]:
+    known = rules['status'] == 'ok'
+    required_checks = rules['required_checks'] if known else []
+    versioned_names = [ANDROID_CHECK_NAME % change.old for change in changes if change.pin == ANDROID_PIN]
+    return {
+        'approval_is_required': known and asks_for_an_approval(rules),
+        'persons_approval_is_required': known and asks_for_a_persons_approval(rules),
+        'auto_merge_is_allowed': facts['auto_merge_allowed'],
+        'squash_merge_is_allowed': facts['squash_merge_allowed'] and (not known or rules['allows_squash_merges']),
+        'required_checks_the_change_renames': [name for name in versioned_names if name in required_checks],
+    }
 
 
 def check_before_approving(github: Any, plan: Any, decision: Any, pull_request: int, head_sha: str, operation: str,
@@ -253,10 +274,14 @@ def check_before_approving(github: Any, plan: Any, decision: Any, pull_request: 
         refuse('threads', '%d review conversation(s) are not resolved' % graphql_facts['unresolved_threads'])
     if graphql_facts['mergeable'] in (False, 'CONFLICTING'):
         refuse('conflicts')
-    if rules.get('status') != 'ok':
-        refuse('last-push-rule', 'the branch rules could not be read: %s' % rules.get('error', 'unknown error'))
-    elif not _last_push_rule_is_on(rules):
-        refuse('last-push-rule')
+    if rules['status'] != 'ok':
+        refuse('branch-rules', 'the branch rules could not be read: %s' % rules['error'])
+    else:
+        # Without the required check, GitHub would merge before CI has run.
+        if REQUIRED_CHECK_NAME not in rules['required_checks']:
+            refuse('required-check')
+        if asks_for_an_approval(rules) and not drops_approvals_after_a_push(rules):
+            refuse('stale-approval')
     if _latest_auto_merge_event_is_a_persons_turn_off(timeline):
         refuse('hold')
 
@@ -268,12 +293,13 @@ def check_before_approving(github: Any, plan: Any, decision: Any, pull_request: 
     if operation == 'none' and graphql_facts['auto_merge_enabled_at'] and graphql_facts['head_committed_date']:
         armed_for_this_head = parse_utc(graphql_facts['auto_merge_enabled_at']) > parse_utc(graphql_facts['head_committed_date'])
     facts = dict(graphql_facts)
+    facts.update(_what_the_rules_and_settings_ask(rules, graphql_facts, changes))
     facts.update({'number': pull_request, 'head_sha': head_sha, 'operation': operation,
                   'auto_merge_is_on': graphql_facts['auto_merge_enabled_at'] is not None,
                   'auto_merge_armed_for_this_head': armed_for_this_head,
                   'approved_at_head': approved_at_head})
     return CheckResult(refusals=[code for code in REFUSAL_REASONS if code in refusal_details], pull_request_facts=facts,
-                       refusal_details=refusal_details, branch_rules_were_read=rules.get('status') == 'ok')
+                       refusal_details=refusal_details)
 
 
 def turn_off_auto_merge(github: Any, node_id: str) -> None:
@@ -292,14 +318,22 @@ def turn_on_auto_merge(github: Any, node_id: str, head_sha: str) -> str:
     return 'turned-on'
 
 
+def _refusal_text(data: Any) -> str:
+    """A 422 says only 'Unprocessable Entity' in `message`; the reason is in `errors`."""
+    if not isinstance(data, dict):
+        return ''
+    errors = [str(error.get('message', error)) if isinstance(error, dict) else str(error)
+              for error in data.get('errors') or []]
+    return '; '.join([str(data.get('message', ''))] + errors)
+
+
 def approve(github: Any, number: int, head_sha: str, run_url: str, base: str, base_sha: str) -> None:
     body = ('Approved by %s: this pull request holds exactly the planned '
             'version changes, on %s %s. %s' % (WORKFLOW_FILE, base, base_sha[:7], run_url))
     status, _, data = github.post('/repos/%s/pulls/%d/reviews' % (github.repo, number),
                                   {'commit_id': head_sha, 'event': 'APPROVE', 'body': body})
     if not 200 <= status < 300:
-        raise GitHubApiError('POST', '/repos/%s/pulls/%d/reviews' % (github.repo, number), status,
-                             data.get('message', '') if isinstance(data, dict) else '')
+        raise GitHubApiError('POST', '/repos/%s/pulls/%d/reviews' % (github.repo, number), status, _refusal_text(data))
 
 
 def merge_now(github: Any, number: int, head_sha: str) -> Tuple[bool, str]:
@@ -328,7 +362,19 @@ _REFUSAL_ACTIONS: Dict[str, str] = {
     'validator': 'Review the changes in #%(n)d, then merge it yourself, or ' + _CLOSE_FOR_A_FRESH_ONE + '.',
     'threads': 'Resolve the open review conversations on #%(n)d (%(k)d left).',
     'conflicts': "Wait for the bot's next run, which rebuilds #%(n)d on the newest base; resolving the conflicts by hand makes the bot stop updating it.",
-    'last-push-rule': "Check that the main branch rules can be read and still require approval of the most recent push.",
+    'branch-rules': 'Check that the branch rules can be read; the bot tries #%(n)d again on its next run.',
+}
+
+# Their keys have no pull request number: whoever wants to merge by hand closes the issue once.
+_ITEMS_FOR_A_MISSING_RULE = {
+    'required-check': ('required-check-missing',
+                       'No ruleset on `%(base)s` requires the check `%(check)s`, so the bot leaves auto-merge off on #%(n)d, which '
+                       'could otherwise merge before CI has run. Add a ruleset for `%(base)s` that requires `%(check)s`. The bot '
+                       "can't read classic branch protection."),
+    'stale-approval': ('approval-survives-a-push',
+                       'The ruleset on `%(base)s` asks for a review, but an approval would still count after a later push, so the '
+                       "bot doesn't approve #%(n)d or turn on auto-merge. Turn on \"Require approval of the most recent "
+                       'reviewable push" or "Dismiss stale pull request approvals when new commits are pushed" in the ruleset.'),
 }
 
 
@@ -337,32 +383,70 @@ def _describe_refusal(number: int, codes: List[str], result: CheckResult) -> str
     actions = ' '.join(dict.fromkeys(_REFUSAL_ACTIONS[code] % {'n': number, 'k': unresolved} for code in codes))
     if result.refusals == ['threads']:
         facts = result.pull_request_facts
-        if facts.get('approved_at_head') and facts.get('auto_merge_is_on'):
+        if facts['auto_merge_is_on'] and facts['approved_at_head']:
             # GitHub keeps an approval when a push leaves the diff unchanged, so resolving the conversations merges it.
             return actions + ' It is still approved, so it then merges on its own.'
-        return actions + ' The bot approves it on its next run.'
+        if facts['auto_merge_is_on'] and not facts['approval_is_required']:
+            return actions + ' Auto-merge is still on, so it then merges on its own.'
+        if facts['approval_is_required']:
+            return actions + ' The bot approves it on its next run.'
+        return actions + ' The bot turns on auto-merge on its next run.'
     reasons = '; '.join('%s: %s' % (code, '; '.join(result.refusal_details[code])) for code in codes if code != 'threads')
     if not reasons:
         return actions
     return '%s The bot did not approve #%d because %s.' % (actions, number, reasons)
 
 
-def _refusal_things_to_check(number: int, result: CheckResult) -> List[ThingToCheck]:
-    things: List[ThingToCheck] = []
+def _refusal_things_to_check(number: int, result: CheckResult, base: str) -> List[ThingToCheck]:
+    things = [ThingToCheck(key, text % {'base': base, 'check': REQUIRED_CHECK_NAME, 'n': number})
+              for code, (key, text) in _ITEMS_FOR_A_MISSING_RULE.items() if code in result.refusals]
     if 'hold' in result.refusals:
         things.append(ThingToCheck('pull-request-auto-merge-turned-off:%d' % number,
                                    'A person turned off auto-merge on #%d, so the bot leaves it off. Turn it back on, or close #%d.'
                                    % (number, number)))
-    rules_could_not_be_read = not result.branch_rules_were_read
-    if 'last-push-rule' in result.refusals and not rules_could_not_be_read:
-        things.append(ThingToCheck('last-push-approval-rule-off',
-                                   "The main branch rules no longer require approval of the most recent push, so the bot doesn't "
-                                   'approve its own pull requests: a push after its approval could merge without review.'))
-    others = [code for code in result.refusals if code != 'hold' and not (code == 'last-push-rule' and not rules_could_not_be_read)]
+    others = [code for code in result.refusals if code != 'hold' and code not in _ITEMS_FOR_A_MISSING_RULE]
     if others:
         things.append(ThingToCheck('pull-request-not-approved:%d:%s' % (number, others[0]),
                                    _describe_refusal(number, others, result)))
     return things
+
+
+def _renamed_check_items(number: int, result: CheckResult) -> List[ThingToCheck]:
+    return [ThingToCheck(
+        'required-check-names-a-version:%s' % name,
+        "The ruleset requires the check `%s`, which #%d renames, so that check never reports and #%d can't merge. Take it out "
+        'of the ruleset: `%s` already fails when that job does.' % (name, number, number, REQUIRED_CHECK_NAME))
+        for name in result.pull_request_facts['required_checks_the_change_renames']]
+
+
+def _merge_setting_items(number: int, facts: Dict[str, Any]) -> List[ThingToCheck]:
+    things: List[ThingToCheck] = []
+    if not facts['auto_merge_is_allowed']:
+        things.append(ThingToCheck(
+            'auto-merge-not-allowed',
+            "#%d doesn't merge by itself, because auto-merge is off. Turn on \"Allow auto-merge\" under Settings, General, "
+            'or merge it yourself when its checks pass.' % number))
+    if not facts['squash_merge_is_allowed']:
+        things.append(ThingToCheck(
+            'squash-merging-not-allowed',
+            "#%d doesn't merge by itself, because the bot merges with a squash, which isn't allowed. Turn on \"Allow squash "
+            'merging\" under Settings, General, and allow it in the ruleset.' % number))
+    return things
+
+
+def _approve_if_github_actions_may(github: Any, number: int, head_sha: str, run_url: str, base: str,
+                                   base_sha: str) -> List[ThingToCheck]:
+    try:
+        approve(github, number, head_sha, run_url, base, base_sha)
+    except GitHubApiError as error:
+        if NOT_PERMITTED_TO_APPROVE not in error.message:
+            raise
+        return [ThingToCheck(
+            'actions-may-not-approve',
+            "GitHub refused the bot's approval of #%d. Turn on \"Allow GitHub Actions to create and approve pull requests\" "
+            'under Settings, Actions, General (an organization can block it), or have someone other than the token\'s owner '
+            'approve it.' % number)]
+    return []
 
 
 def approve_and_turn_on_auto_merge(github: Any, plan: Any, decision: Any, pull_request: int, head_sha: str, operation: str,
@@ -377,6 +461,7 @@ def approve_and_turn_on_auto_merge(github: Any, plan: Any, decision: Any, pull_r
         'refusals': list(result.refusals), 'auto_merge': 'not-turned-on', 'approved': 'no', 'merged_directly': False,
         'merge_refused_message': '', 'things_to_check': [],
     }
+    things = _renamed_check_items(pull_request, result) + _merge_setting_items(pull_request, facts)
 
     if result.refusals:
         keeps_auto_merge_on = all(code in REFUSALS_THAT_KEEP_AUTO_MERGE_ON for code in result.refusals)
@@ -385,32 +470,41 @@ def approve_and_turn_on_auto_merge(github: Any, plan: Any, decision: Any, pull_r
         elif facts['auto_merge_is_on']:
             turn_off_auto_merge(github, node_id)
             approval['auto_merge'] = 'turned-off'
-        approval['things_to_check'] = [thing.to_json() for thing in _refusal_things_to_check(pull_request, result)]
+        things.extend(_refusal_things_to_check(pull_request, result, base))
+        approval['things_to_check'] = [thing.to_json() for thing in things]
         return approval
 
+    may_merge = facts['auto_merge_is_allowed'] and facts['squash_merge_is_allowed']
+    can_merge_now = facts['merge_state_status'] in MERGEABLE_NOW_STATES
+    merge_directly = may_merge and can_merge_now
     turned_off_for_older_head = False
-    if facts['auto_merge_is_on'] and not facts['auto_merge_armed_for_this_head']:
+    if may_merge and facts['auto_merge_is_on'] and not facts['auto_merge_armed_for_this_head']:
         turn_off_auto_merge(github, node_id)
         turned_off_for_older_head = True
-    armed_for_this_head = facts['auto_merge_armed_for_this_head']
 
-    merge_directly = facts['merge_state_status'] in MERGEABLE_NOW_STATES
-    if merge_directly:
-        approval['auto_merge'] = 'not-turned-on'
-    elif armed_for_this_head:
-        approval['auto_merge'] = 'already-on'
-    else:
-        outcome = turn_on_auto_merge(github, node_id, head_sha)
-        if outcome == 'mergeable-now':
+    if may_merge and not merge_directly:
+        if facts['auto_merge_armed_for_this_head']:
+            approval['auto_merge'] = 'already-on'
+        elif turn_on_auto_merge(github, node_id, head_sha) == 'mergeable-now':
             merge_directly = True
         else:
             approval['auto_merge'] = 'turned-on-again' if turned_off_for_older_head else 'turned-on'
 
     if facts['approved_at_head']:
         approval['approved'] = 'existing'
+    elif not facts['approval_is_required']:
+        approval['approved'] = 'not-needed'
     else:
-        approve(github, pull_request, head_sha, run_url, base, base_sha)
-        approval['approved'] = 'new'
+        refused_approval = _approve_if_github_actions_may(github, pull_request, head_sha, run_url, base, base_sha)
+        approval['approved'] = 'no' if refused_approval else 'new'
+        things.extend(refused_approval)
+
+    # A pull request that can merge now has every approval already.
+    if facts['persons_approval_is_required'] and not (can_merge_now or merge_directly):
+        things.append(ThingToCheck(
+            'needs-a-persons-approval',
+            'The ruleset on `%s` asks for two approvals or a code owner\'s, and GitHub Actions gives only one, never as a code '
+            "owner. Someone other than the token's owner has to approve #%d." % (base, pull_request)))
 
     if merge_directly:
         merged, message = merge_now(github, pull_request, head_sha)
@@ -419,8 +513,9 @@ def approve_and_turn_on_auto_merge(github: Any, plan: Any, decision: Any, pull_r
             approval['auto_merge'] = 'merged-directly'
         else:
             approval['merge_refused_message'] = message
-            approval['things_to_check'] = [ThingToCheck(
+            things.append(ThingToCheck(
                 'pull-request-ready-to-merge:%d' % pull_request,
-                "#%d is approved and green, but GitHub refused GitHub Actions' merge: `%s`. A maintainer merges it."
-                % (pull_request, message)).to_json()]
+                "#%d is ready and green, but GitHub refused GitHub Actions' merge: `%s`. A maintainer merges it."
+                % (pull_request, message)))
+    approval['things_to_check'] = [thing.to_json() for thing in things]
     return approval

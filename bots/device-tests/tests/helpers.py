@@ -163,11 +163,6 @@ class FakeGitHub:
         self._record('POST', '/graphql', None, {'query': query, 'variables': variables or {}}, name, is_write)
         return self._answer('graphql ' + name, {'query': query, 'variables': variables or {}})
 
-    def get_text_following_redirect(self, path: str) -> str:
-        self._record('GET', path, None, None, None, False)
-        answer = self._answer('GET ' + path, None)
-        return answer if isinstance(answer, str) else str(answer)
-
     def write_calls(self) -> List[RecordedCall]:
         return [call for call in self.calls if call.is_write]
 

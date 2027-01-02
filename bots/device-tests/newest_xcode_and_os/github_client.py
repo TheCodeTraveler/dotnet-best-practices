@@ -105,13 +105,6 @@ class GitHubClient:
             raise GitHubApiError('POST', path, status, '%s: %s' % (name, messages))
         return data.get('data') or {}
 
-    def get_text_following_redirect(self, path: str) -> str:
-        """Job logs answer with a redirect to storage; urllib drops the unredirected token header on that hop."""
-        status, _, text = self._send('GET', self._url(path), None, as_text=True)
-        if not 200 <= status < 300:
-            raise GitHubApiError('GET', path, status, _message_of(text))
-        return text
-
     def _url(self, path: str, params: Optional[Dict[str, Any]] = None) -> str:
         url = path if path.startswith('http') else self.api_url + '/' + path.lstrip('/')
         if params:
@@ -127,7 +120,7 @@ class GitHubClient:
             raise GitHubApiError('GET', path, None, 'refusing to follow a next page on another host: %s' % url)
         return url
 
-    def _send(self, method: str, url: str, body: Optional[Any], as_text: bool = False) -> Response:
+    def _send(self, method: str, url: str, body: Optional[Any]) -> Response:
         data = None if body is None else json.dumps(body).encode('utf-8')
         last_message = ''
         last_status: Optional[int] = None
@@ -156,16 +149,14 @@ class GitHubClient:
                 last_status, last_message = None, 'could not reach GitHub: %s' % error
                 continue
             if is_transient_status(status):
-                last_status, last_message = status, _message_of(_decode(raw, as_text))
+                last_status, last_message = status, _message_of(_decode(raw))
                 continue
-            return status, headers, _decode(raw, as_text)
+            return status, headers, _decode(raw)
         raise GitHubApiError(method, url, last_status, last_message)
 
 
-def _decode(raw: bytes, as_text: bool) -> Any:
+def _decode(raw: bytes) -> Any:
     text = raw.decode('utf-8', errors='replace') if raw else ''
-    if as_text:
-        return text
     if not text.strip():
         return None
     try:

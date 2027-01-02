@@ -453,14 +453,27 @@ class DecidePullRequestUpdateTests(CommandTestCase):
 
     def test_an_unusable_token_is_explained_in_the_summary_and_raises_an_error_annotation(self) -> None:
         self.write_plan(decision_plan('nothing'))
-        services = RecordingServices(None, {WORKFLOW_TOKEN: workflow_github()})
-        _, out, summary = self.run_decide(services)
+        rejected = FakeGitHub({'GET /user': (401, {}, {'message': 'Bad credentials'})}, token_name='MAINTAINER')
+        services = RecordingServices(None, {MAINTAINER_TOKEN: rejected, WORKFLOW_TOKEN: workflow_github()})
+        _, out, summary = self.run_decide(services, **{markers.TOKEN_SECRET_NAME: MAINTAINER_TOKEN})
         self.assertIn('Token: unusable', summary)
-        self.assertIn('the secret holding the maintainer token is empty or not set', summary)
+        self.assertIn('GitHub rejected the token', summary)
         self.assertIn('gh secret set %s -R %s --env %s' % (markers.TOKEN_SECRET_NAME, REPO, markers.TOKEN_ENVIRONMENT),
                       summary)
         self.assertTrue(out.startswith('::error::decide-pull-request-update: Token: unusable'))
         self.assertEqual(out.count('\n'), 1)
+
+    def test_no_token_is_said_in_the_summary_without_an_error_annotation(self) -> None:
+        # Arrange
+        self.write_plan(decision_plan('nothing'))
+        services = RecordingServices(None, {WORKFLOW_TOKEN: workflow_github()})
+
+        # Act
+        _, out, summary = self.run_decide(services)
+
+        # Assert
+        self.assertIn('Token: none in `XCODE_AND_OS_TOKEN`', summary)
+        self.assertNotIn('::error::', out)
 
     def test_the_error_annotation_escapes_percent_signs_and_line_breaks(self) -> None:
         status = TokenStatus(usable=False, reason='x', things_to_check=[ThingToCheck('token-unusable:x', '100%\nbad')])
@@ -570,6 +583,9 @@ class RecordStepOutcomesTests(CommandTestCase):
 
 
 ISSUES_PATH = '/repos/%s/issues' % REPO
+REPOSITORY_PATH = '/repos/%s' % REPO
+ENVIRONMENT_PATH = REPOSITORY_PATH + '/environments/xcode-and-os'
+BRANCH_POLICIES_PATH = ENVIRONMENT_PATH + '/deployment-branch-policies'
 
 
 def issue_github(open_issues: Optional[List[Dict[str, Any]]] = None) -> FakeGitHub:
@@ -577,6 +593,10 @@ def issue_github(open_issues: Optional[List[Dict[str, Any]]] = None) -> FakeGitH
         'GET %s?state=all&creator=github-actions%%5Bbot%%5D&per_page=100' % ISSUES_PATH:
             open_issues or [],
         'POST ' + ISSUES_PATH: (201, {}, {'number': 99}),
+        'GET ' + REPOSITORY_PATH: {'default_branch': BASE},
+        'GET ' + ENVIRONMENT_PATH: {'deployment_branch_policy': {'protected_branches': False,
+                                                                'custom_branch_policies': True}},
+        'GET ' + BRANCH_POLICIES_PATH: [{'name': BASE, 'type': 'branch'}],
     })
 
 
@@ -635,7 +655,7 @@ class UpdateIssueForAPersonTests(CommandTestCase):
         code, _ = self.run_issue(issue_github(), JOB_RESULTS='not json')
         self.assertEqual(code, 0)
 
-    def test_a_failed_push_quotes_the_error_line_of_this_runs_job_log(self) -> None:
+    def test_a_failed_push_names_the_rights_of_the_token_and_links_the_run(self) -> None:
         plan = decision_plan('open-or-update')
         plan['safe_changes'] = [{
             'family': 'android', 'kind': 'replace-api-level', 'file': '.github/workflows/device-tests.yml', 'line': 415,
@@ -648,16 +668,13 @@ class UpdateIssueForAPersonTests(CommandTestCase):
         os.makedirs(self.path('pull-request'))
         with open(self.path('pull-request', 'step-outcomes.json'), 'w', encoding='utf-8') as file:
             json.dump({'decide': 'success', 'apply': 'success', 'open_or_update': 'failure', 'approve': ''}, file)
-        log = '2026-11-21T02:20:00.0000000Z ##[group]Run peter-evans/create-pull-request@x\n' \
-              '2026-11-21T02:20:01.0000000Z remote: refusing to allow a Personal Access Token to create or update workflow\n'
         github = issue_github()
-        github.responses['GET /repos/%s/actions/runs/42/attempts/2/jobs' % REPO] = [
-            {'id': 777, 'name': markers.PULL_REQUEST_JOB_NAME}]
-        github.responses['GET /repos/%s/actions/jobs/777/logs' % REPO] = log
-        code, _ = self.run_issue(github, JOB_RESULTS='{}', GITHUB_RUN_ID='42', GITHUB_RUN_ATTEMPT='2')
+        code, _ = self.run_issue(github, JOB_RESULTS='{}')
         self.assertEqual(code, 1)
         body = github.calls_to('POST', ISSUES_PATH)[0].body['body']
-        self.assertIn('refusing to allow a Personal Access Token', body)
+        self.assertIn('**Contents**, **Pull requests** and **Workflows**', body)
+        self.assertIn('[log](%s)' % RUN_URL, body)
+        self.assertNotIn('%(log)s', body)
         self.assertIn('bump-not-pushed:abcdef012345', body)
         self.assertIn('diff --git', body)
 

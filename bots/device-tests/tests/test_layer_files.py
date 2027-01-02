@@ -11,7 +11,7 @@ from newest_xcode_and_os.change_validator import validate_changes
 from newest_xcode_and_os.line_editor import apply_changes_to_texts
 from newest_xcode_and_os.markers import PIN_FILES
 from newest_xcode_and_os.pinned_versions import (
-    ANDROID_JOB, APPLE_JOBS, DEVICE_TESTS_FILE, LAYER_JOBS, MOVABLE_RUNS_ON_LINE, REQUIRED_CHECK_NAME,
+    ANDROID_CHECK_NAME, ANDROID_JOB, APPLE_JOBS, DEVICE_TESTS_FILE, LAYER_JOBS, MOVABLE_RUNS_ON_LINE, REQUIRED_CHECK_NAME,
     REQUIRED_DEVICE_TESTS_JOB, REQUIRED_ENV_KEYS, SHARED_ENV_FILE, WINDOWS_JOB, WORKLOAD_SET_KEY, XCODE_VERSION_KEY,
     find_job_block, parse_ubuntu_or_windows_label, read_device_test_jobs, read_jobs_that_device_tests_needs,
     read_pinned_versions_from_texts, split_into_lines)
@@ -92,6 +92,13 @@ class LayerFilesTests(unittest.TestCase):
         self.assertIn('        name: %s' % REQUIRED_CHECK_NAME, block)
         # Without it the job is skipped when a test job fails, and GitHub counts a skipped required check as passed.
         self.assertIn('        if: ${{ always() }}', block)
+
+    def test_the_android_job_has_the_name_of_the_check_that_a_move_of_the_level_renames(self) -> None:
+        # Act
+        block = self.block_of(ANDROID_JOB)
+
+        # Assert
+        self.assertIn('        name: %s' % (ANDROID_CHECK_NAME % '${{ matrix.api-level }}'), block)
 
     def test_shared_env_holds_every_value_that_the_workflow_uses_and_no_other(self) -> None:
         # Act

@@ -8,8 +8,9 @@ from typing import Any, Dict, List, Mapping, Optional, Set
 
 from .errors import GitHubApiError
 from .markdown_text import markdown_code
-from .markers import (CLOSED_BY_BOT_MARKER, ISSUE_MARKER, ISSUE_TITLE, PULL_REQUEST_JOB_NAME, TOKEN_ENVIRONMENT,
-                      TOKEN_SECRET_NAME, WORKFLOW_FILE, clean_item_key_part, has_marker, item_marker, read_item_keys)
+from .markers import (CLOSED_BY_BOT_MARKER, ISSUE_MARKER, ISSUE_TITLE, NEW_TOKEN_URL, PULL_REQUEST_JOB_NAME, TOKEN_ENVIRONMENT,
+                      TOKEN_RIGHTS, TOKEN_SECRET_NAME, WORKFLOW_FILE, clean_item_key_part, has_marker, item_marker,
+                      read_item_keys)
 from .pull_request_text import MAX_BODY
 
 SECTION_CHANGES = 'Changes a person must make'
@@ -17,7 +18,6 @@ SECTION_THINGS_TO_CHECK = 'Things to check'
 SECTION_SOURCE_PROBLEMS = 'Problems reading sources'
 SECTION_FAILURES = 'Jobs that failed'
 BOT_LOGIN = 'github-actions[bot]'
-MAX_PUSH_ERROR_LENGTH = 300
 PATCH_NOTICE = 'Too long for the issue: download the `plan` artifact of [run %s](%s)'
 
 JOB_NAMES = {
@@ -46,9 +46,7 @@ TOKEN_PROBLEMS = {
     'missing': 'is missing',
     'malformed': 'has a line break, a space or another character no token has',
     'rejected': 'was rejected',
-    'missing-scope': 'lacks the `workflow` or `public_repo` scope',
     'no-push-access': 'has no push access',
-    'organization-forbids-classic-tokens': "is a classic token, which the organization doesn't accept",
 }
 PATCH_FILE_OF_UNOPENED_BUMP = 'changes.patch'
 # A person's close must never turn the bot off, so these stay listed (and the run red) while the problem lasts.
@@ -110,7 +108,25 @@ def _text_of(token_status: Mapping[str, Any]) -> str:
     return TOKEN_PROBLEMS.get(str(token_status.get('reason')), 'is unusable')
 
 
-def _unopened_bump_item(plan: Mapping[str, Any], key_prefix: str, title: str, cause: str,
+def token_environment_commands(default_branch: str) -> List[str]:
+    environment = 'repos/{owner}/{repo}/environments/%s' % TOKEN_ENVIRONMENT
+    return [
+        'gh api -X PUT "%s" -F "deployment_branch_policy[protected_branches]=false" '
+        '-F "deployment_branch_policy[custom_branch_policies]=true"' % environment,
+        'gh api -X POST "%s/deployment-branch-policies" -f name=%s' % (environment, default_branch),
+        'gh secret set %s --env %s' % (TOKEN_SECRET_NAME, TOKEN_ENVIRONMENT),
+    ]
+
+
+def _shell_block(commands: List[str], indent: str) -> str:
+    """The indent keeps the block inside the list item that it belongs to."""
+    return '\n'.join(indent + line for line in ['```shell'] + commands + ['```'])
+
+
+_RUN_AGAIN = 'run the workflow again (Actions > Nightly newest Xcode and OS > Run workflow)'
+
+
+def _unopened_bump_item(plan: Mapping[str, Any], key_prefix: str, title: str, cause: str, token_step: str,
                         patch: Optional[str]) -> IssueItem:
     safe_changes = plan.get('safe_changes') or []
     rows = ['| File | Change |', '|---|---|']
@@ -118,15 +134,19 @@ def _unopened_bump_item(plan: Mapping[str, Any], key_prefix: str, title: str, ca
         rows.append('| %s | %s |' % (markdown_code(change.get('file'), in_table=True),
                                     markdown_code(change.get('description'), in_table=True)))
     why = '%s, so these changes didn\'t become a pull request:\n\n%s' % (cause, '\n'.join(rows))
-    steps = [
-        'Renew the token: a classic personal access token with the scopes `public_repo` and `workflow`. Store it with '
-        '`gh secret set %s --env %s`, then run the workflow again '
-        '(Actions > Nightly newest Xcode and OS > Run workflow).' % (TOKEN_SECRET_NAME,
-                                                                                       TOKEN_ENVIRONMENT),
-        'Or apply the patch by hand, open a pull request, and have another maintainer approve it.',
-    ]
+    steps = [token_step, 'Or apply the patch by hand and open a pull request.']
     return IssueItem(key=key_prefix + ':' + str(plan.get('change_list_key') or ''), section=SECTION_CHANGES,
                      text=why, title=title, steps=steps, patch=patch)
+
+
+def _new_token_step(plan: Mapping[str, Any]) -> str:
+    return ('Give the bot a token. [Create a fine-grained personal access token](%s) with %s. Then run these in your repo, '
+            'and %s:\n\n%s' % (NEW_TOKEN_URL, TOKEN_RIGHTS, _RUN_AGAIN,
+                                _shell_block(token_environment_commands(plan['base']), '   ')))
+
+
+_TOKEN_RIGHTS_STEP = ('Give the token %s, or store a new one with `gh secret set %s --env %s`. Then %s.'
+                      % (TOKEN_RIGHTS, TOKEN_SECRET_NAME, TOKEN_ENVIRONMENT, _RUN_AGAIN))
 
 
 def _items_from_plan(plan: Mapping[str, Any]) -> Items:
@@ -159,8 +179,7 @@ def _failed_step_key(outcome_name: str) -> str:
 
 def collect_items(plan: Optional[Mapping[str, Any]], decision: Optional[Mapping[str, Any]],
                   approval: Optional[Mapping[str, Any]], step_outcomes: Optional[Mapping[str, Any]],
-                  job_results: Optional[Mapping[str, Any]], push_error: Optional[str],
-                  patch: Optional[str] = None) -> Items:
+                  job_results: Optional[Mapping[str, Any]], patch: Optional[str] = None) -> Items:
     items = _items_from_plan(plan) if plan else Items(plan_available=False)
     _add_things_to_check(items, decision)
     _add_things_to_check(items, approval)
@@ -170,18 +189,13 @@ def collect_items(plan: Optional[Mapping[str, Any]], decision: Optional[Mapping[
     if plan and safe_changes and decision and token_status.get('usable') is False:
         cause = 'The token in `%s` %s' % (TOKEN_SECRET_NAME, _text_of(token_status))
         items.changes_for_a_person.append(_unopened_bump_item(
-            plan, 'bump-not-opened', "Open the bump the bot couldn't open", cause, patch))
+            plan, 'bump-not-opened', "Open the bump the bot couldn't open", cause, _new_token_step(plan), patch))
 
     outcomes = step_outcomes or {}
     if plan and safe_changes and outcomes.get('open_or_update') == 'failure':
-        if push_error:
-            quoted = markdown_code(push_error)
-        else:
-            quoted = 'see the job log'
-        cause = "create-pull-request couldn't push the branch or open the pull request: %s. " \
-                "A token without the `workflow` scope fails this way" % quoted
+        cause = 'The push, or opening the pull request, failed (%(log)s)'
         items.changes_for_a_person.append(_unopened_bump_item(
-            plan, 'bump-not-pushed', "Open the bump the bot couldn't push", cause, patch))
+            plan, 'bump-not-pushed', "Open the bump the bot couldn't push", cause, _TOKEN_RIGHTS_STEP, patch))
 
     for job_id, result in (job_results or {}).items():
         outcome = result.get('result') if isinstance(result, Mapping) else result
@@ -191,36 +205,14 @@ def collect_items(plan: Optional[Mapping[str, Any]], decision: Optional[Mapping[
                 text='The job %s failed (%%(log)s). Nothing was changed.' % markdown_code(JOB_NAMES.get(job_id, job_id))))
     for outcome_name, step_title in STEP_NAMES.items():
         if outcomes.get(outcome_name) == 'failure':
-            items.failures.append(IssueItem(
-                key=_failed_step_key(outcome_name), section=SECTION_FAILURES,
-                text='The step %s of the bump job failed (%%(log)s).' % markdown_code(step_title)))
+            text = 'The step %s of the bump job failed (%%(log)s).' % markdown_code(step_title)
+            # This item comes back while the push fails, also after a person closed the issue, so it names the rights too.
+            if outcome_name == 'open_or_update':
+                text += ' If GitHub refused it, the token lacks a right: it needs %s.' % TOKEN_RIGHTS
+            items.failures.append(IssueItem(key=_failed_step_key(outcome_name), section=SECTION_FAILURES, text=text))
     for item in items.everything():
         item.key = clean_item_key_part(item.key)
     return items
-
-
-def read_push_error_from_job_log(github: Any, run_id: Any, attempt: Any, job_name: str) -> Optional[str]:
-    repo = github.repo
-    try:
-        jobs = github.paginate('/repos/%s/actions/runs/%s/attempts/%s/jobs' % (repo, run_id, attempt))
-        job = next((entry for entry in jobs if entry.get('name') == job_name), None)
-        if job is None:
-            return None
-        log = github.get_text_following_redirect('/repos/%s/actions/jobs/%s/logs' % (repo, job['id']))
-    except GitHubApiError:
-        return None
-    inside_create_pull_request_step = False
-    for raw_line in log.splitlines():
-        line = re.sub(r'^\S+Z ', '', raw_line)
-        if line.startswith('##[group]Run '):
-            inside_create_pull_request_step = line.startswith('##[group]Run peter-evans/create-pull-request')
-            continue
-        if not inside_create_pull_request_step:
-            continue
-        if '##[error]' in line or 'refusing to allow' in line or line.startswith('remote:'):
-            cleaned = re.sub(r'\x1b\[[0-9;]*m', '', line.replace('##[error]', '')).strip()
-            return cleaned[:MAX_PUSH_ERROR_LENGTH]
-    return None
 
 
 def _run_id_of(run_url: str) -> str:
@@ -240,8 +232,12 @@ def _fence_around(text: str) -> str:
     return '`' * max(3, longest_run + 1)
 
 
-def _render_change(item: IssueItem, replaced_patch_notice: Optional[str]) -> str:
-    lines = [item_marker(item.key), '#### %s ####' % item.title, '', item.text]
+def _with_log_link(text: str, run_url: str) -> str:
+    return text.replace('%(log)s', '[log](%s)' % run_url)
+
+
+def _render_change(item: IssueItem, run_url: str, replaced_patch_notice: Optional[str]) -> str:
+    lines = [item_marker(item.key), '#### %s ####' % item.title, '', _with_log_link(item.text, run_url)]
     if item.steps:
         lines.append('')
         lines.extend('%d. %s' % (number, step) for number, step in enumerate(item.steps, 1))
@@ -257,8 +253,7 @@ def _render_change(item: IssueItem, replaced_patch_notice: Optional[str]) -> str
 
 
 def _render_bullet(item: IssueItem, run_url: str) -> str:
-    text = item.text.replace('%(log)s', '[log](%s)' % run_url)
-    return '- %s %s' % (item_marker(item.key), text)
+    return '- %s %s' % (item_marker(item.key), _with_log_link(item.text, run_url))
 
 
 def _render(items: Items, run_url: str, now: datetime, notice_for_keys: Set[str]) -> str:
@@ -275,7 +270,7 @@ def _render(items: Items, run_url: str, now: datetime, notice_for_keys: Set[str]
         parts.extend(['', '### %s ###' % SECTION_CHANGES])
         for item in items.changes_for_a_person:
             notice = PATCH_NOTICE % (run_id, run_url) if item.key in notice_for_keys else None
-            parts.extend(['', _render_change(item, notice)])
+            parts.extend(['', _render_change(item, run_url, notice)])
     for section, entries in ((SECTION_THINGS_TO_CHECK, items.things_to_check),
                              (SECTION_SOURCE_PROBLEMS, items.source_problems),
                              (SECTION_FAILURES, items.failures)):
@@ -316,6 +311,49 @@ def _body_after_early_failure(old_body: str, items: Items, run_url: str, now: da
         kept += '\n\n### %s ###\n\n%s' % (SECTION_FAILURES, '\n'.join(_render_bullet(item, run_url)
                                                                       for item in items.failures))
     return kept + '\n'
+
+
+def _is_limited_to(github: Any, environment_path: str, environment: Mapping[str, Any], branch: str) -> bool:
+    policy = environment.get('deployment_branch_policy') or {}
+    # 'Protected branches only' lets every branch in when no branch has classic protection.
+    if not policy.get('custom_branch_policies'):
+        return False
+    allowed = github.paginate(environment_path + '/deployment-branch-policies')
+    return [(entry.get('type', 'branch'), entry.get('name')) for entry in allowed] == [('branch', branch)]
+
+
+def _find_open_token_environment(github: Any) -> Optional[str]:
+    """The text of the item, or None. An environment that a run creates by naming it lets every branch use it."""
+    repository_path = '/repos/%s' % github.repo
+    status, _, repository = github.get(repository_path)
+    if status != 200:
+        raise GitHubApiError('GET', repository_path, status, 'could not read the repository')
+    default_branch = repository['default_branch']
+    path = '%s/environments/%s' % (repository_path, TOKEN_ENVIRONMENT)
+    status, _, environment = github.get(path)
+    if status == 404:
+        return None
+    if status != 200:
+        raise GitHubApiError('GET', path, status, str((environment or {}).get('message', '')))
+    if _is_limited_to(github, path, environment, default_branch):
+        return None
+    return ("The environment `%s`, which is for the token, isn't limited to `%s`, so a workflow on another branch may read "
+            'the token. Run these in your repo, remove any other branch or tag under Settings, Environments, and keep '
+            'the token in this environment only, not in the secrets of the repository:\n\n%s'
+            % (TOKEN_ENVIRONMENT, default_branch, _shell_block(token_environment_commands(default_branch)[:2], '  ')))
+
+
+def add_token_environment_item(items: Items, github: Any) -> None:
+    try:
+        text = _find_open_token_environment(github)
+    except GitHubApiError as error:
+        items.source_problems.append(IssueItem(
+            key='source:token-environment', section=SECTION_SOURCE_PROBLEMS,
+            text="The bot couldn't check which branches may use the environment `%s`: %s."
+                 % (TOKEN_ENVIRONMENT, markdown_code(str(error)))))
+        return
+    if text is not None:
+        items.things_to_check.append(IssueItem(key='token-environment-open', section=SECTION_THINGS_TO_CHECK, text=text))
 
 
 def _issues_path(github: Any) -> str:

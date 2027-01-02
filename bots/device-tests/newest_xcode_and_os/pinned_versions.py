@@ -27,6 +27,7 @@ LAYER_JOBS = (ANDROID_JOB,) + APPLE_JOBS + (WINDOWS_JOB,)
 # Its check is required and fails when any job it needs fails, so CI judges a change to one of those jobs before it merges.
 REQUIRED_DEVICE_TESTS_JOB = 'device_tests'
 REQUIRED_CHECK_NAME = 'Device Tests'  # that job's name, which the ruleset requires
+ANDROID_CHECK_NAME = 'Device Tests (Android API %s)'  # the Android job's name, which a move of the level renames
 
 WORKLOAD_SET_KEY = 'DeviceTests_WorkloadSet_Version'
 XCODE_VERSION_KEY = 'DeviceTests_Xcode_Version'

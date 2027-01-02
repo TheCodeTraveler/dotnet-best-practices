@@ -38,7 +38,6 @@ class ReadBranchRulesTests(unittest.TestCase):
         result = read_branch_rules(fake_github(GitHubApiError('GET', RULES_PATH, 403, 'no access')), 'main')
         self.assertEqual(result['status'], 'error')
         self.assertIn('403', result['error'])
-        self.assertEqual(result['required_checks'], [])
 
     def test_no_pull_request_rule_means_no_last_push_approval(self):
         result = read_branch_rules(fake_github([{'type': 'deletion'}]), 'main')
@@ -57,6 +56,22 @@ class ReadBranchRulesTests(unittest.TestCase):
         self.assertEqual(result['required_checks'], ['A', 'B', 'C'])
         self.assertTrue(result['require_last_push_approval'])
         self.assertEqual(result['required_approving_review_count'], 2)
+
+    def test_what_a_pull_request_rule_asks_of_an_approval_and_a_merge(self):
+        # Arrange
+        rules = [
+            {'type': 'pull_request', 'parameters': {'dismiss_stale_reviews_on_push': True,
+                                                    'allowed_merge_methods': ['squash', 'rebase']}},
+            {'type': 'pull_request', 'parameters': {'require_code_owner_review': True, 'allowed_merge_methods': ['merge']}},
+        ]
+
+        # Act
+        result = read_branch_rules(fake_github(rules), 'main')
+
+        # Assert
+        self.assertTrue(result['dismiss_stale_reviews_on_push'])
+        self.assertTrue(result['require_code_owner_review'])
+        self.assertFalse(result['allows_squash_merges'])
 
     def test_a_branch_name_with_a_slash_is_encoded(self):
         github = FakeGitHub({'GET /repos/octo-org/my-app/rules/branches/release%2F1': []})

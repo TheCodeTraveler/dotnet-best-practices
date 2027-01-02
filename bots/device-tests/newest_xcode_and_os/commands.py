@@ -19,7 +19,7 @@ from .data_types import RunnerImageRow
 from .downloads import Downloader
 from .errors import GitHubApiError, UnreadableSourceError
 from .github_client import GitHubClient
-from .issue_for_a_person import PATCH_FILE_OF_UNOPENED_BUMP, collect_items, read_push_error_from_job_log, sync_issue
+from .issue_for_a_person import PATCH_FILE_OF_UNOPENED_BUMP, add_token_environment_item, collect_items, sync_issue
 from .macos_runner_image import inspect_macos_runner_image
 from .pinned_versions import read_pinned_versions
 from .pull_request_decision import decide_pull_request_update, step_outputs
@@ -99,7 +99,7 @@ def _build_parser(environ: Mapping[str, str]) -> argparse.ArgumentParser:
     plan.add_argument('--run-url', default='')
     plan.add_argument('--out', required=True, help='folder for the plan files')
 
-    decide = add_command('decide-pull-request-update', "Check the maintainer's token and decide whether the pull request may be pushed.")
+    decide = add_command('decide-pull-request-update', 'Check the token and decide whether the pull request may be pushed.')
     decide.add_argument('--plan', required=True, help='the plan folder')
     decide.add_argument('--base', required=True)
     decide.add_argument('--base-sha', required=True)
@@ -284,15 +284,17 @@ def plan_changes(args: argparse.Namespace, environ: Mapping[str, str], services:
 def _describe_token_status(token_status: TokenStatus, repo: str) -> str:
     if token_status.usable:
         return 'Token: usable, it belongs to `%s`.' % token_status.login
-    cause = token_status.things_to_check[0].text if token_status.things_to_check else 'The maintainer token can not be used.'
+    if token_status.reason == 'missing':
+        return ('Token: none in `%s`, so no pull request opens. When there is something to update, the issue has the patch '
+                'and the commands that set a token up.' % markers.TOKEN_SECRET_NAME)
     return ('Token: unusable, so no pull request opens. %s Store a working token with `gh secret set %s -R %s --env %s`.' % (
-        cause, markers.TOKEN_SECRET_NAME, repo, markers.TOKEN_ENVIRONMENT))
+        token_status.things_to_check[0].text, markers.TOKEN_SECRET_NAME, repo, markers.TOKEN_ENVIRONMENT))
 
 
 def _report_token_status(token_status: TokenStatus, repo: str, environ: Mapping[str, str]) -> None:
     line = _describe_token_status(token_status, repo)
     _append_to_run_summary(environ, line + '\n\n')
-    if not token_status.usable:
+    if not token_status.usable and token_status.reason != 'missing':
         _report_error('decide-pull-request-update', line)
 
 
@@ -376,14 +378,11 @@ def update_issue_for_a_person(args: argparse.Namespace, environ: Mapping[str, st
     step_outcomes = _read_json_if_present(os.path.join(args.pull_request, 'step-outcomes.json'))
     github = services.make_github_client(_token_from(environ, GITHUB_TOKEN_NAME), args.repo)
 
-    push_error: Optional[str] = None
-    if (step_outcomes or {}).get('open_or_update') == 'failure':
-        push_error = read_push_error_from_job_log(
-            github, environ.get('GITHUB_RUN_ID', ''), environ.get('GITHUB_RUN_ATTEMPT', '1'),
-            markers.PULL_REQUEST_JOB_NAME)
-
-    items = collect_items(plan, decision, approval, step_outcomes, _read_job_results(environ), push_error,
+    items = collect_items(plan, decision, approval, step_outcomes, _read_job_results(environ),
                           _read_text_if_present(os.path.join(args.plan, PATCH_FILE_OF_UNOPENED_BUMP)))
+    # Without a token there is nothing to protect yet, and a new repo must not get an issue for that.
+    if items.plan_available and ((decision or {}).get('token') or {}).get('reason') != 'missing':
+        add_token_environment_item(items, github)
     result = sync_issue(github, items, args.run_url, _now())
     print('Issue %s%s.' % (result['action'], ' #%s' % result['number'] if result.get('number') else ''))
     return int(result['exit_code'])

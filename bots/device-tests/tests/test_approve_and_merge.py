@@ -45,8 +45,9 @@ def encoded(text: str) -> Dict[str, str]:
 
 
 def graphql_facts(merge_state: str = 'BLOCKED', enabled_at: Optional[str] = None, mergeable: str = 'MERGEABLE',
-                  threads: Optional[List[bool]] = None, draft: bool = False) -> Dict[str, Any]:
-    return {'repository': {'pullRequest': {
+                  threads: Optional[List[bool]] = None, draft: bool = False, auto_merge_allowed: bool = True,
+                  squash_merge_allowed: bool = True) -> Dict[str, Any]:
+    return {'repository': {'autoMergeAllowed': auto_merge_allowed, 'squashMergeAllowed': squash_merge_allowed, 'pullRequest': {
         'id': 'PR_node', 'isDraft': draft, 'mergeable': mergeable, 'mergeStateStatus': merge_state,
         'autoMergeRequest': {'enabledAt': enabled_at} if enabled_at else None,
         'commits': {'nodes': [{'commit': {'committedDate': COMMITTED}}]},
@@ -533,31 +534,58 @@ class RefusalTests(unittest.TestCase):
         result, _ = scenario.check()
         self.assertEqual(result.refusals, [])
 
-    def test_refuses_last_push_rule_when_the_rule_is_off(self) -> None:
-        scenario = Scenario()
-        for rule in scenario.rules:
-            if rule['type'] == 'pull_request':
-                rule['parameters']['require_last_push_approval'] = False
-        approval = self.assert_refused(scenario, 'last-push-rule')
-        self.assertEqual(approval['things_to_check'][0]['key'], 'last-push-approval-rule-off')
+    def pull_request_rule(self, scenario: Scenario) -> Dict[str, Any]:
+        return next(rule['parameters'] for rule in scenario.rules if rule['type'] == 'pull_request')
 
-    def test_refuses_last_push_rule_with_its_own_wording_when_the_rules_could_not_be_read(self) -> None:
+    def test_refuses_required_check_when_no_ruleset_requires_device_tests(self) -> None:
+        # Arrange
         scenario = Scenario()
-        scenario.rules = {'status': 'error'}
+        scenario.rules = [rule for rule in scenario.rules if rule['type'] != 'required_status_checks']
+
+        # Act
+        approval = self.assert_refused(scenario, 'required-check')
+
+        # Assert
+        item = approval['things_to_check'][0]
+        self.assertEqual(item['key'], 'required-check-missing')
+        self.assertIn('Add a ruleset for `main` that requires `Device Tests`', item['text'])
+
+    def test_refuses_branch_rules_when_they_could_not_be_read(self) -> None:
+        # Arrange
+        scenario = Scenario()
         scenario.extra['GET /repos/%s/rules/branches/%s' % (REPO, BASE)] = GitHubApiError(
             'GET', '/repos/%s/rules/branches/%s' % (REPO, BASE), 500, 'Server Error')
-        approval = self.assert_refused(scenario, 'last-push-rule')
-        item = approval['things_to_check'][0]
-        self.assertEqual(item['key'], 'pull-request-not-approved:7:last-push-rule')
-        self.assertIn('could not be read', item['text'])
-        self.assertNotIn('no longer require', item['text'])
 
-    def test_refuses_last_push_rule_when_no_approval_is_required(self) -> None:
+        # Act
+        approval = self.assert_refused(scenario, 'branch-rules')
+
+        # Assert
+        item = approval['things_to_check'][0]
+        self.assertEqual(item['key'], 'pull-request-not-approved:7:branch-rules')
+        self.assertIn('could not be read', item['text'])
+
+    def test_refuses_stale_approval_when_an_approval_would_count_after_a_later_push(self) -> None:
+        # Arrange
         scenario = Scenario()
-        for rule in scenario.rules:
-            if rule['type'] == 'pull_request':
-                rule['parameters']['required_approving_review_count'] = 0
-        self.assert_refused(scenario, 'last-push-rule')
+        self.pull_request_rule(scenario)['require_last_push_approval'] = False
+
+        # Act
+        approval = self.assert_refused(scenario, 'stale-approval')
+
+        # Assert
+        self.assertEqual(approval['things_to_check'][0]['key'], 'approval-survives-a-push')
+        self.assertIn('Dismiss stale pull request approvals', approval['things_to_check'][0]['text'])
+
+    def test_dismissing_stale_approvals_is_as_good_as_approval_of_the_last_push(self) -> None:
+        # Arrange
+        scenario = Scenario()
+        self.pull_request_rule(scenario).update(require_last_push_approval=False, dismiss_stale_reviews_on_push=True)
+
+        # Act
+        approval, _ = scenario.run()
+
+        # Assert
+        self.assertEqual((approval['refusals'], approval['approved']), ([], 'new'))
 
     def test_refuses_hold_when_a_person_turned_auto_merge_off(self) -> None:
         scenario = Scenario()
@@ -590,7 +618,8 @@ class RefusalTests(unittest.TestCase):
         self.assertIn('branch', thing['text'])
 
     def test_every_other_refusal_code_starts_with_an_action(self) -> None:
-        self.assertEqual(set(approve_and_merge._REFUSAL_ACTIONS), set(REFUSAL_REASONS) - {'hold'})
+        self.assertEqual(set(approve_and_merge._REFUSAL_ACTIONS),
+                         set(REFUSAL_REASONS) - {'hold'} - set(approve_and_merge._ITEMS_FOR_A_MISSING_RULE))
 
     def test_threads_and_conflicts_give_both_actions_and_name_only_conflicts(self) -> None:
         scenario = Scenario()

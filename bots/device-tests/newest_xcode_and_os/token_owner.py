@@ -1,4 +1,7 @@
-"""Finds out who owns the maintainer's token and whether it can push, using only two read calls."""
+"""Finds out who owns the token and whether its owner can push, using only two read calls.
+
+A fine-grained token names no rights, so a missing right shows only when the push fails.
+"""
 from __future__ import annotations
 
 import re
@@ -11,15 +14,11 @@ from .markers import TOKEN_SECRET_NAME
 
 EXPIRES_SOON_WITHIN = timedelta(days=14)
 EXPIRATION_HEADER = 'GitHub-Authentication-Token-Expiration'
-SCOPES_HEADER = 'X-OAuth-Scopes'
 
 REASON_TEXTS = {
-    'missing': 'the secret holding the maintainer token is empty or not set',
     'malformed': 'the secret `%s` has a line break, a space or another character no token has, so set it again with only the token' % TOKEN_SECRET_NAME,
-    'rejected': 'GitHub rejected the maintainer token (expired, revoked or mistyped)',
-    'missing-scope': 'the token lacks the `workflow` scope or the `public_repo` scope',
-    'no-push-access': 'the token owner can not push to this repository',
-    'organization-forbids-classic-tokens': "the organization doesn't accept classic tokens",
+    'rejected': 'GitHub rejected the token (expired, revoked or mistyped)',
+    'no-push-access': "the token's owner can't push to this repository",
 }
 
 _VISIBLE_ASCII = re.compile(r'[\x21-\x7e]+')
@@ -61,21 +60,11 @@ def parse_expiration(header: Optional[str]) -> Optional[datetime]:
 
 def _unusable(reason: str, login: str = '', user_id: Optional[int] = None) -> TokenStatus:
     identity = '%s <%s+%s@users.noreply.github.com>' % (login, user_id, login) if login and user_id is not None else ''
-    thing = ThingToCheck('token-unusable:' + reason, 'The maintainer token can not be used: %s.' % REASON_TEXTS[reason])
+    # No token is how a repo starts: nothing is broken, and the issue asks for one only when there is something to update.
+    things = [] if reason == 'missing' else [
+        ThingToCheck('token-unusable:' + reason, "The token can't be used: %s." % REASON_TEXTS[reason])]
     return TokenStatus(usable=False, reason=reason, login=login, user_id=user_id, identity=identity,
-                       things_to_check=[thing])
-
-
-def _message_of(data: Any) -> str:
-    return str(data.get('message', '')) if isinstance(data, dict) else ''
-
-
-def _scopes_problem(headers: Any) -> bool:
-    """A fine-grained token sends no scopes header; the repository call and the push decide for it."""
-    if SCOPES_HEADER not in headers:
-        return False
-    scopes = {scope.strip() for scope in str(headers.get(SCOPES_HEADER)).split(',') if scope.strip()}
-    return 'workflow' not in scopes or not ({'public_repo', 'repo'} & scopes)
+                       things_to_check=things)
 
 
 def check_token(token: Optional[str], make_client: Callable[[str], Any], now: datetime) -> TokenStatus:
@@ -90,12 +79,8 @@ def check_token(token: Optional[str], make_client: Callable[[str], Any], now: da
     if status != 200 or not isinstance(data, dict) or not data.get('login'):
         return _unusable('rejected')
     login, user_id = str(data['login']), data.get('id')
-    if _scopes_problem(headers):
-        return _unusable('missing-scope', login, user_id)
 
     status, _, repository = client.get('/repos/%s' % client.repo)
-    if status == 403 and 'personal access token (classic)' in _message_of(repository).lower():
-        return _unusable('organization-forbids-classic-tokens', login, user_id)
     if status != 200 or not isinstance(repository, dict):
         return _unusable('rejected', login, user_id)
     if not (repository.get('permissions') or {}).get('push'):
@@ -106,7 +91,8 @@ def check_token(token: Optional[str], make_client: Callable[[str], Any], now: da
     if expires_at is not None and expires_at - now <= EXPIRES_SOON_WITHIN:
         day = expires_at.astimezone(timezone.utc).date().isoformat()
         things.append(ThingToCheck('token-expires-soon:' + day,
-                                   'The maintainer token expires on %s. Create a new one and replace the secret before then.' % day))
+                                   'The token in `%s` expires on %s. Create a new one and replace the secret before then.'
+                                   % (TOKEN_SECRET_NAME, day)))
     return TokenStatus(usable=True, reason='', login=login, user_id=user_id,
                        identity='%s <%s+%s@users.noreply.github.com>' % (login, user_id, login),
                        expires_at=expires_at, things_to_check=things)

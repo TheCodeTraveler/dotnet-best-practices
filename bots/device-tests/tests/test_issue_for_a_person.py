@@ -6,10 +6,7 @@ from typing import Any, Dict, List, Optional
 
 from newest_xcode_and_os import issue_for_a_person as module
 from newest_xcode_and_os import token_owner
-from newest_xcode_and_os.errors import GitHubApiError
-from newest_xcode_and_os.markers import (CLOSED_BY_BOT_MARKER, ISSUE_MARKER, ISSUE_TITLE,
-                                                                     PULL_REQUEST_JOB_NAME, item_marker,
-                                                                     read_item_keys)
+from newest_xcode_and_os.markers import CLOSED_BY_BOT_MARKER, ISSUE_MARKER, ISSUE_TITLE, item_marker, read_item_keys
 from tests.helpers import FakeGitHub
 
 NOW = datetime(2026, 11, 22, 3, 7, tzinfo=timezone.utc)
@@ -37,7 +34,8 @@ def thing(key: str, text: str = 'Something to check.') -> Dict[str, str]:
 
 
 def plan_of(**parts: Any) -> Dict[str, Any]:
-    plan = {'safe_changes': [], 'things_to_check': [], 'source_problems': [], 'change_list_key': 'abcdef012345'}
+    plan = {'safe_changes': [], 'things_to_check': [], 'source_problems': [], 'change_list_key': 'abcdef012345',
+            'base': 'main'}
     plan.update(parts)
     return plan
 
@@ -69,11 +67,11 @@ class CollectItemsTests(unittest.TestCase):
 
     def test_unusable_token_turns_safe_changes_into_bump_not_opened(self) -> None:
         plan = plan_of(safe_changes=[{'file': '.github/workflows/shared.env', 'description': 'Xcode 27.2 -> 27.3'}])
-        decision = {'token': {'usable': False, 'reason': 'missing-scope'}, 'things_to_check': []}
-        items = module.collect_items(plan, decision, None, None, None, None, 'PATCH')
+        decision = {'token': {'usable': False, 'reason': 'no-push-access'}, 'things_to_check': []}
+        items = module.collect_items(plan, decision, None, None, None, 'PATCH')
         item = items.changes_for_a_person[0]
         self.assertEqual(item.key, 'bump-not-opened:abcdef012345')
-        self.assertIn('lacks the `workflow` or `public_repo` scope', item.text)
+        self.assertIn('has no push access', item.text)
         self.assertIn('`Xcode 27.2 -> 27.3`', item.text)
         self.assertEqual(item.patch, 'PATCH')
         self.assertIn('gh secret set XCODE_AND_OS_TOKEN', item.steps[0])
@@ -84,25 +82,18 @@ class CollectItemsTests(unittest.TestCase):
     def test_a_malformed_token_turns_safe_changes_into_bump_not_opened_with_its_own_phrase(self) -> None:
         plan = plan_of(safe_changes=[{'file': '.github/workflows/shared.env', 'description': 'Xcode 27.2 -> 27.3'}])
         decision = {'token': {'usable': False, 'reason': 'malformed'}, 'things_to_check': []}
-        items = module.collect_items(plan, decision, None, None, None, None, 'PATCH')
+        items = module.collect_items(plan, decision, None, None, None, 'PATCH')
         self.assertIn('has a line break, a space or another character no token has', items.changes_for_a_person[0].text)
 
     def test_usable_token_and_no_safe_changes_gives_no_bump_item(self) -> None:
         decision = {'token': {'usable': False, 'reason': 'missing'}}
         self.assertEqual(module.collect_items(plan_of(), decision, None, None, None, None).changes_for_a_person, [])
 
-    def test_failed_create_pull_request_gives_bump_not_pushed_with_error_line(self) -> None:
+    def test_failed_create_pull_request_gives_bump_not_pushed_and_the_failed_step(self) -> None:
         plan = plan_of(safe_changes=[{'file': 'f', 'description': 'd'}])
-        items = module.collect_items(plan, None, None, {'open_or_update': 'failure'}, None,
-                                     'remote: refusing to allow a token to update workflow')
-        item = next(i for i in items.changes_for_a_person if i.key.startswith('bump-not-pushed'))
-        self.assertIn("`remote: refusing to allow a token to update workflow`", item.text)
+        items = module.collect_items(plan, None, None, {'open_or_update': 'failure'}, None)
+        self.assertEqual([i.key for i in items.changes_for_a_person], ['bump-not-pushed:abcdef012345'])
         self.assertEqual([i.key for i in items.failures], ['failed-step:open-or-update'])
-
-    def test_missing_error_line_says_to_see_the_job_log(self) -> None:
-        plan = plan_of(safe_changes=[{'file': 'f', 'description': 'd'}])
-        items = module.collect_items(plan, None, None, {'open_or_update': 'failure'}, None, None)
-        self.assertIn('see the job log', items.changes_for_a_person[0].text)
 
     def test_only_failures_count_not_cancelled_or_skipped(self) -> None:
         results = {'plan-changes-extra': {'result': 'failure'}, 'read-latest-versions': {'result': 'cancelled'},
@@ -133,41 +124,6 @@ class ItemKeyAndSummaryTests(unittest.TestCase):
         self.assertEqual(module.IssueItem(key='a', section='x', text='First one. Second one.').summary(), 'First one.')
 
 
-class ReadPushErrorTests(unittest.TestCase):
-    JOBS = '/repos/o/r/actions/runs/4242/attempts/2/jobs'
-
-    def github(self, log: Any, jobs: Optional[List[Dict[str, Any]]] = None) -> FakeRepoGitHub:
-        jobs = jobs if jobs is not None else [{'id': 1, 'name': 'other'}, {'id': 9, 'name': PULL_REQUEST_JOB_NAME}]
-        return FakeRepoGitHub({'GET ' + self.JOBS: jobs, 'GET /repos/o/r/actions/jobs/9/logs': log})
-
-    def test_first_error_line_inside_the_create_pull_request_step(self) -> None:
-        log = '\n'.join([
-            '2026-11-22T03:00:00.0000000Z ##[group]Run something/else',
-            '2026-11-22T03:00:01.0000000Z ##[error]not this one',
-            '2026-11-22T03:00:02.0000000Z ##[group]Run peter-evans/create-pull-request@abc',
-            '2026-11-22T03:00:03.0000000Z ##[endgroup]',
-            '2026-11-22T03:00:04.0000000Z remote: ! refusing to allow a Personal Access Token to create or update workflow',
-            '2026-11-22T03:00:05.0000000Z ##[error]Process completed',
-            '2026-11-22T03:00:06.0000000Z ##[group]Run next step',
-            '2026-11-22T03:00:07.0000000Z ##[error]not this either'])
-        github = self.github(log)
-        error = module.read_push_error_from_job_log(github, 4242, 2, PULL_REQUEST_JOB_NAME)
-        self.assertEqual(error, 'remote: ! refusing to allow a Personal Access Token to create or update workflow')
-        self.assertEqual(github.calls[-1].path, '/repos/o/r/actions/jobs/9/logs')
-
-    def test_error_marker_is_removed_and_line_cut_to_300_characters(self) -> None:
-        log = '##[group]Run peter-evans/create-pull-request@abc\n##[error]' + 'x' * 400
-        error = module.read_push_error_from_job_log(self.github(log), 4242, 2, PULL_REQUEST_JOB_NAME)
-        self.assertEqual(error, 'x' * 300)
-
-    def test_none_when_no_line_job_or_log_is_missing(self) -> None:
-        quiet = '##[group]Run peter-evans/create-pull-request@abc\nall fine'
-        self.assertIsNone(module.read_push_error_from_job_log(self.github(quiet), 4242, 2, PULL_REQUEST_JOB_NAME))
-        self.assertIsNone(module.read_push_error_from_job_log(self.github(quiet, []), 4242, 2, PULL_REQUEST_JOB_NAME))
-        broken = GitHubApiError('GET', '/x', 410, 'gone')
-        self.assertIsNone(module.read_push_error_from_job_log(self.github(broken), 4242, 2, PULL_REQUEST_JOB_NAME))
-
-
 class RenderIssueBodyTests(unittest.TestCase):
     def items(self) -> module.Items:
         plan = plan_of(safe_changes=[{'file': 'f', 'description': 'd'}],
@@ -175,7 +131,7 @@ class RenderIssueBodyTests(unittest.TestCase):
                        source_problems=[{'key': 'source:branch-rules', 'source': 'branch-rules', 'message': 'boom',
                                          'family': 'x'}])
         decision = {'token': {'usable': False, 'reason': 'missing'}}
-        return module.collect_items(plan, decision, None, None, {'plan-changes': {'result': 'failure'}}, None,
+        return module.collect_items(plan, decision, None, None, {'plan-changes': {'result': 'failure'}},
                                     'diff --git a/x b/x\n+line\n')
 
     def test_four_sections_in_order_with_markers_and_header(self) -> None:
@@ -187,7 +143,7 @@ class RenderIssueBodyTests(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
         self.assertEqual(read_item_keys(body), ['bump-not-opened:abcdef012345', 'runner-label-deprecated:macos-15',
                                                 'source:branch-rules', 'failed-job:plan-changes'])
-        self.assertIn('1. Renew the token', body)
+        self.assertIn('1. Give the bot a token.', body)
         self.assertIn('\n2. Or apply the patch by hand', body)
         self.assertIn('<details><summary>Patch</summary>\n\n```diff\ndiff --git a/x b/x', body)
         self.assertIn('Nothing was changed from this source tonight.', body)
