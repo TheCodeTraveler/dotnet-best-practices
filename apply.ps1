@@ -259,7 +259,6 @@ foreach ($entry in @($paths.Keys)) {
     $goneEntries += $entry
 }
 
-# The paths after -Move.
 $newPaths = [Collections.Generic.Dictionary[string, string]]::new($paths, [StringComparer]::OrdinalIgnoreCase)
 $takenFiles = @(foreach ($layer in $presentLayers) { @(git -c core.quotePath=false ls-tree -r --name-only "${new}:layers/$layer") })
 $asked = @(foreach ($moveEntry in $moveEntries) {
