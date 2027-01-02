@@ -9,7 +9,7 @@ applyTo: '**/*.cs'
 
 ### Every change comes with tests
 <!-- since 2026-11-13 -->
-Every change to logic or public API comes with tests. A new or changed feature also gets a sample page, if the repo has a sample app. If you leave something out, the pull request says why. What a unit test can check belongs in the unit tests.
+Every change to logic or public API comes with tests. A new or changed feature also gets a sample page, if the repo has a sample app. If you leave something out, the pull request says why. What a unit test can check belongs in the unit tests. What only a platform can show gets a device test, when the repo has them (`device-tests.instructions.md`).
 
 Why: tests prove the behavior, and a sample shows other developers what changed.
 

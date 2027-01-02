@@ -19,6 +19,7 @@ This file holds the short list. The rest is in `.github/instructions/`, one file
 - Before you try to reproduce a CI failure or change CI, read `ci.instructions.md`, when it is there.
 - Before you open, update or review a pull request, open an issue, post a comment or publish a release, read `pull-requests.instructions.md`, when it is there.
 - When `ai-agents.instructions.md` is there, read it before you start.
+- When `device-tests.instructions.md` is there, a change that depends on what a platform does comes with a device test. Read that file before you change such code, also outside the device tests' folder.
 - The rules at the top of each file are the ones that are broken most often or cost the most.
 - In C# code, members follow a fixed order: see `csharp-style.instructions.md`, when it is there. Follow it in code you write. Don't comment on member order or formatting in a review.
 
