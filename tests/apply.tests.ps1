@@ -728,6 +728,518 @@ Test-Case 'A submodule in a folder whose name ends in proj does not stop the scr
     Assert-Exit (Invoke-Apply $target $source 'every-repo') 0
 }
 
+# A source with a layer that keeps projects in one folder, as the device-tests layer does.
+function New-FolderSource {
+    $source = New-Source
+    Set-Files $source @{
+        'layers/device/tests/Device/App/Tests.cs'   = Get-Lines 'one', 'a', 'b', 'c', 'd', 'e', 'two'
+        'layers/device/tests/Device/App/Old.cs'     = Get-Lines 'old'
+        'layers/device/tests/Device/Shared/Base.cs' = Get-Lines 'base'
+        'layers/device/tests/Device/build.props'    = Get-Lines '<Project />'
+    }
+    Save-Commit $source
+    $source
+}
+
+# A target that has the folder applied and committed.
+function New-FolderTarget([string] $source, [string] $layers = 'every-repo,device') {
+    $target = New-Repo
+    Assert-Exit (Invoke-Apply $target $source $layers) 0
+    Save-Commit $target 'apply'
+    $target
+}
+
+function Assert-Files([string] $root, [string[]] $there, [string[]] $notThere) {
+    $files = @(git -C $root -c core.quotePath=false ls-files)
+    foreach ($path in $there) { Assert ($files -ccontains $path -and (Test-Path -LiteralPath (Join-Path $root $path))) "Missing $path in:`n$($files -join "`n")" }
+    foreach ($path in $notThere) { Assert ($files -cnotcontains $path) "$path is there" }
+}
+
+function Get-RecordPaths([string] $root) {
+    @((Read-Record $root).paths.PSObject.Properties | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ';'
+}
+
+function Set-RecordPaths([string] $root, [hashtable] $paths) {
+    $record = Read-Record $root
+    $record | Add-Member -NotePropertyName paths -NotePropertyValue $paths -Force
+    Set-Files $root @{ '.github/best-practices.json' = $record | ConvertTo-Json }
+}
+
+# A run that stops must say why and leave the repo as it was.
+function Assert-Stops([string] $target, [string] $source, [string] $says, [string[]] $moreArguments, [string] $layers) {
+    $result = Invoke-Apply $target $source $layers $moreArguments
+    Assert-Exit $result 2
+    Assert-Says $result $says
+    Assert (!(git -C $target status --porcelain)) "Something changed:`n$($result.Output)"
+}
+
+$twoMoves = 'tests/Device/App=src/Lib.App,tests/Device=build/device'
+
+Test-Case '-Move moves a folder of a layer with all that is in it, and the next update lands there' {
+    $source = New-FolderSource
+    $target = New-FolderTarget $source
+    Set-Files $target @{
+        'tests/Device/App/Tests.cs' = Get-Lines 'ONE', 'a', 'b', 'c', 'd', 'e', 'two'
+        'tests/Device/App/Mine.cs'  = Get-Lines 'mine'
+    }
+    Save-Commit $target
+
+    $result = Invoke-Apply $target $source '' '-Move', $twoMoves
+
+    Assert-Exit $result 0
+    Assert-Says $result 'Moved (5)'
+    Assert-Says $result 'tests/Device/App/Tests.cs -> src/Lib.App/Tests.cs'
+    Assert-Says $result 'The changes are staged.'
+    $there = 'src/Lib.App/Tests.cs', 'src/Lib.App/Old.cs', 'src/Lib.App/Mine.cs', 'build/device/Shared/Base.cs', 'build/device/build.props'
+    Assert-Files $target $there 'tests/Device/App/Tests.cs', 'tests/Device/App/Mine.cs', 'tests/Device/build.props'
+    Assert ((Get-RecordPaths $target) -ceq 'tests/Device=build/device;tests/Device/App=src/Lib.App') "Wrong paths: $(Get-RecordPaths $target)"
+    Assert (!(git -C $target status --porcelain | Where-Object { $_ -match '^.[^ ]' })) 'Not everything is staged'
+    Save-Commit $target 'move'
+
+    Set-Files $source @{
+        'layers/device/tests/Device/App/Tests.cs'   = Get-Lines 'one', 'a', 'b', 'c', 'd', 'e', 'TWO'
+        'layers/device/tests/Device/App/New.cs'     = Get-Lines 'new'
+        'layers/device/tests/Device/Shared/Base.cs' = Get-Lines 'new base'
+        'layers/device/tests/Device/build.props'    = Get-Lines '<Project></Project>'
+    }
+    Invoke-Git -C $source rm --quiet layers/device/tests/Device/App/Old.cs
+    Save-Commit $source
+
+    $result = Invoke-Apply $target $source
+
+    Assert-Exit $result 0
+    Assert ((Read-File $target 'src/Lib.App/Tests.cs') -ceq (Get-Lines 'ONE', 'a', 'b', 'c', 'd', 'e', 'TWO')) 'Lost a change'
+    Assert-Files $target 'src/Lib.App/New.cs', 'src/Lib.App/Mine.cs' 'src/Lib.App/Old.cs'
+    Assert ((Read-File $target 'build/device/Shared/Base.cs') -eq (Get-Lines 'new base')) 'Not changed'
+    Assert ((Read-File $target 'build/device/build.props') -eq (Get-Lines '<Project></Project>')) 'Not changed'
+    Assert (!(git -C $target ls-files tests)) 'Something landed at the old place'
+    Save-Commit $target 'update'
+
+    Set-Files $source @{ 'layers/device/tests/Device/App/Tests.cs' = Get-Lines 'uno', 'a', 'b', 'c', 'd', 'e', 'TWO' }
+    Save-Commit $source
+
+    $result = Invoke-Apply $target $source
+
+    Assert-Exit $result 1
+    Assert-Says $result 'src/Lib.App/Tests.cs  (conflict'
+    Assert ((Read-File $target 'src/Lib.App/Tests.cs').Contains('<<<<<<<')) 'No conflict markers'
+}
+
+Test-Case '-Move on the first run adds the files at the chosen paths, also a single file' {
+    $source = New-FolderSource
+    $target = New-Repo
+
+    $result = Invoke-Apply $target $source 'device' '-Move', 'tests/Device/build.props=build/Device.props,tests/Device/App=src/Lib.App'
+
+    Assert-Exit $result 0
+    Assert-Files $target 'build/Device.props', 'src/Lib.App/Tests.cs', 'tests/Device/Shared/Base.cs' 'tests/Device/build.props', 'tests/Device/App/Tests.cs'
+    Save-Commit $target
+    Set-Files $source @{ 'layers/device/tests/Device/build.props' = Get-Lines '<Project></Project>' }
+    Save-Commit $source
+    Assert-Exit (Invoke-Apply $target $source) 0
+    Assert ((Read-File $target 'build/Device.props') -eq (Get-Lines '<Project></Project>')) 'Not changed'
+}
+
+Test-Case "On the first take of a layer, -Move leaves the repo's own files where they are, and later runs go on" {
+    $source = New-FolderSource
+    $target = New-Repo
+    Assert-Exit (Invoke-Apply $target $source 'every-repo') 0
+    Set-Files $target @{ 'tests/Device/build.props' = Get-Lines 'ours'; 'tests/Device/App/Mine.cs' = Get-Lines 'mine' }
+    Save-Commit $target
+
+    $result = Invoke-Apply $target $source 'device' '-Move', 'tests/Device=build/device'
+
+    Assert-Exit $result 0
+    Assert (!$result.Output.Contains('Moved (')) 'Something was moved'
+    Assert-Files $target 'tests/Device/build.props', 'tests/Device/App/Mine.cs', 'build/device/build.props', 'build/device/App/Tests.cs'
+    Save-Commit $target
+    Assert-Exit (Invoke-Apply $target $source) 0
+}
+
+Test-Case 'A folder can move again, and a longer entry keeps its files where it says' {
+    $source = New-FolderSource
+    $target = New-FolderTarget $source
+    Assert-Exit (Invoke-Apply $target $source '' '-Move', $twoMoves) 0
+    Save-Commit $target 'move'
+
+    $result = Invoke-Apply $target $source '' '-Move', 'tests/Device=eng/device'
+
+    Assert-Exit $result 0
+    Assert-Files $target 'eng/device/build.props', 'eng/device/Shared/Base.cs', 'src/Lib.App/Tests.cs' 'build/device/build.props'
+    Assert ((Get-RecordPaths $target) -ceq 'tests/Device=eng/device;tests/Device/App=src/Lib.App') "Wrong paths: $(Get-RecordPaths $target)"
+}
+
+Test-Case 'Two entries can share a folder, and each moves only its own files' {
+    $source = New-FolderSource
+    $target = New-FolderTarget $source
+    Assert-Exit (Invoke-Apply $target $source '' '-Move', 'tests/Device/App=src/Lib') 0
+    Save-Commit $target 'move'
+    Assert-Exit (Invoke-Apply $target $source '' '-Move', 'tests/Device=src/Lib') 0
+    Save-Commit $target 'move'
+
+    $result = Invoke-Apply $target $source '' '-Move', 'tests/Device=eng/device'
+
+    Assert-Exit $result 0
+    Assert-Files $target 'eng/device/build.props', 'eng/device/Shared/Base.cs', 'src/Lib/Tests.cs' 'src/Lib/build.props'
+}
+
+Test-Case '-Move removes the folders that it empties, and no others' {
+    $source = New-FolderSource
+    # A dot makes a folder hidden, which Remove-Item alone refuses to delete.
+    Set-Files $source @{ 'layers/device/tests/Device/.config/tools.json' = Get-Lines '{}' }
+    Save-Commit $source
+    $target = New-FolderTarget $source
+    Assert-Exit (Invoke-Apply $target $source '' '-Move', 'tests/Device=build/device') 0
+    Assert (!(Test-Path (Join-Path $target 'tests'))) 'Empty folders are left'
+
+    $target = New-FolderTarget $source
+    Set-Files $target @{ '.gitignore' = Get-Lines 'obj/'; 'tests/Device/App/obj/built.txt' = 'x' }
+    Save-Commit $target
+    New-Item -ItemType Directory (Join-Path $target 'tests/Empty') | Out-Null
+    Assert-Exit (Invoke-Apply $target $source '' '-Move', 'tests/Device=build/device') 0
+    Assert (!(Test-Path (Join-Path $target 'tests/Device/Shared'))) 'An empty folder is left'
+    Assert (Test-Path (Join-Path $target 'tests/Device/App/obj/built.txt')) 'An ignored file is gone'
+    Assert (Test-Path (Join-Path $target 'tests/Empty')) 'A folder that was empty before is gone'
+}
+
+Test-Case 'The report lists the moved files in order' {
+    $source = New-FolderSource
+    # Enough files that a random order is never the right one by chance.
+    $files = @{}
+    foreach ($number in 10..21) { $files["layers/device/tests/Device/Many/$number.cs"] = Get-Lines "$number" }
+    Set-Files $source $files
+    Save-Commit $source
+    $target = New-FolderTarget $source
+
+    $result = Invoke-Apply $target $source '' '-Move', 'tests/Device=build/device'
+
+    Assert-Exit $result 0
+    $listed = [string[]] @($result.Output -split "`r?`n" | Where-Object { $_ -like '  * -> *' })
+    $sorted = [string[]] $listed.Clone()
+    [Array]::Sort($sorted, [StringComparer]::Ordinal)
+    Assert ($listed.Count -eq 16 -and ($listed -join "`n") -ceq ($sorted -join "`n")) "Not in order:`n$($result.Output)"
+}
+
+Test-Case '-Move back to the path of the layer leaves no paths in the record' {
+    $source = New-FolderSource
+    $target = New-FolderTarget $source
+    Assert-Exit (Invoke-Apply $target $source '' '-Move', 'tests/Device=build/device') 0
+    Save-Commit $target 'move'
+
+    $result = Invoke-Apply $target $source '' '-Move', 'tests/Device=tests/Device'
+
+    Assert-Exit $result 0
+    Assert-Files $target 'tests/Device/App/Tests.cs', 'tests/Device/build.props' 'build/device/build.props'
+    Assert (!(Read-File $target '.github/best-practices.json').Contains('"paths"')) 'The record still has paths'
+}
+
+Test-Case '-Move only records the paths of files that a person already moved' {
+    $source = New-FolderSource
+    $target = New-FolderTarget $source
+    New-Item -ItemType Directory (Join-Path $target 'src') | Out-Null
+    Invoke-Git -C $target mv tests/Device/App src/Lib.App
+    Set-Files $target @{ 'src/Lib.App/Mine.cs' = Get-Lines 'mine' }
+    Save-Commit $target
+
+    $result = Invoke-Apply $target $source '' '-Move', 'tests/Device/App=src/Lib.App'
+
+    Assert-Exit $result 0
+    Assert (!$result.Output.Contains('Moved (')) 'Something was moved'
+    Assert ((Get-RecordPaths $target) -ceq 'tests/Device/App=src/Lib.App') "Wrong paths: $(Get-RecordPaths $target)"
+    Assert ((git -C $target diff --cached --name-only) -eq '.github/best-practices.json') 'Changed more than the record'
+}
+
+Test-Case 'Paths with Windows separators work, and the record keeps them with forward slashes' {
+    $source = New-FolderSource
+    $target = New-Repo @{ '.github/best-practices.json' = '{ "paths": { "tests\\Device\\App\\": ".\\src\\Lib.App" } }' }
+
+    $result = Invoke-Apply $target $source 'device' '-Move', 'tests\Device\Shared=src\Lib.Shared\'
+
+    Assert-Exit $result 0
+    Assert-Files $target 'src/Lib.App/Tests.cs', 'src/Lib.Shared/Base.cs'
+    Assert ((Get-RecordPaths $target) -ceq 'tests/Device/App=src/Lib.App;tests/Device/Shared=src/Lib.Shared') "Wrong paths: $(Get-RecordPaths $target)"
+}
+
+Test-Case 'The record keeps its paths in the same order on every computer' {
+    $source = New-FolderSource
+    $target = New-Repo
+
+    $result = Invoke-Apply $target $source 'device' '-Move', 'tests/Device/build.props=build/device.props,tests/Device/Shared=src/Lib.Shared'
+
+    Assert-Exit $result 0
+    Assert ((Get-RecordPaths $target) -ceq 'tests/Device/Shared=src/Lib.Shared;tests/Device/build.props=build/device.props') "Wrong order: $(Get-RecordPaths $target)"
+}
+
+Test-Case '-Move changes nothing when something else is at the new path' {
+    $source = New-FolderSource
+    $target = New-FolderTarget $source
+    Set-Files $target @{
+        'src/Other/Tests.cs' = Get-Lines 'another file'
+        'src/Lib/Keep.cs'    = Get-Lines 'keep'
+        '.gitignore'         = Get-Lines 'ignored.props'
+        'notes'              = Get-Lines 'a file'
+        'tests/Unit/Unit.cs' = Get-Lines 'unit tests'
+    }
+    $outside = (New-Item -ItemType Directory (Join-Path $workFolder 'outside')).FullName
+    # A junction on Windows, where a link to a folder needs no extra rights.
+    New-Item -ItemType ($IsWindows ? 'Junction' : 'SymbolicLink') -Path (Join-Path $target 'link') -Value $outside | Out-Null
+    Save-Commit $target
+    Set-Files $target @{ 'ignored.props' = Get-Lines 'ignored' }
+
+    foreach ($case in @(
+            @{ Move = 'tests/Device/App=src/Other'; Says = "Can't move tests/Device/App/Tests.cs to src/Other/Tests.cs" }
+            @{ Move = 'tests/Device/App=src/Lib'; Says = 'src/Lib already has other files, such as src/Lib/Keep.cs' }
+            @{ Move = 'tests/Device=src'; Says = 'src already has other files' }
+            @{ Move = 'tests/Device=tests'; Says = 'tests already has other files, such as tests/Unit/Unit.cs' }
+            @{ Move = 'tests/Device/build.props=ignored.props'; Says = 'something is already there' }
+            @{ Move = 'tests/Device/build.props=AGENTS.md'; Says = "'paths' puts two files at" }
+            @{ Move = 'tests/Device/App=notes'; Says = 'something is already there' }
+            @{ Move = 'tests/Device/App=link/App'; Says = 'link is a link' }
+        )) {
+        Assert-Stops $target $source $case.Says '-Move', $case.Move
+    }
+    Assert ((Read-File $target 'ignored.props') -eq (Get-Lines 'ignored')) 'The ignored file changed'
+    # A layer that the repo doesn't have yet moves nothing, and still doesn't go through the link.
+    Assert-Stops $target $source 'link is a link' '-Move', 'eng/devices.ps1=link/devices.ps1' -layers 'maui'
+    Assert (!(Get-ChildItem $outside -Force)) 'Something landed outside the repo'
+}
+
+Test-Case 'Two files of the layers at one place, or a file where a folder belongs, stop the run' {
+    $source = New-FolderSource
+    $target = New-Repo
+    Set-Files $target @{ 'kept.txt' = 'x' }
+    Save-Commit $target
+
+    foreach ($case in @(
+            @{ Move = 'tests/Device/build.props=agents.md'; Says = "'paths' puts two files at" }
+            @{ Move = 'tests/Device/App=src/Lib,tests/Device/Shared/Base.cs=src/lib/tests.cs'; Says = "'paths' puts two files at" }
+            @{ Move = 'tests/Device/build.props=AGENTS.md/build.props'; Says = 'both at a file and at a folder' }
+        )) {
+        Assert-Stops $target $source $case.Says '-Move', $case.Move -layers 'every-repo,device'
+    }
+}
+
+Test-Case 'A mistyped entry or a path that leaves the repo stops the run' {
+    $source = New-FolderSource
+    $target = New-FolderTarget $source
+
+    foreach ($case in @(
+            @{ Move = 'tests/Device'; Says = '-Move takes <path in the layer>=<path in this repo>' }
+            @{ Move = 'tests/Device=../out'; Says = '-Move takes' }
+            @{ Move = 'tests/Device=C:\out'; Says = '-Move takes' }
+            @{ Move = 'tests/Device=/out'; Says = '-Move takes' }
+            @{ Move = '/tests/Device=src'; Says = '-Move takes' }
+            @{ Move = 'tests/Device=src//out'; Says = '-Move takes' }
+            @{ Move = 'tests/Device=.git/out'; Says = '-Move takes' }
+            @{ Move = 'tests/Device='; Says = '-Move takes' }
+            @{ Move = 'tests/Devices=src'; Says = "No layer that this repo takes has 'tests/Devices'" }
+            @{ Move = 'eng/devices.ps1=src/devices.ps1'; Says = "No layer that this repo takes has 'eng/devices.ps1'" }
+            @{ Move = 'tests/Device=Tests/device'; Says = "-Move can't change only upper and lower case" }
+            @{ Move = 'tests/Device/build.props=build/'; Says = 'is a file. Write its whole new path, such as build/build.props' }
+        )) {
+        Assert-Stops $target $source $case.Says '-Move', $case.Move
+    }
+    foreach ($case in @(
+            @{ Paths = @{ 'tests/Devices' = 'src' }; Says = "has 'tests/Devices', which no layer has" }
+            @{ Paths = @{ 'tests/Device' = '../out' }; Says = 'points outside this repo' }
+            @{ Paths = @{ 'tests/Device' = 'src//out' }; Says = 'points outside this repo' }
+            @{ Paths = @{ 'tests/Device' = '' }; Says = 'points outside this repo' }
+            @{ Paths = @{ 'tests/Device' = 'a'; 'tests\Device' = 'b' }; Says = 'repeats an entry' }
+        )) {
+        Set-RecordPaths $target $case.Paths
+        Save-Commit $target
+        Assert-Stops $target $source $case.Says
+    }
+}
+
+Test-Case 'Paths changed by hand stop the run while a file is still at an old place' {
+    $source = New-FolderSource
+    $target = New-FolderTarget $source
+    Set-Files $source @{ 'layers/device/tests/Device/App/Tests.cs' = Get-Lines 'uno', 'a', 'b', 'c', 'd', 'e', 'two' }
+    Save-Commit $source
+
+    # The first entry, written by hand.
+    Set-RecordPaths $target @{ 'tests/Device/App' = 'src/Lib.App' }
+    Save-Commit $target
+    Assert-Stops $target $source 'tests/Device/App/Tests.cs -> src/Lib.App/Tests.cs'
+
+    # The same entry with the move done by hand as well.
+    New-Item -ItemType Directory (Join-Path $target 'src') | Out-Null
+    Invoke-Git -C $target mv tests/Device/App src/Lib.App
+    Save-Commit $target
+    $result = Invoke-Apply $target $source
+    Assert-Exit $result 0
+    Assert ((Read-File $target 'src/Lib.App/Tests.cs').StartsWith('uno')) 'Not updated'
+    Save-Commit $target 'update'
+
+    # Another path, and no entry at all.
+    Set-RecordPaths $target @{ 'tests/Device/App' = 'src/Other' }
+    Save-Commit $target
+    Assert-Stops $target $source 'src/Lib.App/Tests.cs -> src/Other/Tests.cs'
+    Set-RecordPaths $target @{}
+    Save-Commit $target
+    Assert-Stops $target $source 'src/Lib.App/Tests.cs -> tests/Device/App/Tests.cs'
+
+    # A file that was deleted at its place is not one that is left behind.
+    Set-RecordPaths $target @{ 'tests/Device/App' = 'src/Lib.App' }
+    Invoke-Git -C $target rm --quiet src/Lib.App/Old.cs
+    Save-Commit $target
+    Assert-Exit (Invoke-Apply $target $source) 0
+}
+
+Test-Case "A repo's own files move with their folder and are still left alone" {
+    $source = New-FolderSource
+    $target = New-Repo @{ 'tests/Device/build.props' = Get-Lines 'ours'; 'tests/Device/Shared/Base.cs' = Get-Lines 'ours too' }
+    Assert-Exit (Invoke-Apply $target $source 'device') 1
+    Save-Commit $target
+
+    $result = Invoke-Apply $target $source '' '-Move', 'tests/Device=build/device'
+
+    Assert-Exit $result 0
+    $own = (Read-Record $target).ownFiles | Sort-Object
+    Assert (($own -join ',') -ceq 'build/device/build.props,build/device/Shared/Base.cs') "Wrong ownFiles: $own"
+    Save-Commit $target 'move'
+    Set-Files $source @{ 'layers/device/tests/Device/build.props' = Get-Lines 'theirs' }
+    Save-Commit $source
+
+    $result = Invoke-Apply $target $source
+
+    Assert-Exit $result 0
+    Assert-Says $result 'build/device/build.props  (See the change: git diff '
+    Assert-Says $result ':layers/device/tests/Device/build.props'
+    Assert ((Read-File $target 'build/device/build.props') -eq (Get-Lines 'ours')) 'Its own file was changed'
+}
+
+Test-Case 'A file of your own at the place that a moved file left does not stop the run' {
+    $source = New-FolderSource
+    $target = New-FolderTarget $source
+    Assert-Exit (Invoke-Apply $target $source '' '-Move', 'AGENTS.md=docs/Shared.md') 0
+    Save-Commit $target 'move'
+    Set-Files $target @{ 'AGENTS.md' = Get-Lines 'mine' }
+    Save-Commit $target
+    Set-Files $source @{ 'layers/every-repo/AGENTS.md' = Get-Lines 'RULE one', 'a', 'b', 'c', 'd', 'e', 'rule two' }
+    Save-Commit $source
+
+    $result = Invoke-Apply $target $source
+
+    Assert-Exit $result 0
+    Assert ((Read-File $target 'docs/Shared.md').StartsWith('RULE one')) 'Not updated'
+    Assert ((Read-File $target 'AGENTS.md') -eq (Get-Lines 'mine')) 'Its own file was changed'
+}
+
+Test-Case 'An entry under ownFiles that is left at the old place does not stop updates of the moved file' {
+    $source = New-FolderSource
+    $target = New-FolderTarget $source
+    Assert-Exit (Invoke-Apply $target $source '' '-Move', 'AGENTS.md=docs/Shared.md') 0
+    Save-Commit $target 'move'
+    # The repo had a file of its own there, listed it, and deleted it again.
+    $record = Read-Record $target
+    $record.ownFiles = @('AGENTS.md')
+    Set-Files $target @{ '.github/best-practices.json' = $record | ConvertTo-Json }
+    Save-Commit $target
+    Set-Files $source @{ 'layers/every-repo/AGENTS.md' = Get-Lines 'RULE one', 'a', 'b', 'c', 'd', 'e', 'rule two' }
+    Save-Commit $source
+
+    $result = Invoke-Apply $target $source
+
+    Assert-Exit $result 0
+    Assert ((Read-File $target 'docs/Shared.md').StartsWith('RULE one')) 'Not updated'
+    Assert (((Read-Record $target).ownFiles -join ',') -ceq 'AGENTS.md') "Wrong ownFiles: $((Read-Record $target).ownFiles)"
+}
+
+Test-Case 'An own file that a person moved by hand stays their own' {
+    $source = New-FolderSource
+    $target = New-Repo @{ 'tests/Device/build.props' = Get-Lines 'ours' }
+    Assert-Exit (Invoke-Apply $target $source 'device') 1
+    Save-Commit $target
+    Invoke-Git -C $target mv tests/Device/build.props ours.props
+    Set-RecordPaths $target @{ 'tests/Device/build.props' = 'ours.props' }
+    Save-Commit $target
+    Set-Files $source @{ 'layers/device/tests/Device/build.props' = Get-Lines 'theirs' }
+    Save-Commit $source
+
+    $result = Invoke-Apply $target $source
+
+    Assert-Exit $result 0
+    Assert (((Read-Record $target).ownFiles -join ',') -ceq 'ours.props') "Wrong ownFiles: $((Read-Record $target).ownFiles)"
+    Assert ((Read-File $target 'ours.props') -eq (Get-Lines 'ours')) 'Its own file was changed'
+}
+
+Test-Case '-Move after a move by hand keeps an own file as own' {
+    $source = New-FolderSource
+    $target = New-Repo @{ 'tests/Device/build.props' = Get-Lines 'ours' }
+    Assert-Exit (Invoke-Apply $target $source 'device') 1
+    Save-Commit $target
+    Invoke-Git -C $target mv tests/Device/build.props ours.props
+    Save-Commit $target
+
+    $result = Invoke-Apply $target $source '' '-Move', 'tests/Device/build.props=ours.props'
+
+    Assert-Exit $result 0
+    Assert (((Read-Record $target).ownFiles -join ',') -ceq 'ours.props') "Wrong ownFiles: $((Read-Record $target).ownFiles)"
+    Assert ((Read-File $target 'ours.props') -eq (Get-Lines 'ours')) 'Its own file was changed'
+}
+
+Test-Case 'A path with other upper and lower case than the folder of the repo takes the case of the repo' {
+    $source = New-FolderSource
+    $target = New-FolderTarget $source
+    Assert-Exit (Invoke-Apply $target $source '' '-Move', 'tests/Device/App=src/Lib.App') 0
+    Save-Commit $target 'move'
+    Set-RecordPaths $target @{ 'tests/device/app' = 'SRC/lib.app' }
+    Save-Commit $target
+    Set-Files $source @{ 'layers/device/tests/Device/App/New.cs' = Get-Lines 'new' }
+    Save-Commit $source
+
+    $result = Invoke-Apply $target $source
+
+    Assert-Exit $result 0
+    Assert-Files $target 'src/Lib.App/New.cs', 'src/Lib.App/Tests.cs'
+}
+
+Test-Case 'A folder that the layers no longer have is removed where it is, and so is its entry' {
+    $source = New-FolderSource
+    $target = New-FolderTarget $source
+    Assert-Exit (Invoke-Apply $target $source '' '-Move', 'tests/Device/Shared=src/Lib.Shared') 0
+    Save-Commit $target 'move'
+    Invoke-Git -C $source mv layers/device/tests/Device/Shared layers/device/tests/Device/Common
+    Save-Commit $source
+
+    $result = Invoke-Apply $target $source
+
+    Assert-Exit $result 1
+    Assert-Says $result "the layers no longer have 'tests/Device/Shared'"
+    Assert-Files $target 'tests/Device/Common/Base.cs' 'src/Lib.Shared/Base.cs'
+    Assert (!(Read-File $target '.github/best-practices.json').Contains('"paths"')) 'The entry is still there'
+    Save-Commit $target 'update'
+    Assert-Exit (Invoke-Apply $target $source) 0
+}
+
+Test-Case "A layer's MSBuild part that paths keeps somewhere else is listed until something imports it" {
+    $source = New-Source
+    Set-Files $source @{
+        'layers/library/eng/library.layer.props' = Get-Lines '<Project />'
+        'layers/dotnet/Directory.Build.props'    = Get-Lines '<Project><Import Project="eng/*.layer.props" /></Project>'
+    }
+    Save-Commit $source
+    $target = New-Repo
+
+    $result = Invoke-Apply $target $source 'dotnet,library' '-Move', 'eng/library.layer.props=build/library.props'
+
+    Assert-Exit $result 1
+    Assert-Says $result 'build/library.props  (nothing imports it, so it does nothing. Import build/library.props'
+    Set-Files $target @{ 'Directory.Build.targets' = Get-Lines '<Project><Import Project="build/library.props" /></Project>' }
+    Save-Commit $target
+    Assert-Exit (Invoke-Apply $target $source) 0
+}
+
+# The update bot has to see the earlier records, or it misses paths that were changed by hand.
+Test-Case 'The update bot checks out the history that apply.ps1 reads' {
+    $workflow = (Get-Content (Join-Path $repoRoot 'layers/github/.github/workflows/best-practices-updates.yml') -Raw).ReplaceLineEndings("`n")
+    $applyJob = [regex]::Match($workflow, "(?ms)^  apply:`n.*?^  pull-request:").Value
+
+    Assert ($applyJob -match 'fetch-depth: 0\n') 'A shallow checkout'
+}
+
 # The repo's own layers, as they are on disk now.
 $realSource = New-Repo
 Copy-Item (Join-Path $repoRoot 'layers') $realSource -Recurse -Force
