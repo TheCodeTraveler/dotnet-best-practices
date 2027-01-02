@@ -895,9 +895,11 @@ Test-Case '-Move removes the folders that it empties, and no others' {
     $target = New-FolderTarget $source
     Set-Files $target @{ '.gitignore' = Get-Lines 'obj/'; 'tests/Device/App/obj/built.txt' = 'x' }
     Save-Commit $target
+    New-Item -ItemType Directory (Join-Path $target 'tests/Empty') | Out-Null
     Assert-Exit (Invoke-Apply $target $source '' '-Move', 'tests/Device=build/device') 0
     Assert (!(Test-Path (Join-Path $target 'tests/Device/Shared'))) 'An empty folder is left'
     Assert (Test-Path (Join-Path $target 'tests/Device/App/obj/built.txt')) 'An ignored file is gone'
+    Assert (Test-Path (Join-Path $target 'tests/Empty')) 'A folder that was empty before is gone'
 }
 
 Test-Case 'The report lists the moved files in order' {
@@ -1143,6 +1145,24 @@ Test-Case 'An entry under ownFiles that is left at the old place does not stop u
     Assert-Exit $result 0
     Assert ((Read-File $target 'docs/Shared.md').StartsWith('RULE one')) 'Not updated'
     Assert (((Read-Record $target).ownFiles -join ',') -ceq 'AGENTS.md') "Wrong ownFiles: $((Read-Record $target).ownFiles)"
+}
+
+Test-Case 'An own file that a person moved by hand stays their own' {
+    $source = New-FolderSource
+    $target = New-Repo @{ 'tests/Device/build.props' = Get-Lines 'ours' }
+    Assert-Exit (Invoke-Apply $target $source 'device') 1
+    Save-Commit $target
+    Invoke-Git -C $target mv tests/Device/build.props ours.props
+    Set-RecordPaths $target @{ 'tests/Device/build.props' = 'ours.props' }
+    Save-Commit $target
+    Set-Files $source @{ 'layers/device/tests/Device/build.props' = Get-Lines 'theirs' }
+    Save-Commit $source
+
+    $result = Invoke-Apply $target $source
+
+    Assert-Exit $result 0
+    Assert (((Read-Record $target).ownFiles -join ',') -ceq 'ours.props') "Wrong ownFiles: $((Read-Record $target).ownFiles)"
+    Assert ((Read-File $target 'ours.props') -eq (Get-Lines 'ours')) 'Its own file was changed'
 }
 
 Test-Case '-Move after a move by hand keeps an own file as own' {

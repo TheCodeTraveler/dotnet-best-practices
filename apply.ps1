@@ -299,8 +299,8 @@ if ($record.commit -and ($paths.Count -or (git log -1 --no-show-signature --form
         catch { continue }
         # A record without a commit was written by hand before the first run, so no file was ever there.
         if (!$past.commit) { continue }
-        $json = "$($past.layers)$($past.paths | ConvertTo-Json -Compress)"
-        if (!$pastRecords.ContainsKey($json)) { $pastRecords[$json] = @{ Layers = @($past.layers); Paths = Read-Paths $past -SkipBadEntries } }
+        $json = $past.layers, $past.ownFiles, $past.paths | ConvertTo-Json -Compress
+        if (!$pastRecords.ContainsKey($json)) { $pastRecords[$json] = @{ Layers = @($past.layers); OwnFiles = @($past.ownFiles); Paths = Read-Paths $past -SkipBadEntries } }
     }
     $places = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($file in $formerFiles) { [void] $places.Add((Resolve-RepoPath $file $paths)) }
@@ -313,6 +313,9 @@ if ($record.commit -and ($paths.Count -or (git log -1 --no-show-signature --form
                 if ($places.Contains($former)) { continue }
                 # With a file at the new place, the one at the old place is another file of this repo.
                 if ($tracked.ContainsKey($former) -and !$tracked.ContainsKey($place) -and $former -notin $ownFiles) { "$($tracked[$former]) -> $place" }
+                # A person moved their own file, so it stays their own. An entry added after the layer's file had moved is about another file.
+                $ownIndex = $ownFiles.FindIndex([Predicate[string]] { param($own) $own -eq $former })
+                if ($ownIndex -ge 0 -and $former -in $past.OwnFiles -and !$tracked.ContainsKey($former) -and $tracked.ContainsKey($place)) { $ownFiles[$ownIndex] = $tracked[$place] }
             }
         })
     if ($leftBehind) {
