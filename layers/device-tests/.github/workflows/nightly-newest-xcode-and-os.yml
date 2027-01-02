@@ -1,0 +1,322 @@
+name: Nightly newest Xcode and OS
+
+# Keeps the device tests on the newest Xcode, Android and Ubuntu and Windows runner images. What CI can judge goes into one
+# pull request. It auto-merges only when a ruleset requires the check "Device Tests", and GitHub Actions approves it if the
+# ruleset asks for a review. Anything else goes into one issue, which says what to do.
+#
+# The bot is in bots/device-tests/ of https://github.com/TheCodeTraveler/dotnet-best-practices, taken at the commit in
+# .github/best-practices.json. To stop it, delete this file; updates don't bring it back.
+#
+# Without a token it changes no file and opens no pull request. The token is a fine-grained personal access token for this
+# repository only, with read and write access to Contents, Pull requests and Workflows. Store it in the secret
+# XCODE_AND_OS_TOKEN of the environment xcode-and-os, and let only the default branch use that environment. GITHUB_TOKEN can't
+# push workflow files, and its pull requests start no CI.
+on:
+    schedule:
+        # Not on the hour, when GitHub delays scheduled runs the most. New workload sets usually come out 18:00-20:00 UTC.
+        -   cron: '17 2 * * *'
+    workflow_dispatch:
+        inputs:
+            dry-run:
+                description: 'Only show the plan in the run summary: open, update, approve, merge and report nothing'
+                required: false
+                type: boolean
+                default: false
+            reopen-rejected:
+                description: 'Propose again the changes of pull requests that a person closed'
+                required: false
+                type: boolean
+                default: false
+
+permissions: {}
+
+# Queued, not cancelled: a cancelled run could leave a pushed branch without its approval, or the issue out of date.
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: false
+
+env:
+    BOT_BRANCH: automation/newest-xcode-and-os/${{ github.ref_name }}
+
+jobs:
+    read-latest-versions:
+        name: Read the newest Android, Xcode and runner versions
+        runs-on: ubuntu-latest
+        permissions:
+            contents: read
+        timeout-minutes: 15
+        outputs:
+            macos-labels-to-inspect: ${{ steps.read.outputs.macos-labels-to-inspect }}
+        steps:
+            -   name: Checkout code
+                uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+                with:
+                    ref: ${{ github.sha }}
+                    persist-credentials: false
+
+            -   name: Load the bot
+                uses: ./.github/actions/load-xcode-and-os-bot
+
+            -   name: Read the Android index, the workload sets, the runner images and the branch rules
+                id: read
+                env:
+                    GITHUB_TOKEN: ${{ github.token }}
+                run: python3 -I "$XCODE_AND_OS_BOT" read-latest-versions --repo-root . --base "$GITHUB_REF_NAME" --out "$RUNNER_TEMP/latest-versions"
+
+            -   name: Upload what was read
+                uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+                with:
+                    name: latest-versions
+                    path: ${{ runner.temp }}/latest-versions
+                    retention-days: 14
+
+    inspect-macos-runner-image:
+        name: Inspect the macOS runner image ${{ matrix.label }}
+        needs: read-latest-versions
+        if: ${{ needs.read-latest-versions.outputs.macos-labels-to-inspect != '' && needs.read-latest-versions.outputs.macos-labels-to-inspect != '[]' }}
+        strategy:
+            fail-fast: false
+            matrix:
+                label: ${{ fromJSON(needs.read-latest-versions.outputs.macos-labels-to-inspect) }}
+        runs-on: ${{ matrix.label }}
+        permissions:
+            contents: read
+        timeout-minutes: 20
+        steps:
+            -   name: Checkout the record and the actions
+                uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+                with:
+                    ref: ${{ github.sha }}
+                    sparse-checkout: .github
+                    persist-credentials: false
+
+            -   name: Load the bot
+                uses: ./.github/actions/load-xcode-and-os-bot
+
+            -   name: List the Xcode apps, simulator runtimes and .NET SDKs
+                env:
+                    LABEL: ${{ matrix.label }}
+                run: python3 -I "$XCODE_AND_OS_BOT" inspect-macos-runner-image --label "$LABEL" --out "$RUNNER_TEMP/macos-runner-images/$LABEL.json"
+
+            -   name: Upload the list
+                uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+                with:
+                    name: macos-runner-image-${{ matrix.label }}
+                    path: ${{ runner.temp }}/macos-runner-images
+                    retention-days: 14
+
+    plan-changes:
+        name: Plan the version changes
+        needs: [ read-latest-versions, inspect-macos-runner-image ]
+        # Also when the job above was skipped, because the repo has no Apple job, or failed: the plan reports a missing list.
+        if: ${{ !cancelled() && needs.read-latest-versions.result == 'success' }}
+        runs-on: ubuntu-latest
+        permissions:
+            contents: read
+            pull-requests: read
+            checks: read
+            statuses: read
+        timeout-minutes: 10
+        steps:
+            -   name: Checkout code
+                uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+                with:
+                    ref: ${{ github.sha }}
+                    persist-credentials: false
+
+            -   name: Load the bot
+                uses: ./.github/actions/load-xcode-and-os-bot
+
+            -   name: Download what was read
+                uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+                with:
+                    name: latest-versions
+                    path: ${{ runner.temp }}/latest-versions
+
+            # A job that never ran leaves no artifact, and the planner reports that runner's list as missing.
+            -   name: Download the runner software lists
+                continue-on-error: true
+                uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+                with:
+                    pattern: macos-runner-image-*
+                    merge-multiple: true
+                    path: ${{ runner.temp }}/macos-runner-images
+
+            -   name: Plan the changes
+                id: plan
+                env:
+                    GITHUB_TOKEN: ${{ github.token }}
+                    REOPEN_REJECTED: ${{ inputs.reopen-rejected == true }}
+                    RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+                run: >-
+                    python3 -I "$XCODE_AND_OS_BOT" plan-changes --repo-root . --base "$GITHUB_REF_NAME" --base-sha "$GITHUB_SHA"
+                    --bot-branch "$BOT_BRANCH" --latest-versions "$RUNNER_TEMP/latest-versions" --macos-runner-images "$RUNNER_TEMP/macos-runner-images"
+                    --reopen-rejected "$REOPEN_REJECTED" --run-url "$RUN_URL" --out "$RUNNER_TEMP/plan"
+
+            -   name: Show the plan in the run summary
+                run: cat "$RUNNER_TEMP/plan/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+            -   name: Upload the plan
+                uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+                with:
+                    name: plan
+                    path: ${{ runner.temp }}/plan
+                    retention-days: 14
+
+            # In other runs update-issue-for-a-person reports the problem and fails the run after updating the issue.
+            -   name: Fail a dry run that hit a problem reading a source
+                if: ${{ inputs.dry-run && steps.plan.outputs.has-source-problems == 'true' }}
+                run: exit 1
+
+    open-or-update-pull-request:
+        name: Open or update the bump pull request, then turn on auto-merge and approve it
+        needs: plan-changes
+        # A run on another branch, for example to try a change, only plans. inputs.dry-run is empty on a schedule.
+        if: >-
+            ${{ !cancelled() && needs.plan-changes.result == 'success' && !inputs.dry-run &&
+            (github.event_name == 'schedule' || github.ref_name == github.event.repository.default_branch) }}
+        runs-on: ubuntu-latest
+        # Holds XCODE_AND_OS_TOKEN; only the default branch may use it.
+        environment: xcode-and-os
+        permissions:
+            # contents: write lets GitHub Actions turn on auto-merge and merge a pull request that is already approved and green.
+            contents: write
+            pull-requests: write
+            checks: read
+            statuses: read
+            # The pull request's timeline shows whether a person turned auto-merge off.
+            issues: read
+        timeout-minutes: 20
+        steps:
+            -   name: Checkout code
+                uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+                with:
+                    ref: ${{ github.sha }}
+                    # create-pull-request sets its own credentials from its token input.
+                    persist-credentials: false
+
+            -   name: Load the bot
+                uses: ./.github/actions/load-xcode-and-os-bot
+
+            -   name: Download the plan
+                uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+                with:
+                    name: plan
+                    path: ${{ runner.temp }}/plan
+
+            # The token is used here only to read its owner, push access and expiry date.
+            -   name: Check the token and decide what to do with the pull request
+                id: decide
+                env:
+                    XCODE_AND_OS_TOKEN: ${{ secrets.XCODE_AND_OS_TOKEN }}
+                    GITHUB_TOKEN: ${{ github.token }}
+                run: >-
+                    python3 -I "$XCODE_AND_OS_BOT" decide-pull-request-update --plan "$RUNNER_TEMP/plan" --base "$GITHUB_REF_NAME"
+                    --base-sha "$GITHUB_SHA" --bot-branch "$BOT_BRANCH" --out "$RUNNER_TEMP/pull-request"
+
+            -   name: Apply the planned changes
+                id: apply
+                if: ${{ steps.decide.outputs.open-or-update == 'true' }}
+                run: |
+                    # An empty patch means the open pull request is no longer needed: create-pull-request then deletes its branch.
+                    if [ -s "$RUNNER_TEMP/plan/changes.patch" ]; then git apply "$RUNNER_TEMP/plan/changes.patch"; fi
+
+            # Not sign-commits: with a person's token it makes unsigned commits anyway and updates the branch without a lease.
+            -   name: Open or update the pull request
+                id: open-or-update
+                if: ${{ steps.decide.outputs.open-or-update == 'true' }}
+                uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8
+                with:
+                    token: ${{ secrets.XCODE_AND_OS_TOKEN }}
+                    # Required: the checkout is a commit, not a branch.
+                    base: ${{ github.ref_name }}
+                    branch: ${{ env.BOT_BRANCH }}
+                    delete-branch: true
+                    add-paths: |
+                        .github/workflows/shared.env
+                        .github/workflows/device-tests.yml
+                    # Explicit: the default author is github.actor, which for a schedule is whoever last edited the cron.
+                    author: ${{ steps.decide.outputs.identity }}
+                    committer: ${{ steps.decide.outputs.identity }}
+                    commit-message: ${{ steps.decide.outputs.commit-message }}
+                    title: ${{ steps.decide.outputs.title }}
+                    body-path: ${{ runner.temp }}/plan/pull-request-body.md
+
+            -   name: Check the pull request, turn on auto-merge and approve it
+                id: approve
+                if: ${{ steps.open-or-update.outcome == 'success' && steps.open-or-update.outputs.pull-request-number != '' && steps.open-or-update.outputs.pull-request-operation != 'closed' }}
+                env:
+                    GITHUB_TOKEN: ${{ github.token }}
+                    PULL_REQUEST_NUMBER: ${{ steps.open-or-update.outputs.pull-request-number }}
+                    PULL_REQUEST_HEAD_SHA: ${{ steps.open-or-update.outputs.pull-request-head-sha }}
+                    PULL_REQUEST_OPERATION: ${{ steps.open-or-update.outputs.pull-request-operation }}
+                run: >-
+                    python3 -I "$XCODE_AND_OS_BOT" approve-and-turn-on-auto-merge --plan "$RUNNER_TEMP/plan"
+                    --decision "$RUNNER_TEMP/pull-request/decision.json" --base "$GITHUB_REF_NAME" --base-sha "$GITHUB_SHA" --bot-branch "$BOT_BRANCH"
+                    --pull-request "$PULL_REQUEST_NUMBER" --head-sha "$PULL_REQUEST_HEAD_SHA" --operation "$PULL_REQUEST_OPERATION"
+                    --out "$RUNNER_TEMP/pull-request"
+
+            -   name: Record the step outcomes for the issue
+                if: ${{ always() }}
+                env:
+                    DECIDE_OUTCOME: ${{ steps.decide.outcome }}
+                    APPLY_OUTCOME: ${{ steps.apply.outcome }}
+                    OPEN_OR_UPDATE_OUTCOME: ${{ steps.open-or-update.outcome }}
+                    APPROVE_OUTCOME: ${{ steps.approve.outcome }}
+                run: python3 -I "$XCODE_AND_OS_BOT" record-step-outcomes --out "$RUNNER_TEMP/pull-request"
+
+            -   name: Upload the pull request results
+                if: ${{ always() }}
+                uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+                with:
+                    name: pull-request
+                    path: ${{ runner.temp }}/pull-request
+                    retention-days: 14
+
+    update-issue-for-a-person:
+        name: Update the issue for a person
+        needs: [ read-latest-versions, inspect-macos-runner-image, plan-changes, open-or-update-pull-request ]
+        # Runs after failures too, so a broken run is reported. Same branch rule as open-or-update-pull-request.
+        if: ${{ always() && !inputs.dry-run && (github.event_name == 'schedule' || github.ref_name == github.event.repository.default_branch) }}
+        runs-on: ubuntu-latest
+        permissions:
+            contents: read
+            issues: write
+            # Reads which branches may use the environment of the token.
+            actions: read
+        timeout-minutes: 10
+        steps:
+            -   name: Checkout the record and the actions
+                uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+                with:
+                    ref: ${{ github.sha }}
+                    sparse-checkout: .github
+                    persist-credentials: false
+
+            -   name: Load the bot
+                uses: ./.github/actions/load-xcode-and-os-bot
+
+            # Missing when an earlier job failed; the issue then reports that job.
+            -   name: Download the plan
+                continue-on-error: true
+                uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+                with:
+                    name: plan
+                    path: ${{ runner.temp }}/plan
+
+            -   name: Download the pull request results
+                continue-on-error: true
+                uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+                with:
+                    name: pull-request
+                    path: ${{ runner.temp }}/pull-request
+
+            # Exits 1 after updating the issue when a source couldn't be read, a job or step failed, or the token is unusable, so the run shows red.
+            -   name: Update the issue
+                env:
+                    GITHUB_TOKEN: ${{ github.token }}
+                    JOB_RESULTS: ${{ toJSON(needs) }}
+                    RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+                run: >-
+                    python3 -I "$XCODE_AND_OS_BOT" update-issue-for-a-person --plan "$RUNNER_TEMP/plan" --pull-request "$RUNNER_TEMP/pull-request"
+                    --run-url "$RUN_URL"
