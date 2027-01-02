@@ -57,11 +57,9 @@ jobs:
             -   name: Load the bot
                 uses: ./.github/actions/load-xcode-and-os-bot
 
-            -   name: Read the Android index, the workload sets, the runner images and the branch rules
+            -   name: Read the Android index, the workload sets and the runner images
                 id: read
-                env:
-                    GITHUB_TOKEN: ${{ github.token }}
-                run: python3 -I "$XCODE_AND_OS_BOT" read-latest-versions --repo-root . --base "$GITHUB_REF_NAME" --out "$RUNNER_TEMP/latest-versions"
+                run: python3 -I "$XCODE_AND_OS_BOT" read-latest-versions --repo-root . --out "$RUNNER_TEMP/latest-versions"
 
             -   name: Upload what was read
                 uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

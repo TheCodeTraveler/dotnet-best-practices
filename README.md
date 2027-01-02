@@ -315,12 +315,12 @@ It merges when the required checks pass, if the repo has:
 * auto-merge and squash merging, both turned on under **Settings**, **General**.
 * only if the ruleset requires a review: one required approval, with "Require approval of the most recent reviewable push" or "Dismiss stale pull request approvals when new commits are pushed". Also turn on "Allow GitHub Actions to create and approve pull requests" under **Settings**, **Actions**, **General**.
 
-Otherwise the pull request waits for you, and the issue says why. If the ruleset wants two approvals or a code owner, a person has to approve too, and it can't be the token's owner.
+Otherwise the pull request waits for you, and the issue says why. If a rule asks for more (two approvals, a code owner, a certain team, or a review in classic branch protection), a person has to approve too, and it can't be the token's owner.
 
 ### Day to day
 
 * Close the pull request to reject its versions. Only newer ones come after that. To get the rejected ones back: `gh workflow run nightly-newest-xcode-and-os.yml -f reopen-rejected=true`.
-* Once a person commits to its branch, the bot leaves the pull request to you.
+* Once a person commits to its branch, the bot leaves the pull request to you. Auto-merge stays on, so if your ruleset asks for no review, your commit merges too once the checks pass.
 * Closing the issue hides what it lists. A problem that turns the run red comes back while it lasts.
 * To see what the bot would do, run `gh workflow run nightly-newest-xcode-and-os.yml -f dry-run=true` and read the run summary. It changes nothing.
 * Two weeks before the token expires, the issue warns you. Create a new one and store it with the last command above.
@@ -328,7 +328,7 @@ Otherwise the pull request waits for you, and the issue says why. If the ruleset
 
 ### What you trust, and what it costs
 
-* The bot's code isn't copied into your repo. Each run fetches it from this repo, at the commit in `.github/best-practices.json`, so it changes only when you merge an update. It runs with your token: a harmful commit here could reach your repo that way.
+* The bot's code isn't copied into your repo. Each run fetches it from this repo, at the commit in `.github/best-practices.json`, so it changes only when you merge an update. A fix in the bot arrives as an update that changes only the record. The bot runs with your token: a harmful commit here could reach your repo that way.
 * A private repository needs a paid GitHub plan for environment secrets, rulesets and auto-merge. The bot's short macOS job every night costs minutes there.
 * If a ruleset has Copilot review each push, each push of the bot is a review, billed to the token's owner or your organization. The bot pushes when something is new, and again when `main` moved while its pull request is open.
 

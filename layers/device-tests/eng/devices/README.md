@@ -96,7 +96,9 @@ The bot reads both files by name and shape, so keep these when you edit them:
 * The two names in `shared.env`.
 * The job ids `device_tests_android_runtime`, `device_tests_ios`, `device_tests_maccatalyst`, `device_tests_windows` and `device_tests`. The bot updates only what your jobs use, so you can delete a platform's job, but not `device_tests`.
 * In `device_tests`, a `needs: [ ... ]` list on one line that names each platform job you keep.
-* The indentation, a `runs-on` label without quotes or a comment, and each `api-level` in single quotes. The bot moves only the highest level.
+* The indentation, a `runs-on` label without quotes or a comment, and each `api-level` in single quotes.
+
+The bot moves only what CI can judge, so it leaves a platform alone when its job has an `if` or `continue-on-error`, or needs a job that `device_tests` doesn't need. It moves only the highest `api-level`: keep one entry on that level, and write every level as a number. A job of your own isn't moved; if it uses `shared.env` or an `xcode-NN` label, name it in `needs` too.
 
 ## Where this comes from
 

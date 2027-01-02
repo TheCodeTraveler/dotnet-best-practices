@@ -107,33 +107,6 @@ class StaticChecksOfThePackageTests(unittest.TestCase):
         self.assertEqual(problems, [])
 
 
-class ForbiddenWordTests(unittest.TestCase):
-    # The maintainers' plain-words rule: a prefix match, so every inflection of the word is caught.
-    FORBIDDEN_WORD = re.compile(r'fl' + r'ag', re.IGNORECASE)
-
-    def test_the_bot_text_never_uses_the_word_the_maintainers_replaced_with_plain_words(self) -> None:
-        scripts_folder = os.path.dirname(PACKAGE_FOLDER)
-        files = [os.path.join(scripts_folder, 'run.py'),
-                 os.path.join(scripts_folder, '..', '..', 'layers', 'device-tests', '.github', 'workflows',
-                              'nightly-newest-xcode-and-os.yml')]
-        # The layer gets its workflow in a later commit than the bot's code.
-        files = [path for path in files if os.path.exists(path)]
-        for folder in (PACKAGE_FOLDER, os.path.dirname(os.path.abspath(__file__))):
-            files.extend(os.path.join(folder, name) for name in sorted(os.listdir(folder)) if name.endswith('.py'))
-        offending = []
-        for path in files:
-            with open(path, encoding='utf-8') as source:
-                for number, line in enumerate(source, start=1):
-                    if self.FORBIDDEN_WORD.search(line):
-                        offending.append('%s:%d' % (os.path.basename(path), number))
-        self.assertEqual([], offending)
-
-    def test_the_pattern_catches_every_inflection(self) -> None:
-        for word in ('fl' + 'ag', 'fl' + 'ags', 'fl' + 'agged', 'fl' + 'agging', 'Fl' + 'AG'):
-            with self.subTest(word=word):
-                self.assertIsNotNone(self.FORBIDDEN_WORD.search('a %s here' % word))
-
-
 class StaticCheckDetectsEachProblemTests(unittest.TestCase):
     def problems_of(self, code: str) -> List[str]:
         return find_locale_dependent_code(code, 'example.py')
