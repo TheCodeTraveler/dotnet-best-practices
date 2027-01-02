@@ -36,6 +36,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # apply.ps1 reads the earlier records to notice paths that a person changed by hand.
+          fetch-depth: 0
 
       - name: Run apply.ps1
         id: apply
