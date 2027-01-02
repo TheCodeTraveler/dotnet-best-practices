@@ -270,6 +270,10 @@ $asked = @(foreach ($moveEntry in $moveEntries) {
         if (!($takenFiles | Where-Object { Test-InFolder $_ $layerPath })) {
             Stop-WithMessage "No layer that this repo takes has '$layerPath'. Write the path as the layer has it, also after an earlier -Move."
         }
+        # A link can lead out of the repo, and git writes no file through one.
+        for ($folder = $repoPath; $folder; $folder = $folder.Substring(0, [Math]::Max(0, $folder.LastIndexOf('/')))) {
+            if ((Get-Item -LiteralPath $folder -Force -ErrorAction Ignore).LinkType) { Stop-WithMessage "Can't move $layerPath to ${repoPath}: $folder is a link." }
+        }
         $current = Resolve-RepoPath $layerPath $paths
         if ($repoPath -eq $current -and $repoPath -cne $current) {
             Stop-WithMessage "-Move can't change only upper and lower case ($current to $repoPath). Rename it with 'git mv' in two steps."
@@ -363,8 +367,7 @@ foreach ($file in @($moves.Keys)) {
     $isBlocked = !$destinations.Add($destination) -or $tracked.ContainsKey($destination) -or (Test-Path -LiteralPath $destination)
     for ($folder = $destination; !$isBlocked -and $folder.Contains('/'); ) {
         $folder = $folder.Substring(0, $folder.LastIndexOf('/'))
-        # A link can lead out of the repo.
-        $isBlocked = (Test-Path -LiteralPath $folder -PathType Leaf) -or (Get-Item -LiteralPath $folder -Force -ErrorAction Ignore).LinkType
+        $isBlocked = Test-Path -LiteralPath $folder -PathType Leaf
     }
     if ($isBlocked) { Stop-WithMessage "Can't move $file to ${destination}: something is already there. Move or delete that first. Nothing was changed." }
 }

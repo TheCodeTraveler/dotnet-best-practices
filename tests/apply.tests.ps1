@@ -957,11 +957,13 @@ Test-Case '-Move changes nothing when something else is at the new path' {
             @{ Move = 'tests/Device/build.props=ignored.props'; Says = 'something is already there' }
             @{ Move = 'tests/Device/build.props=AGENTS.md'; Says = "'paths' puts two files at" }
             @{ Move = 'tests/Device/App=notes'; Says = 'something is already there' }
-            @{ Move = 'tests/Device/App=link/App'; Says = 'something is already there' }
+            @{ Move = 'tests/Device/App=link/App'; Says = 'link is a link' }
         )) {
         Assert-Stops $target $source $case.Says '-Move', $case.Move
     }
     Assert ((Read-File $target 'ignored.props') -eq (Get-Lines 'ignored')) 'The ignored file changed'
+    # A layer that the repo doesn't have yet moves nothing, and still doesn't go through the link.
+    Assert-Stops $target $source 'link is a link' '-Move', 'eng/devices.ps1=link/devices.ps1' -layers 'maui'
     Assert (!(Get-ChildItem $outside -Force)) 'Something landed outside the repo'
 }
 
