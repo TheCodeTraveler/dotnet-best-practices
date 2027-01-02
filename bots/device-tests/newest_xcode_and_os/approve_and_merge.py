@@ -30,6 +30,7 @@ MERGEABLE_NOW_STATES = ('CLEAN', 'HAS_HOOKS', 'UNSTABLE')
 MERGEABLE_NOW_ERROR_WORDS = ('clean status', 'unstable status', 'has_hooks status')
 AUTO_MERGE_EVENTS_ON = ('auto_merge_enabled', 'auto_squash_enabled', 'auto_rebase_enabled')
 AUTO_MERGE_EVENT_OFF = 'auto_merge_disabled'
+REVIEW_REQUIRED = 'REVIEW_REQUIRED'
 NOT_PERMITTED_TO_APPROVE = 'not permitted to approve'
 REFUSALS_THAT_KEEP_AUTO_MERGE_ON = ('threads', 'conflicts', 'hold')
 
@@ -62,6 +63,7 @@ query ReadPullRequestFacts($owner: String!, $name: String!, $number: Int!, $afte
       isDraft
       mergeable
       mergeStateStatus
+      reviewDecision
       autoMergeRequest { enabledAt }
       commits(last: 1) { nodes { commit { committedDate } } }
       reviewThreads(first: 100, after: $after) {
@@ -136,6 +138,7 @@ def _read_graphql_facts(github: Any, number: int) -> Dict[str, Any]:
         'is_draft': bool(pull_request.get('isDraft')),
         'mergeable': pull_request.get('mergeable'),
         'merge_state_status': pull_request.get('mergeStateStatus'),
+        'review_decision': pull_request.get('reviewDecision'),
         'auto_merge_enabled_at': auto_merge['enabledAt'] if auto_merge else None,
         'head_committed_date': commits[0]['commit']['committedDate'] if commits else None,
         'unresolved_threads': unresolved_threads,
@@ -201,10 +204,13 @@ def _what_the_rules_and_settings_ask(rules: Dict[str, Any], facts: Dict[str, Any
                                      changes: List[SafeChange]) -> Dict[str, Any]:
     known = rules['status'] == 'ok'
     required_checks = rules['required_checks'] if known else []
+    # Only GitHub's own answer shows a review that classic branch protection asks for.
+    review_beyond_the_ruleset = (known and not asks_for_an_approval(rules)
+                                 and facts['review_decision'] == REVIEW_REQUIRED)
     versioned_names = [ANDROID_CHECK_NAME % change.old for change in changes if change.pin == ANDROID_PIN]
     return {
         'approval_is_required': known and asks_for_an_approval(rules),
-        'persons_approval_is_required': known and asks_for_a_persons_approval(rules),
+        'persons_approval_is_required': known and (asks_for_a_persons_approval(rules) or review_beyond_the_ruleset),
         'auto_merge_is_allowed': facts['auto_merge_allowed'],
         'squash_merge_is_allowed': facts['squash_merge_allowed'] and (not known or rules['allows_squash_merges']),
         'required_checks_the_change_renames': [name for name in versioned_names if name in required_checks],
@@ -394,7 +400,7 @@ def _describe_refusal(number: int, codes: List[str], result: CheckResult) -> str
     reasons = '; '.join('%s: %s' % (code, '; '.join(result.refusal_details[code])) for code in codes if code != 'threads')
     if not reasons:
         return actions
-    return '%s The bot did not approve #%d because %s.' % (actions, number, reasons)
+    return "%s The bot didn't approve #%d or turn on auto-merge, because %s." % (actions, number, reasons)
 
 
 def _refusal_things_to_check(number: int, result: CheckResult, base: str) -> List[ThingToCheck]:
@@ -503,8 +509,9 @@ def approve_and_turn_on_auto_merge(github: Any, plan: Any, decision: Any, pull_r
     if facts['persons_approval_is_required'] and not (can_merge_now or merge_directly):
         things.append(ThingToCheck(
             'needs-a-persons-approval',
-            'The ruleset on `%s` asks for two approvals or a code owner\'s, and GitHub Actions gives only one, never as a code '
-            "owner. Someone other than the token's owner has to approve #%d." % (base, pull_request)))
+            "The rules on `%s` ask for an approval that the bot can't give: a second one, one by a code owner or a certain team, or "
+            'one that only classic branch protection asks for. While #%d waits for a review, someone other than the token\'s '
+            'owner has to approve it.' % (base, pull_request)))
 
     if merge_directly:
         merged, message = merge_now(github, pull_request, head_sha)

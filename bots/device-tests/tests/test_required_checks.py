@@ -71,6 +71,7 @@ class ReadBranchRulesTests(unittest.TestCase):
         # Assert
         self.assertTrue(result['dismiss_stale_reviews_on_push'])
         self.assertTrue(result['require_code_owner_review'])
+        self.assertFalse(result['names_reviewers'])
         self.assertFalse(result['allows_squash_merges'])
 
     def test_a_branch_name_with_a_slash_is_encoded(self):

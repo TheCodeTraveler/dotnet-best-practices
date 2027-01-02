@@ -37,7 +37,6 @@ SOURCE_NAMES = {
     'workload-sets': 'Workload sets',
     'runner-images-readme': 'Runner images README',
     'runner-rollout-states': 'Runner rollout states',
-    'branch-rules': 'Branch rules',
     'pinned-versions': 'Pinned versions',
     'bump-pull-request': 'Bump pull request state',
     'change-validator': 'Change validator',
@@ -90,6 +89,7 @@ class Items:
     source_problems: List[IssueItem] = field(default_factory=list)
     failures: List[IssueItem] = field(default_factory=list)
     plan_available: bool = True
+    open_pull_request_was_not_checked: bool = False
 
     def everything(self) -> List[IssueItem]:
         return self.changes_for_a_person + self.things_to_check + self.source_problems + self.failures
@@ -98,7 +98,7 @@ class Items:
         def keep(items: List[IssueItem]) -> List[IssueItem]:
             return [item for item in items if item.key not in dismissed_keys]
         return Items(keep(self.changes_for_a_person), keep(self.things_to_check), keep(self.source_problems),
-                     keep(self.failures), self.plan_available)
+                     keep(self.failures), self.plan_available, self.open_pull_request_was_not_checked)
 
     def reports_a_problem_that_turns_the_run_red(self) -> bool:
         return any(item.key.startswith(KEY_PREFIXES_THAT_TURN_THE_RUN_RED) for item in self.everything())
@@ -183,6 +183,9 @@ def collect_items(plan: Optional[Mapping[str, Any]], decision: Optional[Mapping[
     items = _items_from_plan(plan) if plan else Items(plan_available=False)
     _add_things_to_check(items, decision)
     _add_things_to_check(items, approval)
+
+    if plan and plan.get('open_pull_request') and plan.get('pull_request_action') != 'close' and approval is None:
+        items.open_pull_request_was_not_checked = True
 
     safe_changes = (plan or {}).get('safe_changes') or []
     token_status = (decision or {}).get('token') or {}
@@ -331,11 +334,10 @@ def _find_open_token_environment(github: Any) -> Optional[str]:
     default_branch = repository['default_branch']
     path = '%s/environments/%s' % (repository_path, TOKEN_ENVIRONMENT)
     status, _, environment = github.get(path)
-    if status == 404:
-        return None
-    if status != 200:
+    # 404: a run that got the token had it from the secrets of the repository, which every branch can read.
+    if status not in (200, 404):
         raise GitHubApiError('GET', path, status, str((environment or {}).get('message', '')))
-    if _is_limited_to(github, path, environment, default_branch):
+    if _is_limited_to(github, path, environment or {}, default_branch):
         return None
     return ("The environment `%s`, which is for the token, isn't limited to `%s`, so a workflow on another branch may read "
             'the token. Run these in your repo, remove any other branch or tag under Settings, Environments, and keep '
@@ -417,6 +419,9 @@ def sync_issue(github: Any, items: Items, run_url: str, now: datetime) -> Dict[s
 
     if not items.plan_available:
         body = _body_after_early_failure(old_body, current, run_url, now)
+    elif items.open_pull_request_was_not_checked and not items.everything():
+        # What the issue says about that pull request may still hold, so 'nothing needs a person' could be wrong.
+        return result
     elif not current.everything():
         github.patch(path, {'body': _resolved_body(run_url), 'state': 'closed', 'state_reason': 'completed'})
         result.update(action='resolved', closed=True)

@@ -20,7 +20,7 @@ from newest_xcode_and_os.line_editor import apply_changes_to_texts
 
 from .helpers import fixture
 from .test_android_levels import TODAY_RELEASED, android_json
-from .test_xcode_changes import (NOW, branch_rules, listing, listings, required_xcode, required_xcode_with_a_set_for_xcode_28,
+from .test_xcode_changes import (NOW, listing, listings, required_xcode, required_xcode_with_a_set_for_xcode_28,
                                  rollout_state, runner_images, with_ga_xcode, xcode_28_listing)
 
 BASE = 'main'
@@ -97,7 +97,7 @@ class Night:
 
     def __init__(self, test: unittest.TestCase, android: Optional[Dict[str, Any]] = None,
                  required: Optional[Dict[str, Any]] = None, images: Optional[Dict[str, Any]] = None,
-                 rules: Optional[Dict[str, Any]] = None, software_lists: Optional[Dict[str, Any]] = None,
+                 software_lists: Optional[Dict[str, Any]] = None,
                  labels_to_inspect: Optional[List[str]] = None) -> None:
         self.folder = tempfile.mkdtemp()
         test.addCleanup(shutil.rmtree, self.folder, True)
@@ -108,7 +108,6 @@ class Night:
         write_json(self.latest, 'android.json', android or android_json(TODAY_RELEASED))
         write_json(self.latest, 'required-xcode.json', required or required_xcode())
         write_json(self.latest, 'runner-images.json', images or todays_runner_images(with_ubuntu_26_04=False))
-        write_json(self.latest, 'branch-rules.json', rules or branch_rules())
         labels = labels_to_inspect if labels_to_inspect is not None else ['xcode-27']
         write_json(self.latest, 'macos-labels-to-inspect.json', {'status': 'ok', 'labels': labels})
         for label, software_list in (software_lists or listings()).items():
@@ -246,7 +245,6 @@ class AndroidChangeTests(unittest.TestCase):
 
 
 BROKEN_README = {'status': 'error', 'error': 'the table moved', 'rows': [], 'rollout_states': {}, 'rollout_states_error': None}
-BROKEN_RULES = {'status': 'error', 'error': 'no access', 'required_checks': []}
 
 
 def xcode_27_rolling_out_with_xcode_27_3() -> Dict[str, Any]:
@@ -258,7 +256,6 @@ class BadNightTests(unittest.TestCase):
         return {
             'source:android-system-images': {'android': {'status': 'error', 'error': 'gone'}},
             'source:runner-images-readme': {'images': BROKEN_README},
-            'source:branch-rules': {'rules': BROKEN_RULES},
             'source:workload-sets': {'required': {'status': 'error', 'error': 'gone'}},
             'source:macos-runner-image:xcode-27': {'software_lists': {'macos-26': listing('macos-26')}},
         }
@@ -286,7 +283,6 @@ class BadNightTests(unittest.TestCase):
         expected = {
             'source:android-system-images': ubuntu_moves,
             'source:runner-images-readme': [android_move],
-            'source:branch-rules': [android_move] + ubuntu_moves,
             'source:workload-sets': [android_move] + ubuntu_moves,
             'source:macos-runner-image:xcode-27': [android_move] + ubuntu_moves,
         }

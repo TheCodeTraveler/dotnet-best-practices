@@ -129,16 +129,6 @@ def release_candidate_night_listings() -> Dict[str, Any]:
     return listings(**{'xcode-27': listing('xcode-27-20261216')})
 
 
-def branch_rules() -> Dict[str, Any]:
-    rules = json.loads(fixture('github/rules-branches-main.json').decode('utf-8'))
-    checks = []
-    for rule in rules:
-        if rule['type'] == 'required_status_checks':
-            checks = [check['context'] for check in rule['parameters']['required_status_checks']]
-    return {'status': 'ok', 'base': 'main', 'required_checks': checks, 'require_last_push_approval': True,
-            'required_approving_review_count': 1}
-
-
 def with_ga_xcode(source: Dict[str, Any], version: str) -> Dict[str, Any]:
     changed = copy.deepcopy(source)
     folder = 'Xcode_%s.app' % version

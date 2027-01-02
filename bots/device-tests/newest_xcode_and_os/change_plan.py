@@ -25,7 +25,6 @@ XCODE_FAMILY = xcode_changes.FAMILY
 CHANGE_FAMILIES = (ANDROID_FAMILY, XCODE_FAMILY, runner_labels.RUNNER_LABELS_FAMILY)
 
 PINNED_VERSIONS_PROBLEM_KEY = 'source:pinned-versions'
-BRANCH_RULES_PROBLEM_KEY = 'source:branch-rules'
 RUNNER_IMAGES_README_PROBLEM_KEY = 'source:runner-images-readme'
 CHANGE_VALIDATOR_PROBLEM_KEY = 'source:change-validator'
 PROBLEMS_THAT_LEAVE_THE_PULL_REQUEST_ALONE = (PINNED_VERSIONS_PROBLEM_KEY, bump_pull_request.SOURCE_KEY,
@@ -280,9 +279,8 @@ def build_plan(latest_versions_dir: str, macos_runner_images_dir: str, repo_root
         return _finish(_unreadable_pinned_versions_plan(plan, error))
 
     open_pull_request = bump_state.get('open') if bump_state.get('status') == 'ok' else None
-    branch_rules = _read_json_file(latest_versions_dir, 'branch-rules.json')
     family_plans = _run_planners(pinned, latest_versions_dir, macos_runner_images_dir, now)
-    _collect_problems_and_things(plan, bump_state, branch_rules, family_plans)
+    _collect_problems_and_things(plan, bump_state, family_plans)
 
     plan.families = {family: _read_family_state(family_plans[family]) for family in CHANGE_FAMILIES}
     families_off = _find_families_that_are_off(pinned)
@@ -347,7 +345,7 @@ def _run_planners(pinned: PinnedVersions, latest_versions_dir: str, macos_runner
     return family_plans
 
 
-def _collect_problems_and_things(plan: Plan, bump_state: Mapping[str, Any], branch_rules: Mapping[str, Any],
+def _collect_problems_and_things(plan: Plan, bump_state: Mapping[str, Any],
                                  family_plans: Mapping[str, FamilyPlan]) -> None:
     problems: List[SourceProblem] = []
     for family_plan in family_plans.values():
@@ -355,10 +353,6 @@ def _collect_problems_and_things(plan: Plan, bump_state: Mapping[str, Any], bran
     if bump_state.get('status') != 'ok':
         problems.append(SourceProblem(key=bump_pull_request.SOURCE_KEY, source='bump-pull-request',
                                       message=str(bump_state.get('error') or 'the bump pull requests were not read'),
-                                      family=''))
-    if branch_rules.get('status') != 'ok':
-        problems.append(SourceProblem(key=BRANCH_RULES_PROBLEM_KEY, source='branch-rules',
-                                      message=str(branch_rules.get('error') or 'the branch rules were not read'),
                                       family=''))
     _add_once_by_key(plan.source_problems, problems)
 

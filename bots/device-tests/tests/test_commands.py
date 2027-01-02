@@ -29,7 +29,6 @@ from .test_required_xcode import downloads_for_band_11
 REPO = 'octo-org/my-app'
 MAINTAINER_TOKEN = 'maintainer-secret'
 WORKFLOW_TOKEN = 'workflow-secret'
-RULES_PATH = '/repos/%s/rules/branches/%s' % (REPO, BASE)
 DELIMITER_LINE = re.compile(r'^(?P<name>[\w-]+)<<(?P<delimiter>EOF_[0-9a-f]{32})$')
 
 
@@ -70,10 +69,6 @@ class RecordingServices(Services):
         client = self.github_by_token[token]
         client.repo = repo
         return client
-
-
-def rules_github() -> FakeGitHub:
-    return FakeGitHub({'GET ' + RULES_PATH: json.loads(fixture('github/rules-branches-main.json'))})
 
 
 class CommandTestCase(unittest.TestCase):
@@ -155,7 +150,7 @@ class ArgumentErrorTests(CommandTestCase):
         self.environ.pop('GITHUB_REPOSITORY')
 
         # Act
-        code, _, error = self.run_main(['read-latest-versions', '--repo-root', '.', '--base', BASE, '--out', 'x'])
+        code, _, error = self.run_main(['update-issue-for-a-person', '--plan', 'x', '--pull-request', 'x', '--run-url', RUN_URL])
 
         # Assert
         self.assertEqual(code, 2)
@@ -217,40 +212,33 @@ class StepOutputTests(CommandTestCase):
 
 class ReadLatestVersionsTests(CommandTestCase):
     def argv(self, root: Optional[str] = None) -> List[str]:
-        return ['read-latest-versions', '--repo-root', root or self.repo_root_with_the_pin_files(), '--base', BASE,
+        return ['read-latest-versions', '--repo-root', root or self.repo_root_with_the_pin_files(),
                 '--out', self.path('latest-versions')]
 
     def services(self, downloader: Optional[FakeDownloader] = None) -> RecordingServices:
-        return RecordingServices(downloader, {WORKFLOW_TOKEN: rules_github(), None: rules_github()})
+        return RecordingServices(downloader, {})
 
     def test_every_source_is_written_with_status_ok_and_the_labels_go_to_the_step_output(self) -> None:
         code, out, _ = self.run_main(self.argv(), self.services(), GITHUB_TOKEN=WORKFLOW_TOKEN)
         self.assertEqual(code, 0)
         self.assertEqual(out, '')
-        for name in ('pinned-versions', 'android', 'required-xcode', 'runner-images', 'branch-rules',
+        for name in ('pinned-versions', 'android', 'required-xcode', 'runner-images',
                      'macos-labels-to-inspect'):
             self.assertEqual(self.read_json('latest-versions', name + '.json')['status'], 'ok', name)
         self.assertEqual(self.read_json('latest-versions', 'macos-labels-to-inspect.json')['labels'],
                          ['xcode-27'])
         self.assertEqual(self.written_outputs(), 'macos-labels-to-inspect=["xcode-27"]\n')
 
-    def test_the_branch_rules_are_read_with_the_workflow_token_and_the_downloads_are_saved_beside_the_files(self) -> None:
+    def test_github_is_not_asked_so_branch_rules_that_a_plan_does_not_offer_are_no_problem(self) -> None:
+        # Arrange
         services = self.services()
-        self.run_main(self.argv(), services, GITHUB_TOKEN=WORKFLOW_TOKEN)
-        self.assertEqual(services.clients_built_for, [(WORKFLOW_TOKEN, REPO)])
+
+        # Act
+        self.run_main(self.argv(), services, GITHUB_TOKEN=WORKFLOW_TOKEN, **{markers.TOKEN_SECRET_NAME: MAINTAINER_TOKEN})
+
+        # Assert
+        self.assertEqual(services.clients_built_for, [])
         self.assertEqual(services.downloader_save_dirs, [self.path('latest-versions', 'downloads')])
-
-    def test_without_a_token_the_branch_rules_are_read_unauthenticated(self) -> None:
-        services = self.services()
-        code, _, _ = self.run_main(self.argv(), services)
-        self.assertEqual(code, 0)
-        self.assertEqual(services.clients_built_for, [(None, REPO)])
-
-    def test_the_maintainer_token_is_never_used_to_read_sources(self) -> None:
-        services = self.services()
-        self.run_main(self.argv(), services, GITHUB_TOKEN=WORKFLOW_TOKEN,
-                      **{markers.TOKEN_SECRET_NAME: MAINTAINER_TOKEN})
-        self.assertNotIn(MAINTAINER_TOKEN, [token for token, _ in services.clients_built_for])
 
     def test_one_source_that_raises_still_leaves_the_others_written_and_exits_with_0(self) -> None:
         downloads = todays_downloads()
@@ -260,7 +248,7 @@ class ReadLatestVersionsTests(CommandTestCase):
         android = self.read_json('latest-versions', 'android.json')
         self.assertEqual(android['status'], 'error')
         self.assertIn('no answer for ' + SYSTEM_IMAGES_URL, android['error'])
-        for name in ('pinned-versions', 'required-xcode', 'runner-images', 'branch-rules'):
+        for name in ('pinned-versions', 'required-xcode', 'runner-images'):
             self.assertEqual(self.read_json('latest-versions', name + '.json')['status'], 'ok', name)
         self.assertEqual(out.splitlines()[0][:len('::error::android-system-images: ')], '::error::android-system-images: ')
         self.assertEqual(len(out.splitlines()), 1)
@@ -287,15 +275,6 @@ class ReadLatestVersionsTests(CommandTestCase):
         self.assertEqual(self.read_json('latest-versions', 'macos-labels-to-inspect.json')['labels'], [])
         self.assertEqual(self.written_outputs(), 'macos-labels-to-inspect=[]\n')
         self.assertIn('::error::pinned-versions: ', out)
-
-    def test_the_branch_rules_failing_is_reported_as_that_source(self) -> None:
-        from newest_xcode_and_os.errors import GitHubApiError
-        broken = FakeGitHub({'GET ' + RULES_PATH: GitHubApiError('GET', RULES_PATH, 403, 'forbidden')})
-        services = RecordingServices(None, {None: broken})
-        code, out, _ = self.run_main(self.argv(), services)
-        self.assertEqual(code, 0)
-        self.assertEqual(self.read_json('latest-versions', 'branch-rules.json')['status'], 'error')
-        self.assertIn('::error::branch-rules: ', out)
 
     def test_an_error_message_with_line_breaks_cannot_start_another_workflow_command(self) -> None:
         downloads = todays_downloads()

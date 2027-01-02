@@ -46,9 +46,10 @@ def encoded(text: str) -> Dict[str, str]:
 
 def graphql_facts(merge_state: str = 'BLOCKED', enabled_at: Optional[str] = None, mergeable: str = 'MERGEABLE',
                   threads: Optional[List[bool]] = None, draft: bool = False, auto_merge_allowed: bool = True,
-                  squash_merge_allowed: bool = True) -> Dict[str, Any]:
+                  squash_merge_allowed: bool = True, review_decision: Optional[str] = None) -> Dict[str, Any]:
     return {'repository': {'autoMergeAllowed': auto_merge_allowed, 'squashMergeAllowed': squash_merge_allowed, 'pullRequest': {
         'id': 'PR_node', 'isDraft': draft, 'mergeable': mergeable, 'mergeStateStatus': merge_state,
+        'reviewDecision': review_decision,
         'autoMergeRequest': {'enabledAt': enabled_at} if enabled_at else None,
         'commits': {'nodes': [{'commit': {'committedDate': COMMITTED}}]},
         'reviewThreads': {'pageInfo': {'hasNextPage': False, 'endCursor': None},
@@ -614,7 +615,7 @@ class RefusalTests(unittest.TestCase):
         approval = self.assert_refused(scenario, 'author')
         thing = approval['things_to_check'][0]
         self.assertEqual(thing['key'], 'pull-request-not-approved:7:author')
-        self.assertTrue(thing['text'].startswith('Review and merge #7 yourself, or close it and run the workflow with `reopen-rejected` for a fresh one. The bot did not approve #7 because author: '))
+        self.assertTrue(thing['text'].startswith('Review and merge #7 yourself, or close it and run the workflow with `reopen-rejected` for a fresh one. The bot didn\'t approve #7 or turn on auto-merge, because author: '))
         self.assertIn('branch', thing['text'])
 
     def test_every_other_refusal_code_starts_with_an_action(self) -> None:

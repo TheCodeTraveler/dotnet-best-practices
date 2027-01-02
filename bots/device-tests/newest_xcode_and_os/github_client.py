@@ -20,7 +20,7 @@ _GRAPHQL_OPERATION = re.compile(r'\b(?:query|mutation)\s+(\w+)', re.ASCII)
 
 
 class CaseInsensitiveHeaders(dict):
-    """Response headers keyed by lower-case name, so callers read 'x-oauth-scopes' whatever GitHub sends."""
+    """Response headers keyed by lower-case name, so callers read 'link' whatever GitHub sends."""
 
     def __init__(self, items: Optional[Any] = None) -> None:
         super().__init__()
@@ -69,7 +69,7 @@ class GitHubClient:
         return self._send('PUT', self._url(path), body)
 
     def paginate(self, path: str, params: Optional[Dict[str, Any]] = None) -> List[Any]:
-        """A reply that wraps its list in one object (jobs, check_runs, items) is unwrapped."""
+        """A reply that wraps its list in one object (such as branch_policies) is unwrapped."""
         query = dict(params or {})
         query.setdefault('per_page', 100)
         url: Optional[str] = self._url(path, query)

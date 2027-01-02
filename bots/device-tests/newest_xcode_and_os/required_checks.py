@@ -17,6 +17,7 @@ def read_branch_rules(github: Any, base: str) -> Dict[str, Any]:
     require_last_push_approval = False
     dismiss_stale_reviews_on_push = False
     require_code_owner_review = False
+    names_reviewers = False
     required_approving_review_count = 0
     allows_squash_merges = True
     for rule in rules:
@@ -30,6 +31,7 @@ def read_branch_rules(github: Any, base: str) -> Dict[str, Any]:
             require_last_push_approval = require_last_push_approval or bool(parameters.get('require_last_push_approval'))
             dismiss_stale_reviews_on_push = dismiss_stale_reviews_on_push or bool(parameters.get('dismiss_stale_reviews_on_push'))
             require_code_owner_review = require_code_owner_review or bool(parameters.get('require_code_owner_review'))
+            names_reviewers = names_reviewers or bool(parameters.get('required_reviewers'))
             allows_squash_merges = allows_squash_merges and 'squash' in (parameters.get('allowed_merge_methods') or ['squash'])
             required_approving_review_count = max(required_approving_review_count,
                                                   int(parameters.get('required_approving_review_count') or 0))
@@ -37,6 +39,7 @@ def read_branch_rules(github: Any, base: str) -> Dict[str, Any]:
             'require_last_push_approval': require_last_push_approval,
             'dismiss_stale_reviews_on_push': dismiss_stale_reviews_on_push,
             'require_code_owner_review': require_code_owner_review,
+            'names_reviewers': names_reviewers,
             'required_approving_review_count': required_approving_review_count,
             'allows_squash_merges': allows_squash_merges}
 
@@ -46,8 +49,8 @@ def asks_for_an_approval(rules: Dict[str, Any]) -> bool:
 
 
 def asks_for_a_persons_approval(rules: Dict[str, Any]) -> bool:
-    """GitHub Actions gives one approval, and it is never a code owner."""
-    return rules['required_approving_review_count'] >= 2 or rules['require_code_owner_review']
+    """GitHub Actions gives one approval, and it is never a code owner or in a team."""
+    return rules['required_approving_review_count'] >= 2 or rules['require_code_owner_review'] or rules['names_reviewers']
 
 
 def drops_approvals_after_a_push(rules: Dict[str, Any]) -> bool:

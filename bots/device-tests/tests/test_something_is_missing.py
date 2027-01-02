@@ -14,7 +14,7 @@ from newest_xcode_and_os.errors import GitHubApiError
 from .helpers import FakeGitHub
 from .test_approve_and_merge import PULL, Scenario, graphql_facts, write_names
 from .test_commands import (BASE, BASE_SHA, BOT_BRANCH, BRANCH_POLICIES_PATH, ENVIRONMENT_PATH, ISSUES_PATH,
-                            MAINTAINER_TOKEN, REPOSITORY_PATH, RUN_URL, WORKFLOW_TOKEN, CommandTestCase,
+                            MAINTAINER_TOKEN, REPO, REPOSITORY_PATH, RUN_URL, WORKFLOW_TOKEN, CommandTestCase,
                             RecordingServices, decision_plan, issue_github, token_github, workflow_github)
 
 PATCH = 'diff --git a/x b/x\n-37.2\n+37.3\n'
@@ -166,6 +166,7 @@ class TokenWithoutARightTests(MissingTestCase):
         code_after_closing, body_after_closing = self.update_issue(self.after_a_person_closed(body))
 
         # Assert
+        self.assertIn('1. Give the token %s' % markers.TOKEN_RIGHTS, body)
         self.assertEqual((code, code_after_closing), (1, 1))
         for text in (body, body_after_closing):
             self.assertIn(THREE_RIGHTS, text)
@@ -223,7 +224,7 @@ class OpenEnvironmentTests(MissingTestCase):
         # Assert
         self.assertEqual((code, body), (0, ''))
 
-    def test_an_environment_that_does_not_exist_is_open_to_nobody(self) -> None:
+    def test_a_token_without_the_environment_comes_from_the_secrets_of_the_repository(self) -> None:
         # Arrange
         github = self.environment_with(None)
         github.responses['GET ' + ENVIRONMENT_PATH] = (404, {}, {'message': 'Not Found'})
@@ -232,7 +233,10 @@ class OpenEnvironmentTests(MissingTestCase):
         code, body = self.update_issue(github)
 
         # Assert
-        self.assertEqual((code, body), (0, ''))
+        self.assertEqual(code, 0)
+        self.assertIn('token-environment-open', body)
+        self.assertIn('not in the secrets of the repository', body)
+        self.assertIn(CREATE_ENVIRONMENT, body)
 
     def test_an_environment_that_cannot_be_read_turns_the_run_red(self) -> None:
         # Arrange
@@ -251,7 +255,8 @@ class OpenEnvironmentTests(MissingTestCase):
 class NoRequiredCheckTests(MissingTestCase):
     def test_the_pull_request_stays_without_auto_merge_and_the_issue_says_which_rule_to_add(self) -> None:
         without_the_check = {'type': 'required_status_checks',
-                             'parameters': {'required_status_checks': [{'context': 'Build and Test'}]}}
+                             'parameters': {'required_status_checks': [{'context': 'Build and Test'},
+                                                                       {'context': 'Device Tests (iOS Simulator)'}]}}
         cases = {
             'no ruleset, or classic branch protection alone': lambda rules: [],
             'a ruleset that requires other checks': lambda rules: [rule for rule in rules
@@ -290,18 +295,25 @@ class NoRequiredCheckTests(MissingTestCase):
         self.assertIn('required-check-missing', body)
         self.assertIn('auto-merge-not-allowed', body)
 
-    def test_auto_merge_that_is_on_is_turned_off(self) -> None:
-        # Arrange
-        scenario = Scenario()
-        scenario.rules = []
-        scenario.facts = graphql_facts(enabled_at='2026-11-21T08:05:00Z')
+    def test_auto_merge_that_is_on_is_turned_off_also_when_the_rules_cannot_be_read_or_keep_an_old_approval(self) -> None:
+        without_a_rule, unreadable, keeps_an_old_approval = Scenario(), Scenario(), Scenario()
+        without_a_rule.rules = []
+        rules_path = '/repos/%s/rules/branches/%s' % (REPO, BASE)
+        unreadable.extra['GET ' + rules_path] = GitHubApiError('GET', rules_path, 403, 'Upgrade to GitHub Pro')
+        pull_request_rule(keeps_an_old_approval)['require_last_push_approval'] = False
+        for refusal, scenario in (('required-check', without_a_rule), ('branch-rules', unreadable),
+                                  ('stale-approval', keeps_an_old_approval)):
+            with self.subTest(refusal):
+                # Arrange
+                scenario.facts = graphql_facts(enabled_at='2026-11-21T08:05:00Z')
 
-        # Act
-        approval, client = scenario.run('none')
+                # Act
+                approval, client = scenario.run('none')
 
-        # Assert
-        self.assertEqual(write_names(client), ['TurnOffAutoMerge'])
-        self.assertEqual(approval['auto_merge'], 'turned-off')
+                # Assert
+                self.assertEqual(approval['refusals'], [refusal])
+                self.assertEqual(write_names(client), ['TurnOffAutoMerge'])
+                self.assertEqual(approval['auto_merge'], 'turned-off')
 
 
 class NoReviewRuleTests(MissingTestCase):
@@ -415,7 +427,9 @@ class MergeSettingTests(MissingTestCase):
 class APersonsApprovalTests(MissingTestCase):
     def test_the_bot_gives_its_one_approval_and_says_that_a_persons_is_needed(self) -> None:
         cases = {'two approvals': dict(required_approving_review_count=2),
-                 'a code owner': dict(require_code_owner_review=True)}
+                 'a code owner': dict(require_code_owner_review=True),
+                 'a named team': dict(required_reviewers=[{'file_patterns': ['.github/**'], 'minimum_approvals': 1,
+                                                           'reviewer': {'id': 1, 'type': 'Team'}}])}
         for name, rule in cases.items():
             with self.subTest(name):
                 # Arrange
@@ -429,7 +443,34 @@ class APersonsApprovalTests(MissingTestCase):
                 # Assert
                 self.assertEqual(write_names(client), ['TurnOnAutoMerge', 'POST %s/reviews' % PULL])
                 self.assertEqual((keys_of(approval), code), (['needs-a-persons-approval'], 0))
-                self.assertIn("Someone other than the token's owner has to approve #7.", body)
+                self.assertIn("While #7 waits for a review, someone other than the token's owner has to approve it.", body)
+
+    def test_a_review_that_only_classic_branch_protection_asks_for_is_not_waited_for_in_silence(self) -> None:
+        for review_decision, expected_keys in (('REVIEW_REQUIRED', ['needs-a-persons-approval']), ('APPROVED', []), (None, [])):
+            with self.subTest(review_decision):
+                # Arrange
+                scenario = Scenario()
+                scenario.rules = [rule for rule in scenario.rules if rule['type'] != 'pull_request']
+                scenario.facts = graphql_facts(review_decision=review_decision)
+
+                # Act
+                approval, client = scenario.run()
+
+                # Assert
+                # The bot can't read whether classic protection drops an approval after a push, so it gives none.
+                self.assertEqual(write_names(client), ['TurnOnAutoMerge'])
+                self.assertEqual(keys_of(approval), expected_keys)
+
+    def test_a_review_that_the_bot_can_give_needs_no_person(self) -> None:
+        # Arrange
+        scenario = Scenario()
+        scenario.facts = graphql_facts(review_decision='REVIEW_REQUIRED')
+
+        # Act
+        approval, _ = scenario.run()
+
+        # Assert
+        self.assertEqual((approval['approved'], keys_of(approval)), ('new', []))
 
     def test_nothing_is_said_once_the_pull_request_can_merge(self) -> None:
         for auto_merge_allowed in (True, False):
@@ -476,6 +517,37 @@ class CheckNamedAfterAVersionTests(MissingTestCase):
 
         # Assert
         self.assertEqual(approval['things_to_check'], [])
+
+
+class PullRequestThatWasNotCheckedTests(MissingTestCase):
+    def night_after(self, action: str, approval: Optional[Dict[str, Any]] = None) -> FakeGitHub:
+        plan = decision_plan(action)
+        plan['open_pull_request'] = 7
+        self.write('plan', 'plan.json', plan)
+        self.write('pull-request', 'decision.json', {'token': {'usable': True, 'login': 'repo-owner'}})
+        if approval is not None:
+            self.write('pull-request', 'approval.json', approval)
+        github = issue_github([{'number': 5, 'state': 'open', 'body': '%s\n%s text' % (
+            markers.ISSUE_MARKER, markers.item_marker('required-check-missing'))}])
+        github.responses['PATCH %s/5' % ISSUES_PATH] = {}
+        self.update_issue(github)
+        return github
+
+    def test_the_issue_about_it_stays_open_on_a_night_that_leaves_it_alone(self) -> None:
+        # Act
+        github = self.night_after('leave-alone')
+
+        # Assert
+        self.assertEqual(github.write_calls(), [])
+
+    def test_the_issue_closes_once_it_was_checked_or_closed(self) -> None:
+        for action, approval in (('close', None), ('open-or-update', {'things_to_check': []})):
+            with self.subTest(action):
+                # Act
+                github = self.night_after(action, approval)
+
+                # Assert
+                self.assertEqual([call.body['state'] for call in github.write_calls()], ['closed'])
 
 
 class UnreadableSourceTests(MissingTestCase):

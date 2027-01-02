@@ -23,7 +23,6 @@ from .issue_for_a_person import PATCH_FILE_OF_UNOPENED_BUMP, add_token_environme
 from .macos_runner_image import inspect_macos_runner_image
 from .pinned_versions import read_pinned_versions
 from .pull_request_decision import decide_pull_request_update, step_outputs
-from .required_checks import read_branch_rules
 from .required_xcode import read_required_xcode
 from .runner_labels import macos_labels_to_inspect, read_runner_images
 from .token_owner import TokenStatus, check_token
@@ -37,7 +36,6 @@ SOURCE_PINNED_VERSIONS = 'pinned-versions'
 SOURCE_ANDROID = 'android-system-images'
 SOURCE_WORKLOAD_SETS = 'workload-sets'
 SOURCE_RUNNER_IMAGES_README = 'runner-images-readme'
-SOURCE_BRANCH_RULES = 'branch-rules'
 
 
 @dataclass
@@ -78,9 +76,8 @@ def _build_parser(environ: Mapping[str, str]) -> argparse.ArgumentParser:
                              help='owner/name; default: $GITHUB_REPOSITORY')
         return command
 
-    read = add_command('read-latest-versions', 'Read the Android index, workload sets, runner images and branch rules.')
+    read = add_command('read-latest-versions', 'Read the Android index, workload sets and runner images.', asks_github=False)
     read.add_argument('--repo-root', required=True)
-    read.add_argument('--base', required=True)
     read.add_argument('--out', required=True, help='folder for the JSON files')
 
     inspect = add_command('inspect-macos-runner-image', 'List the Xcode apps and the runner image of this Mac.',
@@ -212,7 +209,6 @@ def _required_xcode_majors(required_xcode: Mapping[str, Any]) -> List[int]:
 def read_latest_versions(args: argparse.Namespace, environ: Mapping[str, str], services: Services) -> int:
     out = args.out
     downloader = services.make_downloader(os.path.join(out, 'downloads'))
-    github = services.make_github_client(_token_from(environ, GITHUB_TOKEN_NAME), args.repo)
     pinned_holder: List[Any] = []
 
     def read_pinned() -> Dict[str, Any]:
@@ -235,8 +231,6 @@ def read_latest_versions(args: argparse.Namespace, environ: Mapping[str, str], s
     runner_images = _read_one_source(
         SOURCE_RUNNER_IMAGES_README, os.path.join(out, 'runner-images.json'),
         lambda: read_runner_images(downloader, _labels_the_repo_might_inspect(pinned_holder, required_majors)))
-    _read_one_source(SOURCE_BRANCH_RULES, os.path.join(out, 'branch-rules.json'),
-                     lambda: read_branch_rules(github, args.base))
 
     labels = _macos_labels_to_inspect(pinned_holder, runner_images, required_majors)
     _write_json(os.path.join(out, 'macos-labels-to-inspect.json'), {'status': 'ok', 'labels': labels})

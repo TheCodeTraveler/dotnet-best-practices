@@ -18,7 +18,7 @@ from newest_xcode_and_os.pinned_versions import (
 
 from .test_android_levels import android_json
 from .test_change_plan import Night
-from .test_xcode_changes import app, branch_rules, required_xcode, workload_set
+from .test_xcode_changes import app, required_xcode, workload_set
 
 LAYER_FOLDER = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
                             'layers', 'device-tests')
@@ -163,7 +163,6 @@ class MadeUpBumpOfTheLayerTests(unittest.TestCase):
             images={'status': 'ok', 'rows': [row(apple_label, 'arm64'), row(new_ubuntu, 'x64'), row(new_windows, 'x64')],
                     'rollout_states': {'the-image': {'deployed_build': '1.2', 'message': 'Deployed', 'deploying_to': None}},
                     'rollout_states_error': None},
-            rules=branch_rules(),
             software_lists={apple_label: {
                 'status': 'ok', 'label': apple_label, 'image': {'name': 'the-image', 'version': '1.2.3'},
                 'xcode_apps': [app('Xcode_%s.app' % version, version) for version in (old_xcode, new_xcode)]}})
