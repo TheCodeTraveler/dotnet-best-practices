@@ -54,7 +54,7 @@ The [rules](../../.github/instructions/device-tests.instructions.md) say what to
 
 * A class has one `[Category(TestCategory.X)]`, named after its feature. `-TestFilter` runs a feature by its category.
 * Derive from `AppTestBase`. Each test then gets its own `MauiApp`, set up by `MauiProgram.ConfigureApp`.
-* The shared file holds the tests. A file per platform (`.android.cs`, `.ios.cs`, `.maccatalyst.cs`, `.macios.cs`, `.windows.cs`) reads the native view. Every platform needs that method.
+* The shared file holds the tests. A file per platform (`.android.cs`, `.ios.cs`, `.maccatalyst.cs`, `.macios.cs`, `.windows.cs`; a repo that names its Mac Catalyst files `.macos.cs` can keep that) reads the native view. Every platform needs that method.
 * Use `[Collection(TestCollections.DisableParallelization)]` for tests that use the window or change app-wide state.
 * A test that needs a person also gets `[Category(TestCategory.RequiresUserInteraction)]`. Scripts and CI skip it.
 

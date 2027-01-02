@@ -6,6 +6,7 @@
     <Compile Remove="**\*.android.cs" Condition="'$(_DeviceTestPlatform)' != 'android'" />
     <Compile Remove="**\*.ios.cs" Condition="'$(_DeviceTestPlatform)' != 'ios'" />
     <Compile Remove="**\*.maccatalyst.cs" Condition="'$(_DeviceTestPlatform)' != 'maccatalyst'" />
+    <Compile Remove="**\*.macos.cs" Condition="'$(_DeviceTestPlatform)' != 'maccatalyst'" />
     <Compile Remove="**\*.macios.cs" Condition="'$(_DeviceTestPlatform)' != 'ios' and '$(_DeviceTestPlatform)' != 'maccatalyst'" />
     <Compile Remove="**\*.windows.cs" Condition="'$(_DeviceTestPlatform)' != 'windows'" />
   </ItemGroup>
